@@ -40,7 +40,7 @@ test('la migración es idempotente y crea los triggers FTS necesarios', () => {
     for (const trigger of ['articles_ai', 'articles_ad', 'articles_au', 'news_ai', 'news_ad', 'news_au', 'norms_ai', 'norms_ad', 'norms_au']) {
         assert.equal(out.triggers.filter((t) => t === trigger).length, 1, `falta o duplica ${trigger}`);
     }
-    assert.deepEqual(out.schemaMeta, ['news_sources_spanish']);
+    assert.deepEqual(out.schemaMeta, ['hermes_voice_natural', 'news_sources_spanish']);
     assert.equal(out.hasConversationColumn, true);
     assert.equal(out.newsHasHash, true);
 });

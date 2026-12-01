@@ -64,23 +64,57 @@
         ]
       }
     </script>
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
-    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" id="app-manifest" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" id="app-icon-svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" id="app-icon-32" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" id="app-icon-16" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" id="app-apple-icon" />
     <meta name="application-name" content="ETON LEX" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="ETON LEX" />
     <script>
+      // Hermes es una app independiente: al abrir /hermes, la pestaña debe
+      // mostrar su nombre y su icono desde el primer instante, antes de React.
+      (function () {
+        try {
+          var path = window.location.pathname;
+          if (path !== '/hermes' && path.indexOf('/hermes/') !== 0) return;
+          document.title = 'Hermes — Tu tutor de estudio';
+          var titles = {
+            '/hermes/documentos': 'Mis documentos — Hermes',
+            '/hermes/hablar': 'Hablar con Hermes',
+            '/hermes/cuestionarios': 'Cuestionarios — Hermes',
+            '/hermes/progreso': 'Mi progreso — Hermes',
+            '/hermes/comunidad': 'Comunidad — Hermes',
+            '/hermes/personalizar': 'Personaliza a Hermes',
+            '/hermes/configuracion': 'Configuración — Hermes',
+            '/hermes/entrar': 'Entrar — Hermes'
+          };
+          if (titles[path]) document.title = titles[path];
+          var set = function (selector, attr, value) {
+            var el = document.querySelector(selector);
+            if (el) el.setAttribute(attr, value);
+          };
+          set('#app-icon-svg', 'href', '/hermes-favicon.svg?v=1');
+          set('#app-icon-32', 'href', '/hermes-favicon-32.png?v=1');
+          set('#app-icon-16', 'href', '/hermes-favicon-16.png?v=1');
+          set('#app-apple-icon', 'href', '/hermes-apple-touch-icon.png?v=1');
+          set('#app-manifest', 'href', '/hermes.webmanifest');
+          set('meta[name="application-name"]', 'content', 'Hermes');
+          set('meta[name="apple-mobile-web-app-title"]', 'content', 'Hermes');
+          set('meta[name="description"]', 'content', 'Hermes es tu tutor de estudio: lee tus documentos, te pregunta, escucha tus respuestas y te corrige solo con lo que está escrito en tu material.');
+        } catch (e) {}
+      })();
+    </script>
+    <script>
       try {
         if (localStorage.getItem('eton-theme') === 'dark') document.documentElement.classList.add('dark');
       } catch (e) {}
     </script>
-    <script type="module" crossorigin src="/assets/index-Dv0FAHKd.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-B84YWZ7V.css">
+    <script type="module" crossorigin src="/assets/index-DzKFBz0D.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-CfWTJWJF.css">
   </head>
   <body>
     <div id="root"></div>

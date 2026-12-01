@@ -1,0 +1,56 @@
+{
+  "id": "/hermes",
+  "name": "Hermes — Tutor de estudio",
+  "short_name": "Hermes",
+  "description": "Tu tutor de estudio: lee tus documentos, te pregunta, escucha tus respuestas y te corrige solo con lo que está escrito en tu material.",
+  "lang": "es-PE",
+  "dir": "ltr",
+  "start_url": "/hermes",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#F1F1F3",
+  "theme_color": "#F1F1F3",
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "/hermes-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/hermes-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/hermes-icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Hablar con Hermes",
+      "short_name": "Hablar",
+      "url": "/hermes/hablar",
+      "icons": [{ "src": "/hermes-icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Mis documentos",
+      "short_name": "Documentos",
+      "url": "/hermes/documentos",
+      "icons": [{ "src": "/hermes-icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Cuestionarios",
+      "short_name": "Exámenes",
+      "url": "/hermes/cuestionarios",
+      "icons": [{ "src": "/hermes-icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

@@ -1,19 +1,24 @@
 # Hermes — tutor académico con voz
 
-Hermes vive dentro de ETON LEX y trabaja **solo con los documentos que sube el
-estudiante**. No usa conocimiento externo, no inventa páginas y no rellena
-preguntas cuando el archivo no tiene texto legible.
+Hermes es una **aplicación independiente** dentro del mismo dominio: sus rutas
+viven bajo `/hermes`, con su propio armazón, menú, título de pestaña, icono y
+manifiesto. No comparte el encabezado ni el pie de ETON LEX. Trabaja **solo con
+los documentos que sube el estudiante**: no usa conocimiento externo, no inventa
+páginas y no rellena preguntas cuando el archivo no tiene texto legible.
 
 ## Rutas de la aplicación
 
 | Ruta | Contenido |
 | --- | --- |
+| `/hermes/entrar` | Acceso y creación de cuenta con identidad de Hermes |
 | `/hermes` | Inicio, modos de estudio, resumen real de actividad |
 | `/hermes/documentos` | Subir, previsualizar, reemplazar y eliminar PDF/DOCX/TXT |
 | `/hermes/hablar` | Chat fundamentado, con voz y dictado |
 | `/hermes/cuestionarios` | Exámenes escritos y orales, uno a uno o todos al final |
 | `/hermes/progreso` | Puntajes, precisión por sección y temas por reforzar |
+| `/hermes/comunidad` | Comunidad dentro del armazón de Hermes |
 | `/hermes/personalizar` | Gafas, grosor, color, accesorios desbloqueables y voz |
+| `/hermes/configuracion` | Cuenta, tema, instalación y sesión |
 
 ## API (`/api/hermes`)
 
@@ -28,6 +33,9 @@ Todas las rutas requieren sesión (`Authorization: Bearer …`).
 - `POST /exams/:id/practice-failed` — refuerzo solo con lo fallado.
 - `POST /chat` — respuesta fundamentada (RAG) sobre `document_chunks`.
 - `GET /chat/history`, `GET /progress`.
+- `GET /tts/status` — indica si hay voz neuronal configurada.
+- `POST /tts` — audio natural del texto; responde 503 si no hay proveedor y el
+  navegador toma el relevo.
 
 ## Garantías académicas
 
@@ -42,18 +50,38 @@ Todas las rutas requieren sesión (`Authorization: Bearer …`).
 5. Los PDF escaneados sin texto se informan como tales: no hay OCR en el
    servidor y no se inventa su contenido.
 
+## Personaje
+
+El avatar es **el icono original del usuario** (`icon-1024.png`), servido como
+`/hermes-character-512.png`. No se redibuja ni se sustituye por otro personaje.
+Las animaciones (flotar, pensar, hablar, escuchar) se aplican sobre la imagen y
+los accesorios desbloqueables se superponen encima. Como el icono ya trae sus
+gafas redondas, la interfaz no ofrece cambiar forma, grosor ni color de gafas;
+los campos siguen en la base de datos para no perder datos.
+
 ## Voz
 
-- Síntesis: `SpeechSynthesis` del navegador, priorizando voz masculina en
-  español. Se divide el texto en fragmentos para pausas naturales y se cancela
-  cualquier reproducción anterior antes de empezar otra.
-- Reconocimiento: `SpeechRecognition`/`webkitSpeechRecognition`. La
+- **Motor neuronal opcional** (backend): ElevenLabs u OpenAI. Si existe clave,
+  el navegador recibe audio MP3 ya sintetizado y nunca ve la credencial. Con
+  ElevenLabs, la primera síntesis clona la muestra
+  `apps/api/src/data/hermes-voice-sample.mp3` y guarda el `voice_id` en
+  `schema_meta`.
+- **Respaldo real sin claves**: `SpeechSynthesis` del navegador, priorizando
+  voces neuronales/online masculinas en español. Se divide el texto en
+  fragmentos con pausas naturales y se cancela cualquier reproducción anterior
+  antes de empezar otra.
+- **Reconocimiento**: `SpeechRecognition`/`webkitSpeechRecognition`. La
   transcripción se muestra para revisión antes de enviarla. Si el audio no se
   entiende, el intento no se registra y se pide repetir.
 - Navegadores sin estas APIs muestran un aviso y permiten escribir la respuesta.
 
 ## Variables relevantes
 
-No hay claves nuevas. Se reutiliza el proveedor de IA configurado en el
-servidor (`AI_PROVIDER`, `AI_MODEL`, etc.). El límite de subida existente es de
-10 MB por archivo.
+- `HERMES_TTS_PROVIDER` — `elevenlabs`, `openai` o vacío (detección automática).
+- `ELEVENLABS_API_KEY` — clave de ElevenLabs; nunca se envía al frontend.
+- `HERMES_VOICE_ID` — voz ya creada en ElevenLabs (opcional).
+- `HERMES_TTS_MODEL` — por defecto `eleven_multilingual_v2`.
+- `OPENAI_TTS_API_KEY`, `OPENAI_TTS_MODEL`, `OPENAI_TTS_VOICE` — alternativa OpenAI.
+- Sin estas variables, Hermes funciona con la voz del navegador. El proveedor
+  de IA conversacional sigue usando `AI_PROVIDER`, `AI_MODEL`, etc. El límite de
+  subida existente es de 10 MB por archivo.

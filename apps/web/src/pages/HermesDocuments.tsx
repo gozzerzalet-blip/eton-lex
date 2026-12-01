@@ -91,7 +91,7 @@ export default function HermesDocuments() {
   const busy = upload.isPending || replace.isPending;
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 pb-24 pt-6 sm:px-6 lg:px-8">
+    <div className="w-full max-w-5xl">
       <SectionHeader
         eyebrow="Hermes"
         title="Mis documentos"

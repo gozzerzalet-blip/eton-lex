@@ -15,6 +15,10 @@ const assets = [
     path.join(apiRoot, 'src', 'data', 'legal-corpus.json'),
     path.join(apiRoot, 'dist', 'data', 'legal-corpus.json'),
   ],
+  [
+    path.join(apiRoot, 'src', 'data', 'hermes-voice-sample.mp3'),
+    path.join(apiRoot, 'dist', 'data', 'hermes-voice-sample.mp3'),
+  ],
 ];
 
 for (const [from, to] of assets) {

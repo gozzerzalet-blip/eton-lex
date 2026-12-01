@@ -1,10 +1,13 @@
 import { useEffect } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Layout from './components/Layout';
+import HermesLayout from './components/HermesLayout';
 import { TempleMark } from './components/TempleMark';
 import { useAuth } from './lib/store';
 import Login from './pages/Login';
 import Register from './pages/Register';
+import HermesAuth from './pages/HermesAuth';
+import HermesSettings from './pages/HermesSettings';
 import Dashboard from './pages/Dashboard';
 import AiChat from './pages/AiChat';
 import Tutor from './pages/Tutor';
@@ -31,6 +34,22 @@ import { AboutPage, PrivacyPage, TermsPage } from './pages/Legal';
 
 const PUBLIC_PATHS = new Set(['/login', '/registro', '/acerca', '/privacidad', '/terminos']);
 
+const HERMES_TITLES: Record<string, string> = {
+  '/hermes': 'Hermes — Tu tutor de estudio',
+  '/hermes/documentos': 'Mis documentos — Hermes',
+  '/hermes/hablar': 'Hablar con Hermes',
+  '/hermes/cuestionarios': 'Cuestionarios — Hermes',
+  '/hermes/progreso': 'Mi progreso — Hermes',
+  '/hermes/comunidad': 'Comunidad — Hermes',
+  '/hermes/personalizar': 'Personaliza a Hermes',
+  '/hermes/configuracion': 'Configuración — Hermes',
+  '/hermes/entrar': 'Entrar — Hermes',
+};
+
+const HERMES_DESCRIPTION =
+  'Hermes es tu tutor de estudio: lee tus documentos, te pregunta, escucha tus respuestas y te corrige solo con lo que está escrito en tu material.';
+
+
 const TITLES: Record<string, string> = {
   '/login': 'Acceso — ETON LEX',
   '/registro': 'Crear cuenta — ETON LEX',
@@ -52,7 +71,23 @@ const DESCRIPTIONS: Record<string, string> = {
     'Términos de uso de ETON LEX: condiciones de acceso, uso aceptable, contenido del usuario, información jurídica y responsabilidad.',
 };
 
-function Splash() {
+function Splash({ hermes }: { hermes: boolean }) {
+  if (hermes) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <div className="flex flex-col items-center gap-5">
+          <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-3xl border border-line/70 bg-[#f5f5f7] p-2 shadow-[0_18px_38px_-24px_rgba(0,0,0,.9)]">
+            <img src="/hermes-icon-192.png" alt="Hermes" className="h-full w-full object-contain" />
+          </div>
+          <div className="text-center">
+            <p className="font-display text-lg tracking-[0.18em] text-fg/80">HERMES</p>
+            <p className="mt-1 text-[10px] uppercase tracking-[0.24em] text-fg/30">Tu tutor de estudio</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-screen items-center justify-center">
       <div className="flex flex-col items-center gap-5">
@@ -94,7 +129,9 @@ export default function App() {
   // (panel, mensajes, perfiles, conversaciones, administración) quedan
   // fuera de los buscadores, además de estar bloqueadas en robots.txt.
   useEffect(() => {
+    const isHermes = location.pathname === '/hermes' || location.pathname.startsWith('/hermes/');
     const isPublic = PUBLIC_PATHS.has(location.pathname);
+
     let robots = document.head.querySelector('meta[name="robots"]');
     if (!robots) {
       robots = document.createElement('meta');
@@ -105,7 +142,12 @@ export default function App() {
 
     const canonical = document.head.querySelector('link[rel="canonical"]');
     if (canonical) {
-      canonical.setAttribute('href', `${window.location.origin}${isPublic ? location.pathname : '/login'}`);
+      canonical.setAttribute(
+        'href',
+        isHermes
+          ? `${window.location.origin}${location.pathname}`
+          : `${window.location.origin}${isPublic ? location.pathname : '/login'}`,
+      );
     }
 
     let description = document.head.querySelector('meta[name="description"]');
@@ -114,20 +156,68 @@ export default function App() {
       description.setAttribute('name', 'description');
       document.head.appendChild(description);
     }
-    description.setAttribute('content', DESCRIPTIONS[location.pathname] ?? 'ETON LEX, plataforma jurídica para estudiantes de Derecho del Perú. Creada por Zalet Gozzer.');
+
+    // Hermes tiene identidad propia: título, descripción, icono y manifiesto
+    // no deben mostrar la marca de ETON LEX en la pestaña ni al instalarlo.
+    const icon = document.head.querySelector<HTMLLinkElement>('#app-icon-svg');
+    const icon32 = document.head.querySelector<HTMLLinkElement>('#app-icon-32');
+    const icon16 = document.head.querySelector<HTMLLinkElement>('#app-icon-16');
+    const appleIcon = document.head.querySelector<HTMLLinkElement>('#app-apple-icon');
+    const manifest = document.head.querySelector<HTMLLinkElement>('#app-manifest');
+    const appName = document.head.querySelector<HTMLMetaElement>('meta[name="application-name"]');
+    const appleName = document.head.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+
+    if (isHermes) {
+      document.title = HERMES_TITLES[location.pathname] ?? 'Hermes — Tu tutor de estudio';
+      description.setAttribute('content', HERMES_DESCRIPTION);
+      icon?.setAttribute('href', '/hermes-favicon.svg?v=1');
+      icon32?.setAttribute('href', '/hermes-favicon-32.png?v=1');
+      icon16?.setAttribute('href', '/hermes-favicon-16.png?v=1');
+      appleIcon?.setAttribute('href', '/hermes-apple-touch-icon.png?v=1');
+      manifest?.setAttribute('href', '/hermes.webmanifest');
+      appName?.setAttribute('content', 'Hermes');
+      appleName?.setAttribute('content', 'Hermes');
+      return;
+    }
 
     document.title = TITLES[location.pathname] ?? 'ETON LEX — El Derecho, siempre a tu alcance';
+    description.setAttribute(
+      'content',
+      DESCRIPTIONS[location.pathname] ?? 'ETON LEX, plataforma jurídica para estudiantes de Derecho del Perú. Creada por Zalet Gozzer.',
+    );
+    icon?.setAttribute('href', '/favicon.svg');
+    icon32?.setAttribute('href', '/favicon-32.png');
+    icon16?.setAttribute('href', '/favicon-16.png');
+    appleIcon?.setAttribute('href', '/apple-touch-icon.png');
+    manifest?.setAttribute('href', '/manifest.webmanifest');
+    appName?.setAttribute('content', 'ETON LEX');
+    appleName?.setAttribute('content', 'ETON LEX');
   }, [location.pathname]);
 
-  if (!ready) return <Splash />;
+  if (!ready) return <Splash hermes={location.pathname === '/hermes' || location.pathname.startsWith('/hermes/')} />;
 
   return (
     <Routes>
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
       <Route path="/registro" element={user ? <Navigate to="/" replace /> : <Register />} />
+      <Route path="/hermes/entrar" element={user ? <Navigate to="/hermes" replace /> : <HermesAuth />} />
       <Route path="/acerca" element={<AboutPage />} />
       <Route path="/privacidad" element={<PrivacyPage />} />
       <Route path="/terminos" element={<TermsPage />} />
+      <Route
+        element={
+          user ? <HermesLayout /> : <Navigate to="/hermes/entrar" replace state={{ from: location.pathname }} />
+        }
+      >
+        <Route path="/hermes" element={<Hermes />} />
+        <Route path="/hermes/documentos" element={<HermesDocuments />} />
+        <Route path="/hermes/hablar" element={<HermesChat />} />
+        <Route path="/hermes/cuestionarios" element={<HermesExams />} />
+        <Route path="/hermes/progreso" element={<HermesProgress />} />
+        <Route path="/hermes/comunidad" element={<Community />} />
+        <Route path="/hermes/personalizar" element={<HermesCustomize />} />
+        <Route path="/hermes/configuracion" element={<HermesSettings />} />
+      </Route>
       <Route
         element={
           user ? <Layout /> : <Navigate to="/login" replace state={{ from: location.pathname }} />
@@ -136,12 +226,6 @@ export default function App() {
         <Route index element={<Dashboard />} />
         <Route path="/ai" element={<AiChat />} />
         <Route path="/tutor" element={<Tutor />} />
-        <Route path="/hermes" element={<Hermes />} />
-        <Route path="/hermes/documentos" element={<HermesDocuments />} />
-        <Route path="/hermes/hablar" element={<HermesChat />} />
-        <Route path="/hermes/cuestionarios" element={<HermesExams />} />
-        <Route path="/hermes/progreso" element={<HermesProgress />} />
-        <Route path="/hermes/personalizar" element={<HermesCustomize />} />
         <Route path="/biblioteca" element={<LibraryPage />} />
         <Route path="/biblioteca/:slug" element={<NormDetail />} />
         <Route path="/noticias" element={<NewsPage />} />

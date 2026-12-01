@@ -11,7 +11,7 @@
  * Al cambiar VERSION se invalidan las cachés antiguas en la activación.
  */
 
-const VERSION = 'eton-lex-v13';
+const VERSION = 'eton-lex-v15';
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const CACHE_PREFIX = 'eton-lex-';
@@ -24,6 +24,13 @@ const SHELL_ASSETS = [
   '/icon-512.png',
   '/icon-maskable-512.png',
   '/apple-touch-icon.png',
+  '/hermes.webmanifest',
+  '/hermes-favicon.svg',
+  '/hermes-icon-192.png',
+  '/hermes-icon-512.png',
+  '/hermes-icon-maskable-512.png',
+  '/hermes-apple-touch-icon.png',
+  '/hermes-character-512.png',
 ];
 
 const OFFLINE_HTML = `<!doctype html>

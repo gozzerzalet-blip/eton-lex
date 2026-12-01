@@ -144,7 +144,10 @@ export function migrate() {
     // Las fuentes internacionales pasaron a ser todas en español. Los titulares
     // anteriores venían de fuentes en inglés: se retiran una sola vez y la ingesta
     // siguiente los repuebla con las fuentes hispanohablantes.
-    db.exec("CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+    db.exec("CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+    const metaColumns = new Set(db.prepare('PRAGMA table_info(schema_meta)').all().map((column) => column.name));
+    if (!metaColumns.has('value'))
+        db.exec('ALTER TABLE schema_meta ADD COLUMN value TEXT');
     if (!db.prepare("SELECT 1 FROM schema_meta WHERE key = 'news_sources_spanish'").get()) {
         db.exec("DELETE FROM news WHERE scope = 'internacional'");
         db.prepare("INSERT INTO schema_meta (key) VALUES ('news_sources_spanish')").run();

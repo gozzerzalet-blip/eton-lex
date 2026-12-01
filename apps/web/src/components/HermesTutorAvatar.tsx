@@ -22,9 +22,6 @@ export function HermesTutorAvatar({ size, state, className }: Props) {
       size={size}
       state={state}
       className={className}
-      shape={profile?.glassesShape}
-      color={profile?.glassesColor}
-      thickness={profile?.glassesThickness}
       accessory={profile?.accessory}
     />
   );

@@ -1,25 +1,40 @@
 /**
- * Voz real de Hermes: Web Speech API del navegador (SpeechSynthesis) y
- * reconocimiento de voz (SpeechRecognition). No hay audio grabado ni voces
- * falsas: si el navegador no las ofrece, la interfaz lo dice y permite
- * escribir o leer la respuesta.
+ * Voz real de Hermes.
+ *
+ * Dos motores, sin audio pregrabado:
+ * 1. Voz neuronal del backend (ElevenLabs/OpenAI) cuando hay clave configurada.
+ * 2. Web Speech API del navegador como respaldo gratuito y universal.
+ *
+ * El reconocimiento de voz usa SpeechRecognition del navegador. Si no existe,
+ * la interfaz permite escribir la respuesta.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { api } from './api';
 
 const MALE_HINTS = [
   'jorge', 'diego', 'carlos', 'pablo', 'juan', 'enrique', 'alonso', 'gonzalo',
   'manuel', 'andres', 'andrés', 'miguel', 'raul', 'raúl', 'pedro', 'javier',
   'male', 'hombre', 'masculino', 'ricardo', 'sergio', 'arturo', 'gerardo',
+  'alvaro', 'álvaro', 'arnau', 'dario', 'darío', 'elias', 'elías', 'esteban',
+  'julio', 'lorenzo', 'nil', 'pelayo', 'saul', 'saúl', 'teo', 'tomas', 'tomás',
+  'bruno', 'emiliano', 'liberto', 'luciano', 'nestor', 'néstor', 'octavio',
+  'valentin', 'valentín', 'liberato', 'aidan', 'carlo', 'cesar', 'césar',
 ];
 const FEMALE_HINTS = [
   'monica', 'mónica', 'paulina', 'helena', 'laura', 'sabina', 'lucia', 'lucía',
   'carmen', 'esperanza', 'isabela', 'maria', 'maría', 'lupe', 'penelope',
   'penélope', 'sofia', 'sofía', 'ximena', 'camila', 'salome', 'salomé',
   'elvira', 'triana', 'vera', 'dalia', 'renata', 'valeria', 'female', 'mujer',
+  'catalina', 'elena', 'irene', 'lidia', 'nuria', 'paloma', 'susana', 'teresa',
 ];
 
-const NATURAL_HINTS = ['natural', 'neural', 'premium', 'enhanced', 'wavenet', 'studio', 'siri', 'google'];
+const NATURAL_HINTS = [
+  'natural', 'neural', 'premium', 'enhanced', 'wavenet', 'studio', 'siri',
+  'google', 'online', 'en línea', 'multilingual', 'multilingüe',
+];
 const ROBOTIC_HINTS = ['compact', 'espeak', 'eloquence', 'pico', 'festival', 'robot', 'básica', 'basica'];
+
+export type VoiceEngine = 'checking' | 'neural' | 'browser';
 
 export function isSpeechSynthesisSupported() {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
@@ -32,8 +47,8 @@ export function isSpeechRecognitionSupported() {
 
 /**
  * Elige la voz más natural disponible en español, con preferencia masculina.
- * Prioriza voces neuronales/naturales (Google, Microsoft Natural, etc.) sobre
- * las voces compactas del sistema, que suenan metálicas.
+ * Prioriza voces neuronales (Google, Microsoft Natural/Online) sobre las
+ * voces compactas del sistema, que suenan metálicas.
  */
 export function pickSpanishMaleVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
   const spanish = voices.filter((v) => v.lang?.toLowerCase().startsWith('es'));
@@ -42,16 +57,16 @@ export function pickSpanishMaleVoice(voices: SpeechSynthesisVoice[]): SpeechSynt
     const name = `${voice.name} ${voice.voiceURI}`.toLowerCase();
     const lang = voice.lang.toLowerCase();
     let value = 0;
-    if (lang === 'es-pe') value += 8;
-    else if (lang === 'es-mx' || lang === 'es-419' || lang === 'es-us') value += 6;
-    else if (lang === 'es-es') value += 4;
+    if (lang === 'es-pe') value += 10;
+    else if (lang === 'es-mx' || lang === 'es-419' || lang === 'es-us') value += 8;
+    else if (lang === 'es-es') value += 6;
     else value += 2;
-    if (NATURAL_HINTS.some((hint) => name.includes(hint))) value += 16;
-    if (ROBOTIC_HINTS.some((hint) => name.includes(hint))) value -= 14;
-    if (MALE_HINTS.some((hint) => name.includes(hint))) value += 10;
-    if (FEMALE_HINTS.some((hint) => name.includes(hint))) value -= 9;
-    if (voice.localService) value += 2;
-    if (voice.default) value += 1;
+    if (NATURAL_HINTS.some((hint) => name.includes(hint))) value += 20;
+    if (name.includes('microsoft') && name.includes('online')) value += 4;
+    if (ROBOTIC_HINTS.some((hint) => name.includes(hint))) value -= 20;
+    if (MALE_HINTS.some((hint) => name.includes(hint))) value += 12;
+    if (FEMALE_HINTS.some((hint) => name.includes(hint))) value -= 25;
+    if (voice.localService) value += 1;
     return value;
   };
   return [...spanish].sort((a, b) => score(b) - score(a))[0] ?? null;
@@ -60,7 +75,7 @@ export function pickSpanishMaleVoice(voices: SpeechSynthesisVoice[]): SpeechSynt
 /**
  * Prepara el texto para leerlo en voz alta: quita marcas que el sintetizador
  * leería literalmente (corchetes de cita, asteriscos, enlaces) y expande las
- * abreviaturas jurídicas más comunes para que suene a una explicación hablada.
+ * abreviaturas más comunes para que suene a una explicación hablada.
  */
 export function normalizeForSpeech(text: string): string {
   let out = text
@@ -117,9 +132,9 @@ function splitForSpeech(text: string, max = 170): SpeechChunk[] {
 
   const pauseFor = (value: string) => {
     const last = value.trim().slice(-1);
-    if (last === '.' || last === '!' || last === '?') return 180;
-    if (last === ';' || last === ':') return 120;
-    return 80;
+    if (last === '.' || last === '!' || last === '?') return 200;
+    if (last === ';' || last === ':') return 130;
+    return 90;
   };
 
   const push = (value: string) => {
@@ -170,15 +185,21 @@ export type SpeakOptions = {
   onBoundary?: (charIndex: number) => void;
 };
 
+const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+
 export function useHermesVoice() {
   const [supported] = useState(isSpeechSynthesisSupported);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [speaking, setSpeaking] = useState(false);
   const [paused, setPaused] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [engine, setEngine] = useState<VoiceEngine>('checking');
   const generationRef = useRef(0);
   const lastTextRef = useRef('');
   const lastOptionsRef = useRef<SpeakOptions>({});
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
+  const serverBlockedRef = useRef(false);
 
   useEffect(() => {
     if (!supported) return;
@@ -197,28 +218,55 @@ export function useHermesVoice() {
     };
   }, [supported]);
 
+  useEffect(() => {
+    let alive = true;
+    api<{ configured: boolean }>('/hermes/tts/status')
+      .then((status) => {
+        if (alive) setEngine(status.configured ? 'neural' : 'browser');
+      })
+      .catch(() => {
+        if (alive) setEngine('browser');
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const cleanupAudio = useCallback(() => {
+    const audio = audioRef.current;
+    if (audio) {
+      audio.onended = null;
+      audio.onerror = null;
+      audio.pause();
+      audio.src = '';
+      audioRef.current = null;
+    }
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+  }, []);
+
   const stop = useCallback(() => {
-    if (!supported) return;
     generationRef.current += 1;
-    window.speechSynthesis.cancel();
+    if (supported) window.speechSynthesis.cancel();
+    cleanupAudio();
     setSpeaking(false);
     setPaused(false);
-  }, [supported]);
+  }, [cleanupAudio, supported]);
 
-  const speak = useCallback(
-    (text: string, options: SpeakOptions = {}) => {
+  const speakBrowser = useCallback(
+    (text: string, options: SpeakOptions, generation: number) => {
       if (!supported) {
+        setSpeaking(false);
         setError('Este navegador no ofrece síntesis de voz. Puedes leer las respuestas en pantalla.');
         return;
       }
       const chunks = splitForSpeech(text);
-      if (chunks.length === 0) return;
-      lastTextRef.current = text;
-      lastOptionsRef.current = options;
-      generationRef.current += 1;
-      const generation = generationRef.current;
-      window.speechSynthesis.cancel();
-      setError(null);
+      if (chunks.length === 0) {
+        setSpeaking(false);
+        return;
+      }
       setSpeaking(true);
       setPaused(false);
 
@@ -239,7 +287,6 @@ export function useHermesVoice() {
         const chunk = chunks[index];
         const utterance = new SpeechSynthesisUtterance(chunk.text);
         if (chosen) utterance.voice = chosen;
-        // Usar el idioma real de la voz elegida evita acentos mezclados.
         utterance.lang = chosen?.lang ?? options.lang ?? 'es-PE';
         utterance.rate = Math.min(1.4, Math.max(0.6, options.rate ?? 1));
         utterance.pitch = Math.min(1.4, Math.max(0.6, options.pitch ?? 1));
@@ -249,11 +296,6 @@ export function useHermesVoice() {
         utterance.onend = () => {
           if (generation !== generationRef.current) return;
           index += 1;
-          // Pausa breve entre ideas: da respiración y evita el ritmo de robot.
-          if (index >= chunks.length) {
-            speakNext();
-            return;
-          }
           window.setTimeout(() => {
             if (generation === generationRef.current) speakNext();
           }, chunk.pause);
@@ -271,13 +313,104 @@ export function useHermesVoice() {
     [supported],
   );
 
+  const speak = useCallback(
+    (text: string, options: SpeakOptions = {}) => {
+      const clean = text.trim();
+      if (!clean) return;
+      lastTextRef.current = text;
+      lastOptionsRef.current = options;
+      generationRef.current += 1;
+      const generation = generationRef.current;
+
+      if (supported) window.speechSynthesis.cancel();
+      cleanupAudio();
+      setError(null);
+
+      const useBrowser = serverBlockedRef.current || engine === 'browser' || !engine;
+      if (useBrowser) {
+        setEngine((current) => (current === 'checking' ? 'browser' : current));
+        speakBrowser(text, options, generation);
+        return;
+      }
+
+      setSpeaking(true);
+      setPaused(false);
+      let started = false;
+
+      void (async () => {
+        try {
+          const parts = splitForSpeech(text, 360);
+          for (let index = 0; index < parts.length; index += 1) {
+            if (generation !== generationRef.current) return;
+            const response = await api<Response>(
+              '/hermes/tts',
+              { method: 'POST', body: JSON.stringify({ text: parts[index].text }) },
+              { raw: true },
+            );
+            if (!response.ok) throw new Error(`tts-${response.status}`);
+            const blob = await response.blob();
+            if (blob.size === 0) throw new Error('tts-empty');
+            const url = URL.createObjectURL(blob);
+            objectUrlRef.current = url;
+            const audio = new Audio(url);
+            audioRef.current = audio;
+            audio.playbackRate = Math.min(1.4, Math.max(0.6, options.rate ?? 1));
+            await new Promise<void>((resolve, reject) => {
+              audio.onended = () => resolve();
+              audio.onerror = () => reject(new Error('tts-audio'));
+              audio.onplay = () => {
+                if (started) return;
+                started = true;
+                options.onStart?.();
+              };
+              audio.play().catch(reject);
+            });
+            cleanupAudio();
+            if (generation !== generationRef.current) return;
+            if (index < parts.length - 1) await sleep(parts[index].pause);
+          }
+          if (generation !== generationRef.current) return;
+          setSpeaking(false);
+          setPaused(false);
+          options.onEnd?.();
+        } catch {
+          if (generation !== generationRef.current) return;
+          cleanupAudio();
+          // El servicio neuronal no está disponible: se usa la voz del
+          // navegador en lugar de dejar al usuario sin audio.
+          serverBlockedRef.current = true;
+          setEngine('browser');
+          if (started) {
+            setSpeaking(false);
+            setPaused(false);
+            options.onEnd?.();
+            setError('La voz neuronal se interrumpió. Puedes repetir la respuesta con la voz del navegador.');
+            return;
+          }
+          speakBrowser(text, options, generation);
+        }
+      })();
+    },
+    [cleanupAudio, engine, speakBrowser, supported],
+  );
+
   const pause = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      setPaused(true);
+      return;
+    }
     if (!supported || !speaking) return;
     window.speechSynthesis.pause();
     setPaused(true);
   }, [speaking, supported]);
 
   const resume = useCallback(() => {
+    if (audioRef.current) {
+      void audioRef.current.play();
+      setPaused(false);
+      return;
+    }
     if (!supported) return;
     window.speechSynthesis.resume();
     setPaused(false);
@@ -371,6 +504,7 @@ export function useHermesVoice() {
     speaking,
     paused,
     error,
+    engine,
     speak,
     stop,
     pause,

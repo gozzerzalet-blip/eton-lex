@@ -1,29 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Headphones, Lock, Palette, RotateCcw, Save, Sparkles, Volume2 } from 'lucide-react';
+import { Check, Headphones, Lock, RotateCcw, Save, Sparkles, Volume2 } from 'lucide-react';
 import { toast } from 'sonner';
-import {
-  hermes, type HermesAccessory, type HermesGlassesShape, type HermesGlassesThickness, type HermesProfile,
-} from '../lib/hermes';
+import { hermes, type HermesAccessory, type HermesProfile } from '../lib/hermes';
 import { HermesAvatar } from '../components/HermesAvatar';
-import { useHermesVoice } from '../lib/useHermesVoice';
+import { useHermesVoice, pickSpanishMaleVoice } from '../lib/useHermesVoice';
 import { Badge, SectionHeader, Skeleton } from '../components/ui';
 import { cn } from '../lib/utils';
-
-const SHAPES: Array<{ id: HermesGlassesShape; label: string }> = [
-  { id: 'round', label: 'Redondas' },
-  { id: 'square', label: 'Cuadradas' },
-  { id: 'oval', label: 'Ovaladas' },
-  { id: 'rectangle', label: 'Rectangulares' },
-];
-
-const THICKNESS: Array<{ id: HermesGlassesThickness; label: string }> = [
-  { id: 'thin', label: 'Fina' },
-  { id: 'medium', label: 'Media' },
-  { id: 'thick', label: 'Gruesa' },
-];
-
-const COLORS = ['#0a0a0a', '#3d3d42', '#74747a', '#b08a4f', '#3f6f8f', '#6b4f8f', '#9c3d4f', '#2f6b52'];
 
 const ACCESSORIES: Array<{ id: HermesAccessory; label: string; requirement: string; needed: number; score?: number }> = [
   { id: 'none', label: 'Sin accesorio', requirement: 'Disponible', needed: 0 },
@@ -81,6 +64,7 @@ export default function HermesCustomize() {
     () => voice.voices.filter((item) => item.lang?.toLowerCase().startsWith('es')),
     [voice.voices],
   );
+  const recommendedVoice = useMemo(() => pickSpanishMaleVoice(voice.voices), [voice.voices]);
 
   const preview = () => {
     voice.speak(
@@ -96,18 +80,18 @@ export default function HermesCustomize() {
 
   if (profile.isLoading) {
     return (
-      <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
+      <div className="w-full max-w-5xl py-2">
         <Skeleton className="h-64 w-full" />
       </div>
     );
   }
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 pb-24 pt-6 sm:px-6 lg:px-8">
+    <div className="w-full max-w-5xl">
       <SectionHeader
         eyebrow="Hermes"
         title="Personaliza a Hermes"
-        description="Cambia solo los elementos que elijas: la forma y el color de las gafas, el grosor del marco, un accesorio y la voz. El resto del personaje se mantiene igual."
+        description="El personaje es tu icono original. Puedes añadirle un accesorio desbloqueado y elegir cómo habla; el dibujo no se modifica."
       />
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[300px_1fr]">
@@ -115,9 +99,6 @@ export default function HermesCustomize() {
           <HermesAvatar
             size={220}
             state="idle"
-            shape={draft.glassesShape}
-            color={draft.glassesColor}
-            thickness={draft.glassesThickness}
             accessory={draft.accessory}
           />
           <p className="mt-2 text-[11px] uppercase tracking-[0.18em] text-fg/35">Vista previa</p>
@@ -146,68 +127,6 @@ export default function HermesCustomize() {
         </div>
 
         <div className="space-y-4">
-          <section className="card p-5">
-            <h2 className="flex items-center gap-2 font-display text-lg text-fg"><Palette size={17} /> Gafas</h2>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <div>
-                <span className="label">Forma</span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {SHAPES.map((shape) => (
-                    <button
-                      key={shape.id}
-                      onClick={() => setDraft((d) => ({ ...d, glassesShape: shape.id }))}
-                      className={cn('chip justify-center', draft.glassesShape === shape.id && 'chip-active')}
-                    >
-                      {shape.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <span className="label">Grosor del marco</span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {THICKNESS.map((item) => (
-                    <button
-                      key={item.id}
-                      onClick={() => setDraft((d) => ({ ...d, glassesThickness: item.id }))}
-                      className={cn('chip justify-center', draft.glassesThickness === item.id && 'chip-active')}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="sm:col-span-2">
-                <span className="label">Color del marco</span>
-                <div className="flex flex-wrap items-center gap-2">
-                  {COLORS.map((color) => (
-                    <button
-                      key={color}
-                      onClick={() => setDraft((d) => ({ ...d, glassesColor: color }))}
-                      className={cn(
-                        'flex h-8 w-8 items-center justify-center rounded-full border transition-transform hover:scale-105',
-                        draft.glassesColor.toLowerCase() === color ? 'border-fg/60 ring-2 ring-fg/20' : 'border-line/70',
-                      )}
-                      style={{ backgroundColor: color }}
-                      aria-label={`Color ${color}`}
-                    >
-                      {draft.glassesColor.toLowerCase() === color && <Check size={13} className="text-white" />}
-                    </button>
-                  ))}
-                  <label className="ml-1 flex items-center gap-2 text-[11px] text-fg/50">
-                    Otro
-                    <input
-                      type="color"
-                      value={draft.glassesColor}
-                      onChange={(event) => setDraft((d) => ({ ...d, glassesColor: event.target.value }))}
-                      className="h-8 w-10 cursor-pointer rounded-md border border-line/70 bg-transparent p-0.5"
-                    />
-                  </label>
-                </div>
-              </div>
-            </div>
-          </section>
-
           <section className="card p-5">
             <h2 className="flex items-center gap-2 font-display text-lg text-fg"><Sparkles size={17} /> Accesorios</h2>
             <p className="mt-1 text-[12px] text-fg/45">
@@ -244,10 +163,23 @@ export default function HermesCustomize() {
 
           <section className="card p-5">
             <h2 className="flex items-center gap-2 font-display text-lg text-fg"><Volume2 size={17} /> Voz</h2>
-            <p className="mt-1 text-[12px] text-fg/45">
-              Hermes usa las voces instaladas en tu navegador o sistema y elige la más natural en español. Si tu
-              equipo no tiene una voz adecuada, puedes elegir otra o seguir en silencio y leer en pantalla.
+            <p className="mt-1 text-[12px] leading-relaxed text-fg/45">
+              {voice.engine === 'neural'
+                ? 'La voz neuronal está activa: Hermes usa la muestra de voz que enviaste, con pausas y entonación natural. Las opciones de abajo ajustan la velocidad.'
+                : 'Hermes elige automáticamente la voz más natural en español de tu navegador o sistema, con preferencia masculina. Si tu equipo no tiene una voz adecuada, puedes elegir otra.'}
             </p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <Badge tone={voice.engine === 'neural' ? 'success' : 'neutral'}>
+                {voice.engine === 'neural'
+                  ? 'Voz neuronal activa'
+                  : voice.engine === 'checking'
+                    ? 'Comprobando voz…'
+                    : 'Voz del navegador'}
+              </Badge>
+              {voice.engine !== 'neural' && recommendedVoice && (
+                <Badge tone="neutral">Recomendada: {recommendedVoice.name}</Badge>
+              )}
+            </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <label className="block sm:col-span-2">
                 <span className="label">Voz del sistema ({spanishVoices.length} en español)</span>
@@ -255,11 +187,13 @@ export default function HermesCustomize() {
                   className="input"
                   value={draft.voiceUri ?? ''}
                   onChange={(event) => setDraft((d) => ({ ...d, voiceUri: event.target.value || null }))}
+                  disabled={voice.engine === 'neural'}
                 >
                   <option value="">Automática (voz natural en español)</option>
                   {spanishVoices.map((item) => (
                     <option key={item.voiceURI} value={item.voiceURI}>
                       {item.name} — {item.lang}
+                      {recommendedVoice?.voiceURI === item.voiceURI ? ' · recomendada' : ''}
                     </option>
                   ))}
                 </select>
@@ -299,12 +233,22 @@ export default function HermesCustomize() {
               </label>
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-2">
-              <button className="btn btn-sm" onClick={preview} disabled={!voice.supported}>
+              <button className="btn btn-sm" onClick={preview} disabled={voice.engine === 'checking'}>
                 <Volume2 size={13} /> Escuchar prueba
               </button>
               <button className="btn btn-ghost btn-sm" onClick={voice.stop} disabled={!voice.speaking}>Detener</button>
-              <Badge tone="neutral">Las voces dependen de tu navegador y sistema</Badge>
+              <Badge tone="neutral">
+                {voice.engine === 'neural' ? 'Audio generado en el servidor, sin claves en el navegador' : 'Voces del navegador o sistema'}
+              </Badge>
             </div>
+            {voice.engine !== 'neural' && (
+              <p className="mt-3 rounded-xl border border-line/70 bg-fg/[.03] px-3 py-2 text-[11px] leading-relaxed text-fg/50">
+                Para que Hermes suene exactamente como tu MP3, el servidor necesita la variable
+                {' '}<code className="rounded bg-fg/[.06] px-1 py-0.5">ELEVENLABS_API_KEY</code>{' '}
+                con un plan que permita clonar voces. Mientras no esté configurada, se usa la voz más
+                natural en español de este dispositivo.
+              </p>
+            )}
           </section>
 
           <div className="flex justify-end">

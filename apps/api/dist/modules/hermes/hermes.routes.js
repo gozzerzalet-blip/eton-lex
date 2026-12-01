@@ -13,8 +13,31 @@ import { asyncHandler, badRequest, conflict, notFound } from '../../lib/http.js'
 import { chunkDocument, extractDocument, safeUnlink, uploader } from '../../lib/files.js';
 import { chunkToCitation, fold, queryTerms, quote, } from './grounding.js';
 import { answerWithSources, generateQuestions, gradeOpenAnswer, NO_INFO_ANSWER } from './questions.js';
+import { synthesize, ttsStatus } from './tts.js';
 export const hermesRouter = Router();
 hermesRouter.use(requireAuth);
+/** Estado real de la voz: neuronal configurada o voz del navegador. */
+hermesRouter.get('/tts/status', asyncHandler(async (_req, res) => {
+    res.json(ttsStatus());
+}));
+/**
+ * Audio natural de Hermes. Si no hay proveedor configurado responde 503 y el
+ * frontend usa la voz del navegador; nunca se devuelve un audio simulado.
+ */
+hermesRouter.post('/tts', asyncHandler(async (req, res) => {
+    const { text } = z.object({ text: z.string().trim().min(1).max(1200) }).parse(req.body);
+    const audio = await synthesize(text);
+    if (!audio) {
+        res.status(503).json({
+            error: 'TTS_NOT_CONFIGURED',
+            message: 'La voz neuronal no está configurada; se usará la voz del navegador.',
+        });
+        return;
+    }
+    res.setHeader('content-type', audio.mime);
+    res.setHeader('cache-control', 'private, max-age=3600');
+    res.send(audio.audio);
+}));
 const KINDS = ['multiple', 'truefalse', 'cloze', 'open', 'definition', 'reasoning', 'match'];
 const MODES = ['socratico', 'examen', 'repaso', 'memorizacion', 'profesor', 'dificil', 'aleatorio'];
 function parseJson(value, fallback) {

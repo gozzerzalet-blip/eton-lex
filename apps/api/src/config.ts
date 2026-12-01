@@ -60,6 +60,23 @@ const activeFallback: ProviderSeed = useFallbackAsPrimary
   : fallbackSeed;
 
 /**
+ * Voz neuronal: ElevenLabs permite clonar la muestra que envió el usuario;
+ * OpenAI ofrece una voz masculina natural sin clonación. Si no hay clave, el
+ * navegador sigue siendo el motor de voz (no se simula audio).
+ */
+const requestedTtsProvider = cleanProvider(process.env.HERMES_TTS_PROVIDER);
+const resolvedTtsProvider: 'elevenlabs' | 'openai' | 'none' =
+  requestedTtsProvider === 'elevenlabs'
+    ? (process.env.ELEVENLABS_API_KEY ? 'elevenlabs' : 'none')
+    : requestedTtsProvider === 'openai'
+      ? (process.env.OPENAI_TTS_API_KEY || process.env.OPENAI_API_KEY ? 'openai' : 'none')
+      : process.env.ELEVENLABS_API_KEY
+        ? 'elevenlabs'
+        : process.env.OPENAI_TTS_API_KEY || process.env.OPENAI_API_KEY
+          ? 'openai'
+          : 'none';
+
+/**
  * Un rol de modelo puede apuntar a un proveedor distinto del principal. Si no
  * se configura, el rol usa el modelo principal: nunca se anuncia un modelo que
  * no está realmente conectado.
@@ -168,6 +185,25 @@ export const config = {
       reasoning: roleConfig('AI_REASONING'),
       clarity: roleConfig('AI_CLARITY'),
       vision: roleConfig('AI_VISION'),
+    },
+  },
+
+  // Voz neuronal opcional de Hermes. Sin clave se usa la voz del navegador,
+  // que funciona sin costo; con clave, el backend entrega audio natural.
+  voice: {
+    provider: resolvedTtsProvider,
+    elevenLabsKey: process.env.ELEVENLABS_API_KEY ?? '',
+    voiceId: process.env.HERMES_VOICE_ID ?? '',
+    model: process.env.HERMES_TTS_MODEL ?? 'eleven_multilingual_v2',
+    openaiKey: process.env.OPENAI_TTS_API_KEY || process.env.OPENAI_API_KEY || '',
+    openaiModel: process.env.OPENAI_TTS_MODEL ?? 'gpt-4o-mini-tts',
+    openaiVoice: process.env.OPENAI_TTS_VOICE ?? 'onyx',
+    get configured() {
+      if (resolvedTtsProvider === 'elevenlabs') return Boolean(process.env.ELEVENLABS_API_KEY);
+      if (resolvedTtsProvider === 'openai') {
+        return Boolean(process.env.OPENAI_TTS_API_KEY || process.env.OPENAI_API_KEY);
+      }
+      return false;
     },
   },
 

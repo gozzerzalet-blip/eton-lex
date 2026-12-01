@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle, BookOpen, Loader2, Mic, MicOff, Pause, Play, RotateCcw, Send, Square, Volume2, VolumeX,
@@ -13,13 +13,13 @@ import { cn } from '../lib/utils';
 
 const STATE_LABEL: Record<HermesState, string> = {
   idle: 'En espera',
-  listening: 'Escuchandoâ€¦',
-  thinking: 'Pensandoâ€¦',
+  listening: 'Escuchando…',
+  thinking: 'Pensando…',
   speaking: 'Hablando',
   correct: 'Respuesta correcta',
   partial: 'Respuesta parcial',
   incorrect: 'Respuesta incorrecta',
-  unclear: 'No se entendiÃ³',
+  unclear: 'No se entendió',
   error: 'Problema de audio',
   finished: 'Examen terminado',
 };
@@ -105,7 +105,7 @@ export default function HermesChat() {
         {
           id: `local-e-${Date.now()}`,
           role: 'assistant',
-          content: 'No pude conectar con el servidor de Hermes. Tu mensaje no se guardÃ³. IntÃ©ntalo otra vez.',
+          content: 'No pude conectar con el servidor de Hermes. Tu mensaje no se guardó. Inténtalo otra vez.',
           citations: [],
           createdAt: new Date().toISOString(),
         },
@@ -128,7 +128,7 @@ export default function HermesChat() {
       setInput((prev) => (prev ? `${prev} ${result.transcript}` : result.transcript));
       setAvatarState('idle');
       if (result.confidence !== null && result.confidence < 0.45) {
-        toast.warning('La transcripciÃ³n saliÃ³ poco clara. RevÃ­sala antes de enviarla.');
+        toast.warning('La transcripción salió poco clara. Revísala antes de enviarla.');
       }
     } catch (err) {
       toast.error((err as Error).message);
@@ -142,11 +142,11 @@ export default function HermesChat() {
   const readyDocs = (documents.data?.documents ?? []).filter((doc) => doc.status === 'ready');
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 pb-28 pt-6 sm:px-6 lg:px-8">
+    <div className="w-full max-w-5xl">
       <SectionHeader
         eyebrow="Hermes"
         title="Hablar con Hermes"
-        description="PregÃºntale por tu material: responde solo con lo que estÃ¡ en tus documentos y cada afirmaciÃ³n lleva su fuente."
+        description="Pregúntale por tu material: responde solo con lo que está en tus documentos y cada afirmación lleva su fuente."
         action={
           <button
             className={cn('btn btn-sm', voiceOn && 'btn-primary')}
@@ -188,12 +188,12 @@ export default function HermesChat() {
           {!documents.isLoading && readyDocs.length === 0 && (
             <p className="mt-2 flex items-start gap-1.5 text-[12px] text-amber-700 dark:text-amber-300">
               <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-              No tienes documentos con texto. Sube uno en Â«Mis documentosÂ» para que Hermes pueda responderte.
+              No tienes documentos con texto. Sube uno en «Mis documentos» para que Hermes pueda responderte.
             </p>
           )}
           {!voice.supported && (
             <p className="mt-2 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11.5px] text-amber-800 dark:text-amber-300">
-              Este navegador no ofrece sÃ­ntesis de voz. Puedes leer todas las respuestas en pantalla.
+              Este navegador no ofrece síntesis de voz. Puedes leer todas las respuestas en pantalla.
             </p>
           )}
           {voice.error && (
@@ -210,10 +210,10 @@ export default function HermesChat() {
           {!history.isLoading && messages.length === 0 && (
             <div className="flex h-full flex-col items-center justify-center gap-2 py-12 text-center">
               <BookOpen size={22} className="text-fg/25" />
-              <p className="text-[13px] text-fg/60">PregÃºntame algo sobre tu documento.</p>
+              <p className="text-[13px] text-fg/60">Pregúntame algo sobre tu documento.</p>
               <p className="max-w-md text-[11.5px] text-fg/40">
-                Por ejemplo: Â«Â¿CuÃ¡les son los requisitos que menciona el texto?Â», Â«ExplÃ­came esta definiciÃ³n con
-                palabras sencillasÂ» o Â«Â¿QuÃ© diferencia hay entre estos dos conceptos segÃºn el documento?Â».
+                Por ejemplo: «¿Cuáles son los requisitos que menciona el texto?», «Explícame esta definición con
+                palabras sencillas» o «¿Qué diferencia hay entre estos dos conceptos según el documento?».
               </p>
             </div>
           )}
@@ -229,7 +229,7 @@ export default function HermesChat() {
 
           {sending && (
             <div className="flex items-center gap-2 text-[12px] text-fg/40">
-              <Loader2 size={14} className="animate-spin" /> Hermes estÃ¡ buscando en tus documentosâ€¦
+              <Loader2 size={14} className="animate-spin" /> Hermes está buscando en tus documentos…
             </div>
           )}
           <div ref={bottomRef} />
@@ -241,7 +241,7 @@ export default function HermesChat() {
               className="input min-h-[46px] max-h-40 resize-y py-2.5"
               rows={1}
               value={input}
-              placeholder={recognitionSupported ? 'Escribe o dicta tu preguntaâ€¦' : 'Escribe tu preguntaâ€¦'}
+              placeholder={recognitionSupported ? 'Escribe o dicta tu pregunta…' : 'Escribe tu pregunta…'}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) {
@@ -277,7 +277,7 @@ export default function HermesChat() {
                 </button>
               </>
             )}
-            <span className="ml-auto">Enter envÃ­a Â· Shift+Enter salta de lÃ­nea</span>
+            <span className="ml-auto">Enter envía · Shift+Enter salta de línea</span>
           </div>
         </div>
       </div>

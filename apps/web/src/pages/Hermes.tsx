@@ -18,7 +18,7 @@ export default function Hermes() {
   const recent = (exams.data?.exams ?? []).slice(0, 3);
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 pb-24 pt-6 sm:px-6 lg:px-8">
+    <div className="w-full max-w-6xl">
       <section className="card relative overflow-hidden p-6 sm:p-8">
         <div className="pointer-events-none absolute -right-24 -top-28 h-72 w-72 rounded-full bg-fg/[.03] blur-2xl" />
         <div className="relative grid items-center gap-6 sm:grid-cols-[190px_1fr]">
@@ -162,7 +162,7 @@ export default function Hermes() {
             ))}
           </div>
           <Link to="/hermes/personalizar" className="mt-4 flex items-center gap-2 rounded-xl border border-line/60 px-3 py-2.5 text-[12px] text-fg/60 hover:bg-fg/[.03]">
-            <Palette size={14} /> Personaliza las gafas y la voz de Hermes
+            <Palette size={14} /> Personaliza los accesorios y la voz de Hermes
             <ArrowRight size={12} className="ml-auto" />
           </Link>
         </div>

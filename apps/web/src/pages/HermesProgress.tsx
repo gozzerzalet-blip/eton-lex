@@ -9,7 +9,7 @@ export default function HermesProgress() {
 
   if (progress.isLoading) {
     return (
-      <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
+      <div className="w-full max-w-5xl py-2">
         <Skeleton className="h-28 w-full" />
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
           {[0, 1, 2].map((i) => <Skeleton key={i} className="h-32 w-full" />)}
@@ -20,7 +20,7 @@ export default function HermesProgress() {
 
   if (progress.error) {
     return (
-      <div className="mx-auto w-full max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
+      <div className="w-full max-w-5xl py-4">
         <p className="text-sm text-rose-600">{(progress.error as Error).message}</p>
       </div>
     );
@@ -38,7 +38,7 @@ export default function HermesProgress() {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 pb-24 pt-6 sm:px-6 lg:px-8">
+    <div className="w-full max-w-5xl">
       <SectionHeader
         eyebrow="Hermes"
         title="Mi progreso"
