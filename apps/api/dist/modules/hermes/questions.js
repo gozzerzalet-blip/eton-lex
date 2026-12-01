@@ -1,0 +1,312 @@
+/**
+ * Generación de exámenes y corrección de Hermes.
+ *
+ * La IA propone preguntas y correcciones, pero SIEMPRE se le entrega el texto
+ * literal del documento como única fuente. Todo lo que devuelve se valida:
+ * - la pregunta debe referirse a un fragmento concreto;
+ * - la página y la sección se toman del fragmento, nunca del modelo;
+ * - si la explicación no se apoya en el texto, se sustituye por la cita literal.
+ *
+ * Si el proveedor de IA falla o no está configurado, se usa el generador
+ * extractivo y la corrección determinista de `grounding.ts`. Nunca se rellena
+ * con conocimiento externo ni se simula una respuesta.
+ */
+import { config } from '../../config.js';
+import { streamChat } from '../ai/providers.js';
+import { buildExtractiveQuestions, contentTerms, gradeWithDocument, normalizeModelQuestion, parseJsonArray, parseJsonObject, quote, } from './grounding.js';
+const ALL_KINDS = ['multiple', 'truefalse', 'cloze', 'open', 'definition', 'reasoning', 'match'];
+export const NO_INFO_ANSWER = 'No encuentro esa información en los documentos que me proporcionaste. ¿Quieres que revisemos juntos otra sección?';
+const KIND_LABEL = {
+    multiple: 'opción múltiple',
+    truefalse: 'verdadero o falso',
+    cloze: 'completar espacios',
+    open: 'pregunta abierta',
+    definition: 'definición',
+    reasoning: 'razonamiento',
+    match: 'relacionar conceptos',
+};
+async function askModel(messages, signal) {
+    const timeout = AbortSignal.timeout(75_000);
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    let text = '';
+    for await (const delta of streamChat(messages, combined))
+        text += delta;
+    return text;
+}
+function sourceBlock(chunks, documentName) {
+    const budgetPerChunk = Math.max(900, Math.min(2200, Math.floor(config.ai.contextChars / Math.max(chunks.length, 1))));
+    return chunks
+        .map((chunk, index) => {
+        const where = [chunk.page ? `página ${chunk.page}` : 'página no delimitada', chunk.section ? `sección ${chunk.section}` : null]
+            .filter(Boolean)
+            .join(', ');
+        return `[S${index + 1}] ${documentName} — ${where}\n${quote(chunk.text, budgetPerChunk)}`;
+    })
+        .join('\n\n');
+}
+function kindsForRequest(types, mode, difficulty) {
+    const requested = types.filter((t) => ALL_KINDS.includes(t));
+    if (requested.length)
+        return requested;
+    if (mode === 'socratico')
+        return ['open', 'definition', 'reasoning'];
+    if (mode === 'examen')
+        return ['multiple', 'truefalse', 'open'];
+    if (mode === 'repaso')
+        return ['multiple', 'cloze', 'truefalse', 'definition'];
+    if (mode === 'memorizacion')
+        return ['cloze', 'definition', 'truefalse'];
+    if (mode === 'profesor')
+        return ['definition', 'open'];
+    if (mode === 'dificil')
+        return ['reasoning', 'open', 'cloze'];
+    return difficulty === 'facil'
+        ? ['multiple', 'truefalse', 'definition']
+        : ['multiple', 'truefalse', 'definition', 'open', 'cloze'];
+}
+export async function generateQuestions(input) {
+    const kinds = kindsForRequest(input.types, input.mode, input.difficulty);
+    const fallback = () => buildExtractiveQuestions({
+        chunks: input.chunks,
+        documentId: input.documentId,
+        documentName: input.documentName,
+        count: input.count,
+        difficulty: input.difficulty,
+        requestedKinds: kinds,
+    });
+    if (!config.ai.configured) {
+        return {
+            questions: fallback(),
+            generatedBy: 'fallback',
+            note: 'La IA no está configurada en el servidor. Las preguntas se construyeron con frases literales del documento.',
+        };
+    }
+    const selected = input.chunks.slice(0, Math.min(10, Math.max(4, input.count)));
+    const prompt = [
+        'FUENTES REALES DEL ESTUDIANTE (única base permitida):',
+        sourceBlock(selected, input.documentName),
+        '',
+        `TAREA: crea ${input.count} preguntas de examen sobre el contenido anterior.`,
+        `Dificultad: ${input.difficulty}. Modo de estudio: ${input.mode}.`,
+        `Tipos permitidos: ${kinds.map((k) => `${k} (${KIND_LABEL[k]})`).join(', ')}.`,
+        '',
+        'REGLAS OBLIGATORIAS:',
+        '1. Cada pregunta debe responderse únicamente con la información de una fuente [S#].',
+        '2. No uses conocimiento externo, no completes datos ausentes y no inventes páginas ni secciones.',
+        '3. Para opción múltiple, completar y verdadero/falso, incluye opciones y correctIndex.',
+        '4. Para verdadero/falso usa exactamente las opciones ["Verdadero","Falso"].',
+        '5. En preguntas abiertas, la respuesta esperada debe ser una paráfrasis fiel de la fuente.',
+        '6. En "reasoning", relaciona dos datos que aparezcan realmente en la misma fuente.',
+        '7. No repitas preguntas ni uses la misma frase dos veces.',
+        '8. "source" es el número de la fuente [S#] (1, 2, 3…).',
+        '',
+        'FORMATO DE SALIDA: SOLO un arreglo JSON válido, sin markdown ni texto adicional:',
+        '[{"kind":"multiple|truefalse|cloze|open|definition|reasoning|match","prompt":"...","options":["..."],"correctIndex":0,"expected":"...","explanation":"...","source":1}]',
+        'Para preguntas abiertas usa "options":[] y "correctIndex":null.',
+    ].join('\n');
+    try {
+        const raw = await askModel([
+            {
+                role: 'system',
+                content: 'Eres Hermes, un examinador académico estricto. Solo puedes usar los fragmentos que recibes. ' +
+                    'Si algo no está en ellos, no lo preguntes. Devuelve exclusivamente JSON válido.',
+            },
+            { role: 'user', content: prompt },
+        ], input.signal);
+        const parsed = parseJsonArray(raw);
+        const valid = [];
+        const used = new Set();
+        for (const item of parsed) {
+            const index = Number(item?.source) - 1;
+            const chunk = selected[index];
+            if (!chunk)
+                continue;
+            const question = normalizeModelQuestion(item, chunk, input.documentId);
+            if (!question)
+                continue;
+            const key = question.prompt.toLowerCase();
+            if (used.has(key))
+                continue;
+            used.add(key);
+            valid.push(question);
+            if (valid.length >= input.count)
+                break;
+        }
+        if (valid.length >= Math.min(3, input.count)) {
+            return {
+                questions: valid.slice(0, input.count),
+                generatedBy: 'ai',
+                note: valid.length < input.count
+                    ? `La IA generó ${valid.length} preguntas verificables; no se añadieron preguntas inventadas hasta completar ${input.count}.`
+                    : null,
+            };
+        }
+        const extracted = fallback();
+        return {
+            questions: extracted,
+            generatedBy: 'fallback',
+            note: 'El modelo no devolvió preguntas verificables. Se usaron frases literales del documento.',
+        };
+    }
+    catch (err) {
+        console.warn('[hermes] generación con IA no disponible:', err.message);
+        return {
+            questions: fallback(),
+            generatedBy: 'fallback',
+            note: 'El proveedor de IA no respondió. Las preguntas se construyeron con frases literales del documento.',
+        };
+    }
+}
+function inferVerdict(value) {
+    return value === 'correct' || value === 'partial' || value === 'incorrect' || value === 'unclear' ? value : null;
+}
+/**
+ * Corrige una respuesta abierta. La IA recibe la pregunta, la respuesta del
+ * estudiante y el fragmento literal. Si su veredicto contradice la evidencia
+ * (por ejemplo, acepta una respuesta vacía o sin relación), se usa la
+ * corrección determinista.
+ */
+export async function gradeOpenAnswer(input) {
+    const base = gradeWithDocument({
+        kind: input.question.kind,
+        options: input.question.options,
+        correctIndex: input.question.correctIndex,
+        expected: input.question.expected,
+        sourceText: input.question.sourceText,
+        page: input.question.page,
+        section: input.question.section,
+        citations: input.question.citations,
+    }, { text: input.answerText, index: input.answerIndex ?? null });
+    const answer = input.answerText.trim();
+    if (!answer) {
+        return {
+            ...base,
+            verdict: 'incorrect',
+            score: 0,
+            feedback: 'No se registró ninguna respuesta. El documento dice: «' + quote(input.question.sourceText) + '».',
+        };
+    }
+    if (input.oral && answer.split(/\s+/).filter(Boolean).length < 2) {
+        return {
+            ...base,
+            verdict: 'unclear',
+            score: 0,
+            feedback: 'No he podido entender bien la respuesta. ¿Puedes repetirla con un poco más de detalle?',
+        };
+    }
+    if (!config.ai.configured || input.question.correctIndex !== null)
+        return base;
+    try {
+        const raw = await askModel([
+            {
+                role: 'system',
+                content: 'Eres Hermes corrigiendo un examen. Evalúa SOLO con el fragmento del documento. ' +
+                    'Acepta paráfrasis que conserven el significado; rechaza respuestas que no expresen el concepto evaluado. ' +
+                    'Devuelve exclusivamente JSON válido.',
+            },
+            {
+                role: 'user',
+                content: [
+                    `PREGUNTA: ${input.question.prompt}`,
+                    `RESPUESTA ESPERADA (basada en el documento): ${input.question.expected}`,
+                    `FRAGMENTO LITERAL DEL DOCUMENTO: «${quote(input.question.sourceText, 1800)}»`,
+                    `RESPUESTA DEL ESTUDIANTE: «${quote(answer, 2500)}»`,
+                    '',
+                    'Devuelve: {"verdict":"correct|partial|incorrect","score":0|0.5|1,"feedback":"explicación breve, en español, basada en el fragmento","missing":["conceptos que faltan"]}',
+                    'Reglas: correct = expresa el concepto con sus propias palabras; partial = una parte correcta y falta información relevante; incorrect = no expresa el concepto o contradice el documento.',
+                ].join('\n'),
+            },
+        ], input.signal);
+        const parsed = parseJsonObject(raw);
+        const verdict = inferVerdict(parsed?.verdict);
+        if (!verdict)
+            return base;
+        const expectedTerms = new Set(contentTerms(input.question.expected));
+        const answerTerms = contentTerms(answer);
+        const overlap = answerTerms.filter((t) => expectedTerms.has(t)).length;
+        const tooVague = answer.split(/\s+/).filter(Boolean).length < 4 && overlap === 0;
+        const effective = tooVague && (verdict === 'correct' || verdict === 'partial') ? 'incorrect' : verdict;
+        const score = effective === 'correct' ? 1 : effective === 'partial' ? 0.5 : 0;
+        const missing = Array.isArray(parsed?.missing)
+            ? parsed.missing.filter((m) => typeof m === 'string').slice(0, 8)
+            : base.missing;
+        let feedback = typeof parsed?.feedback === 'string' ? parsed.feedback.trim() : base.feedback;
+        if (feedback.length < 12)
+            feedback = base.feedback;
+        if (effective !== 'correct' && !/documento|fuente|fragmento|página/i.test(feedback)) {
+            feedback += ` El documento dice: «${quote(input.question.sourceText)}».`;
+        }
+        return { ...base, verdict: effective, score, feedback, missing };
+    }
+    catch (err) {
+        console.warn('[hermes] corrección con IA no disponible:', err.message);
+        return base;
+    }
+}
+/** Responde una duda usando solo los fragmentos recuperados del documento. */
+export async function answerWithSources(input) {
+    if (input.sources.length === 0) {
+        return { answer: NO_INFO_ANSWER, citations: [], fallback: false };
+    }
+    const citations = input.sources.map((s) => s.citation);
+    if (!config.ai.configured) {
+        const excerpts = input.sources.slice(0, 3).map((s) => `«${quote(s.text, 600)}» — ${s.citation.page ? `página ${s.citation.page}` : 'fragmento del documento'}${s.citation.section ? `, ${s.citation.section}` : ''} [${s.ref}]`);
+        return {
+            answer: `Esto es lo que dice el documento que subiste:\n\n${excerpts.join('\n\n')}\n\nNo añado información que no aparezca en él.`,
+            citations,
+            fallback: true,
+        };
+    }
+    const sourcesText = input.sources
+        .map((s) => `[${s.ref}] ${input.documentName} — ${s.citation.page ? `página ${s.citation.page}` : 'página no delimitada'}${s.citation.section ? `, sección ${s.citation.section}` : ''}\n${quote(s.text, 1600)}`)
+        .join('\n\n');
+    const history = input.history.slice(-6).map((m) => `${m.role === 'user' ? 'Estudiante' : 'Hermes'}: ${m.content}`).join('\n');
+    try {
+        const text = await askModel([
+            {
+                role: 'system',
+                content: 'Eres Hermes, tutor académico cálido y riguroso. Respondes EXCLUSIVAMENTE con los fragmentos [F#] recibidos. ' +
+                    'Nunca uses conocimiento externo, no inventes datos, páginas ni citas. ' +
+                    'Si la respuesta no está en los fragmentos, di exactamente: "' + NO_INFO_ANSWER + '". ' +
+                    'Cada afirmación debe llevar su marcador [F#]. Si dos fragmentos se contradicen, señálalo en lugar de elegir uno. ' +
+                    'Explica con palabras sencillas y, si corriges al estudiante, indica qué está bien, qué está mal y qué dice el documento.',
+            },
+            {
+                role: 'user',
+                content: [
+                    history ? `CONVERSACIÓN RECIENTE:\n${history}\n` : '',
+                    `FRAGMENTOS DEL DOCUMENTO:\n${sourcesText}`,
+                    '',
+                    `PREGUNTA DEL ESTUDIANTE: ${input.question}`,
+                    '',
+                    'Responde en español, en 2 a 5 frases claras. Usa [F1], [F2]… después de cada afirmación. No incluyas una bibliografía separada.',
+                ]
+                    .filter(Boolean)
+                    .join('\n'),
+            },
+        ], input.signal);
+        const answer = text.trim();
+        if (!answer)
+            return { answer: NO_INFO_ANSWER, citations: [], fallback: false };
+        const used = new Set([...answer.matchAll(/\[(F\d+)\]/gi)].map((m) => m[1].toUpperCase()));
+        const usedCitations = citations.filter((c) => used.has(c.ref.toUpperCase()));
+        if (used.size === 0) {
+            return {
+                answer: `${answer}\n\n> Esta respuesta no trajo marcadores de fuente. Revisa los fragmentos citados antes de estudiarla.`,
+                citations,
+                fallback: false,
+            };
+        }
+        return { answer, citations: usedCitations, fallback: false };
+    }
+    catch (err) {
+        console.warn('[hermes] chat con IA no disponible:', err.message);
+        const excerpts = input.sources.slice(0, 3).map((s) => `«${quote(s.text, 600)}» — ${s.citation.page ? `página ${s.citation.page}` : 'fragmento del documento'}${s.citation.section ? `, ${s.citation.section}` : ''} [${s.ref}]`);
+        return {
+            answer: `El proveedor de IA no respondió en este momento. Esto es lo que dice literalmente el documento:\n\n${excerpts.join('\n\n')}\n\nNo añado información que no aparezca en él.`,
+            citations,
+            fallback: true,
+        };
+    }
+}
+//# sourceMappingURL=questions.js.map

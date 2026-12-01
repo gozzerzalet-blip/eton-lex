@@ -23,6 +23,7 @@ import { documentsRouter } from './modules/documents/documents.routes.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
 import { aiRouter } from './modules/ai/ai.routes.js';
 import { tutorRouter } from './modules/ai/tutor.routes.js';
+import { hermesRouter } from './modules/hermes/hermes.routes.js';
 import { dashboardRouter } from './modules/dashboard/dashboard.routes.js';
 import { systemRouter } from './modules/system/system.routes.js';
 import { academicRouter } from './modules/system/academic.routes.js';
@@ -158,6 +159,13 @@ export function createApp() {
         legacyHeaders: false,
         message: { error: { code: 'RATE_LIMIT', message: 'Límite de consultas al tutor. Espera un momento.' } },
     }));
+    app.use('/api/hermes', rateLimit({
+        windowMs: 60 * 1000,
+        limit: 60,
+        standardHeaders: 'draft-7',
+        legacyHeaders: false,
+        message: { error: { code: 'RATE_LIMIT', message: 'Límite de consultas a Hermes. Espera un momento.' } },
+    }));
     app.use('/api/academic', academicRouter);
     app.use('/api/auth', authRouter);
     app.use('/api/users', usersRouter);
@@ -171,6 +179,7 @@ export function createApp() {
     app.use('/api/notifications', notificationsRouter);
     app.use('/api/ai', aiRouter);
     app.use('/api/tutor', tutorRouter);
+    app.use('/api/hermes', hermesRouter);
     app.use('/api/dashboard', dashboardRouter);
     app.use('/api/admin', adminRouter);
     app.use('/api/system', systemRouter);

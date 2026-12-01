@@ -646,6 +646,86 @@ CREATE INDEX IF NOT EXISTS idx_tutor_attempts_session ON tutor_attempts(session_
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tutor_attempts_once ON tutor_attempts(session_id, question_id);
 
 -- ── Notificaciones y sistema ────────────────────────────────────
+-- Hermes: tutor academico con voz, examenes y avatar.
+-- El material de estudio vive en ai_documents/document_chunks (extraccion con
+-- pagina y seccion). Estas tablas anaden personalizacion, examenes y progreso.
+CREATE TABLE IF NOT EXISTS hermes_profiles (
+  user_id           TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  glasses_shape     TEXT NOT NULL DEFAULT 'round',
+  glasses_color     TEXT NOT NULL DEFAULT '#0a0a0a',
+  glasses_thickness TEXT NOT NULL DEFAULT 'medium',
+  accessory         TEXT NOT NULL DEFAULT 'none',
+  voice_uri         TEXT,
+  voice_rate        REAL NOT NULL DEFAULT 0.98,
+  voice_pitch       REAL NOT NULL DEFAULT 0.9,
+  voice_lang        TEXT NOT NULL DEFAULT 'es-PE',
+  updated_at        TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS hermes_exams (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  document_id     TEXT NOT NULL REFERENCES ai_documents(id) ON DELETE CASCADE,
+  title           TEXT NOT NULL,
+  format          TEXT NOT NULL CHECK (format IN ('written','oral')),
+  study_mode      TEXT NOT NULL DEFAULT 'repaso',
+  difficulty      TEXT NOT NULL DEFAULT 'intermedio' CHECK (difficulty IN ('facil','intermedio','dificil')),
+  question_count  INTEGER NOT NULL DEFAULT 8,
+  status          TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','completed')),
+  score           REAL,
+  generated_by    TEXT NOT NULL DEFAULT 'fallback',
+  note            TEXT,
+  created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+  completed_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_hermes_exams_user ON hermes_exams(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS hermes_exam_questions (
+  id              TEXT PRIMARY KEY,
+  exam_id         TEXT NOT NULL REFERENCES hermes_exams(id) ON DELETE CASCADE,
+  position        INTEGER NOT NULL,
+  kind            TEXT NOT NULL,
+  prompt          TEXT NOT NULL,
+  options_json    TEXT NOT NULL DEFAULT '[]',
+  correct_json    TEXT NOT NULL DEFAULT '{}',
+  expected_text   TEXT NOT NULL DEFAULT '',
+  explanation     TEXT NOT NULL DEFAULT '',
+  source_text     TEXT NOT NULL DEFAULT '',
+  page            INTEGER,
+  section         TEXT,
+  chunk_index     INTEGER,
+  citations_json  TEXT NOT NULL DEFAULT '[]',
+  created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_hermes_questions_exam ON hermes_exam_questions(exam_id, position);
+
+CREATE TABLE IF NOT EXISTS hermes_answers (
+  id              TEXT PRIMARY KEY,
+  exam_id         TEXT NOT NULL REFERENCES hermes_exams(id) ON DELETE CASCADE,
+  question_id     TEXT NOT NULL REFERENCES hermes_exam_questions(id) ON DELETE CASCADE,
+  user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  answer_text     TEXT NOT NULL DEFAULT '',
+  answer_index    INTEGER,
+  verdict         TEXT NOT NULL CHECK (verdict IN ('correct','partial','incorrect','unclear')),
+  score           REAL NOT NULL DEFAULT 0,
+  feedback        TEXT NOT NULL DEFAULT '',
+  missing_json    TEXT NOT NULL DEFAULT '[]',
+  created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (exam_id, question_id)
+);
+CREATE INDEX IF NOT EXISTS idx_hermes_answers_exam ON hermes_answers(exam_id);
+
+CREATE TABLE IF NOT EXISTS hermes_chat_messages (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  document_id     TEXT REFERENCES ai_documents(id) ON DELETE CASCADE,
+  role            TEXT NOT NULL CHECK (role IN ('user','assistant')),
+  content         TEXT NOT NULL,
+  citations_json  TEXT NOT NULL DEFAULT '[]',
+  created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_hermes_chat_user ON hermes_chat_messages(user_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id         TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

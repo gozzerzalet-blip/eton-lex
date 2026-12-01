@@ -1,0 +1,850 @@
+/**
+ * Hermes — rutas reales del tutor académico.
+ *
+ * Todo lo que devuelve esta API está anclado a `ai_documents` y
+ * `document_chunks`, es decir, al texto extraído del PDF/DOCX/TXT que subió el
+ * estudiante. No hay respuestas de demostración ni preguntas de ejemplo.
+ */
+import { Router } from 'express';
+import { z } from 'zod';
+import { db, uuid } from '../../db/index.js';
+import { requireAuth } from '../../lib/auth.js';
+import { asyncHandler, badRequest, conflict, notFound } from '../../lib/http.js';
+import { chunkDocument, extractDocument, safeUnlink, uploader } from '../../lib/files.js';
+import { chunkToCitation, fold, queryTerms, quote, } from './grounding.js';
+import { answerWithSources, generateQuestions, gradeOpenAnswer, NO_INFO_ANSWER } from './questions.js';
+export const hermesRouter = Router();
+hermesRouter.use(requireAuth);
+const KINDS = ['multiple', 'truefalse', 'cloze', 'open', 'definition', 'reasoning', 'match'];
+const MODES = ['socratico', 'examen', 'repaso', 'memorizacion', 'profesor', 'dificil', 'aleatorio'];
+function parseJson(value, fallback) {
+    if (!value)
+        return fallback;
+    try {
+        return JSON.parse(value);
+    }
+    catch {
+        return fallback;
+    }
+}
+function ownDocument(userId, documentId) {
+    const doc = db
+        .prepare('SELECT id, name, mime, size, pages, extracted, created_at FROM ai_documents WHERE id = ? AND user_id = ?')
+        .get(documentId, userId);
+    if (!doc)
+        throw notFound('Documento no encontrado o no te pertenece.');
+    return doc;
+}
+function documentChunks(documentId, userId) {
+    const rows = db
+        .prepare(`SELECT id, chunk_index AS chunkIndex, page, section, char_offset AS charOffset, text, label
+       FROM document_chunks WHERE document_id = ? AND user_id = ? ORDER BY chunk_index`)
+        .all(documentId, userId);
+    if (rows.length > 0)
+        return rows;
+    // Documentos muy cortos se guardan completos, sin fragmentos. Se usa el
+    // texto extraído como un único fragmento sin inventar número de página.
+    const doc = ownDocument(userId, documentId);
+    if (!doc.extracted)
+        return [];
+    return [{
+            id: `doc_${doc.id}`,
+            chunkIndex: 0,
+            page: null,
+            section: null,
+            charOffset: 0,
+            text: String(doc.extracted),
+            label: doc.name,
+        }];
+}
+function selectChunks(chunks, section, scope, count) {
+    let pool = chunks;
+    if (section.trim()) {
+        const wanted = fold(section.trim());
+        pool = chunks.filter((c) => fold(c.section ?? '').includes(wanted));
+        if (pool.length === 0) {
+            throw badRequest('No hay fragmentos en la sección indicada. Revisa el nombre de la sección o evalúa todo el documento.');
+        }
+    }
+    if (pool.length <= 10)
+        return pool;
+    // Cobertura de todo el documento: se toman fragmentos distribuidos.
+    if (scope === 'all') {
+        const chosen = [];
+        const step = Math.max(1, Math.floor(pool.length / 10));
+        for (let i = 0; i < pool.length && chosen.length < 10; i += step)
+            chosen.push(pool[i]);
+        return chosen;
+    }
+    const copy = [...pool];
+    for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy.slice(0, Math.max(6, Math.min(10, count + 2)));
+}
+function rowToQuestion(row) {
+    const correct = parseJson(row.correct_json, {});
+    return {
+        kind: row.kind,
+        prompt: row.prompt,
+        options: parseJson(row.options_json, []),
+        correctIndex: correct.index === null || correct.index === undefined || !Number.isInteger(Number(correct.index))
+            ? null
+            : Number(correct.index),
+        expected: row.expected_text,
+        explanation: row.explanation,
+        sourceText: row.source_text,
+        page: row.page,
+        section: row.section,
+        chunkIndex: row.chunk_index,
+        citations: parseJson(row.citations_json, []),
+    };
+}
+function publicQuestion(row) {
+    const q = rowToQuestion(row);
+    return {
+        id: row.id,
+        position: row.position,
+        kind: q.kind,
+        prompt: q.prompt,
+        options: q.options,
+        page: q.page,
+        section: q.section,
+        sourceLabel: q.citations[0]?.label ?? null,
+        citations: q.citations,
+    };
+}
+function examSummary(examId) {
+    const row = db
+        .prepare(`SELECT COUNT(q.id) AS total,
+              COUNT(a.id) AS answered,
+              COALESCE(SUM(CASE WHEN a.verdict = 'correct' THEN 1 ELSE 0 END), 0) AS correct,
+              COALESCE(SUM(CASE WHEN a.verdict = 'partial' THEN 1 ELSE 0 END), 0) AS partial,
+              COALESCE(SUM(CASE WHEN a.verdict = 'incorrect' THEN 1 ELSE 0 END), 0) AS incorrect,
+              COALESCE(SUM(CASE WHEN a.verdict = 'unclear' THEN 1 ELSE 0 END), 0) AS unclear,
+              COALESCE(SUM(a.score), 0) AS points
+       FROM hermes_exam_questions q
+       LEFT JOIN hermes_answers a ON a.question_id = q.id AND a.exam_id = q.exam_id
+       WHERE q.exam_id = ?`)
+        .get(examId);
+    return {
+        total: row.total,
+        answered: row.answered,
+        correct: row.correct,
+        partial: row.partial,
+        incorrect: row.incorrect,
+        unclear: row.unclear,
+        pending: Math.max(0, row.total - row.answered),
+        score: row.total ? Math.round((Number(row.points) / row.total) * 100) : 0,
+    };
+}
+function ownedExam(userId, examId) {
+    const exam = db.prepare('SELECT * FROM hermes_exams WHERE id = ? AND user_id = ?').get(examId, userId);
+    if (!exam)
+        throw notFound('Examen no encontrado.');
+    return exam;
+}
+function nextQuestion(examId) {
+    return db
+        .prepare(`SELECT q.* FROM hermes_exam_questions q
+       LEFT JOIN hermes_answers a ON a.question_id = q.id AND a.exam_id = q.exam_id
+       WHERE q.exam_id = ? AND a.id IS NULL ORDER BY q.position LIMIT 1`)
+        .get(examId);
+}
+function examView(userId, examId) {
+    const exam = ownedExam(userId, examId);
+    const next = nextQuestion(exam.id);
+    const doc = db.prepare('SELECT id, name, pages FROM ai_documents WHERE id = ?').get(exam.document_id);
+    return {
+        exam: {
+            id: exam.id,
+            documentId: exam.document_id,
+            documentName: doc?.name ?? null,
+            documentPages: doc?.pages ?? null,
+            title: exam.title,
+            format: exam.format,
+            studyMode: exam.study_mode,
+            difficulty: exam.difficulty,
+            questionCount: exam.question_count,
+            status: exam.status,
+            score: exam.score,
+            generatedBy: exam.generated_by,
+            note: exam.note,
+            createdAt: exam.created_at,
+            completedAt: exam.completed_at,
+        },
+        progress: examSummary(exam.id),
+        next: next ? publicQuestion(next) : null,
+    };
+}
+function resultView(userId, examId) {
+    const exam = ownedExam(userId, examId);
+    const rows = db
+        .prepare(`SELECT q.*, a.answer_text AS answerText, a.answer_index AS answerIndex,
+              a.verdict, a.score AS answerScore, a.feedback, a.missing_json
+       FROM hermes_exam_questions q
+       LEFT JOIN hermes_answers a ON a.question_id = q.id AND a.exam_id = q.exam_id
+       WHERE q.exam_id = ? ORDER BY q.position`)
+        .all(exam.id);
+    const questions = rows.map((row) => {
+        const q = rowToQuestion(row);
+        return {
+            id: row.id,
+            position: row.position,
+            kind: q.kind,
+            prompt: q.prompt,
+            options: q.options,
+            correctIndex: q.correctIndex,
+            expected: q.expected,
+            explanation: q.explanation,
+            sourceText: q.sourceText,
+            page: q.page,
+            section: q.section,
+            citations: q.citations,
+            answerText: row.answerText ?? null,
+            answerIndex: row.answerIndex ?? null,
+            verdict: row.verdict ?? null,
+            score: row.answerScore === null ? null : Number(row.answerScore),
+            feedback: row.feedback ?? null,
+            missing: parseJson(row.missing_json, []),
+        };
+    });
+    const summary = examSummary(exam.id);
+    const sections = new Map();
+    for (const q of questions) {
+        const key = q.section ?? 'Sin sección';
+        const item = sections.get(key) ?? { section: key, total: 0, points: 0 };
+        item.total += 1;
+        item.points += q.score ?? 0;
+        sections.set(key, item);
+    }
+    const weakTopics = [...sections.values()]
+        .map((s) => ({ section: s.section, score: s.total ? Math.round((s.points / s.total) * 100) : 0, total: s.total }))
+        .filter((s) => s.score < 70)
+        .sort((a, b) => a.score - b.score);
+    return {
+        ...examView(userId, exam.id),
+        questions,
+        weakTopics,
+    };
+}
+// ── Personalización del personaje ─────────────────────────────
+const profileSchema = z.object({
+    glassesShape: z.enum(['round', 'square', 'oval', 'rectangle']).optional(),
+    glassesColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+    glassesThickness: z.enum(['thin', 'medium', 'thick']).optional(),
+    accessory: z.enum(['none', 'cap', 'headphones', 'star']).optional(),
+    voiceUri: z.string().max(500).nullable().optional(),
+    voiceRate: z.number().min(0.6).max(1.4).optional(),
+    voicePitch: z.number().min(0.6).max(1.4).optional(),
+    voiceLang: z.string().max(20).optional(),
+});
+function ensureProfile(userId) {
+    db.prepare('INSERT OR IGNORE INTO hermes_profiles (user_id) VALUES (?)').run(userId);
+    return db.prepare('SELECT * FROM hermes_profiles WHERE user_id = ?').get(userId);
+}
+function profileView(row) {
+    return {
+        glassesShape: row.glasses_shape,
+        glassesColor: row.glasses_color,
+        glassesThickness: row.glasses_thickness,
+        accessory: row.accessory,
+        voiceUri: row.voice_uri,
+        voiceRate: Number(row.voice_rate),
+        voicePitch: Number(row.voice_pitch),
+        voiceLang: row.voice_lang,
+        updatedAt: row.updated_at,
+    };
+}
+/**
+ * Los accesorios se ganan con exámenes realmente terminados. El servidor lo
+ * comprueba igual que la interfaz: no se puede activar un accesorio bloqueado
+ * cambiando la petición a mano.
+ */
+function canUseAccessory(userId, accessory) {
+    if (accessory === 'none' || accessory === 'cap')
+        return true;
+    const row = db
+        .prepare(`SELECT COUNT(*) AS total, COALESCE(AVG(score), 0) AS average
+       FROM hermes_exams WHERE user_id = ? AND status = 'completed' AND score IS NOT NULL`)
+        .get(userId);
+    if (accessory === 'headphones')
+        return Number(row.total) >= 3;
+    if (accessory === 'star')
+        return Number(row.total) >= 8 && Number(row.average) >= 80;
+    return false;
+}
+hermesRouter.get('/profile', asyncHandler(async (req, res) => {
+    res.json({ profile: profileView(ensureProfile(req.user.id)) });
+}));
+hermesRouter.put('/profile', asyncHandler(async (req, res) => {
+    const data = profileSchema.parse(req.body ?? {});
+    ensureProfile(req.user.id);
+    if (data.accessory && !canUseAccessory(req.user.id, data.accessory)) {
+        throw badRequest('Ese accesorio todavía está bloqueado. Se desbloquea con exámenes terminados.');
+    }
+    const map = [
+        ['glasses_shape', data.glassesShape],
+        ['glasses_color', data.glassesColor],
+        ['glasses_thickness', data.glassesThickness],
+        ['accessory', data.accessory],
+        ['voice_uri', data.voiceUri],
+        ['voice_rate', data.voiceRate],
+        ['voice_pitch', data.voicePitch],
+        ['voice_lang', data.voiceLang],
+    ];
+    for (const [column, value] of map) {
+        if (value === undefined)
+            continue;
+        db.prepare(`UPDATE hermes_profiles SET ${column} = ?, updated_at = datetime('now') WHERE user_id = ?`)
+            .run(value, req.user.id);
+    }
+    res.json({ profile: profileView(ensureProfile(req.user.id)) });
+}));
+// ── Documentos de estudio ─────────────────────────────────────
+hermesRouter.get('/documents', asyncHandler(async (req, res) => {
+    const rows = db
+        .prepare(`SELECT d.id, d.name, d.mime, d.size, d.pages, d.created_at,
+              LENGTH(COALESCE(d.extracted,'')) AS chars,
+              (SELECT COUNT(*) FROM document_chunks c WHERE c.document_id = d.id) AS chunks
+       FROM ai_documents d WHERE d.user_id = ? ORDER BY d.created_at DESC LIMIT 100`)
+        .all(req.user.id);
+    res.json({
+        documents: rows.map((d) => ({
+            id: d.id,
+            name: d.name,
+            mime: d.mime,
+            size: d.size,
+            pages: d.pages,
+            chars: d.chars,
+            chunks: d.chunks,
+            createdAt: d.created_at,
+            status: d.chars > 0 ? 'ready' : 'empty',
+            format: d.mime === 'application/pdf'
+                ? 'PDF'
+                : /wordprocessingml|msword/.test(d.mime)
+                    ? 'DOCX'
+                    : d.mime.startsWith('text/')
+                        ? 'TXT'
+                        : d.mime,
+        })),
+    });
+}));
+hermesRouter.post('/documents', uploader('ai').array('files', 3), asyncHandler(async (req, res) => {
+    const files = (req.files ?? []);
+    if (files.length === 0)
+        throw badRequest('No se recibió ningún archivo.');
+    const out = [];
+    for (const file of files) {
+        if (!/pdf|wordprocessingml|msword|text\/plain|text\/markdown/.test(file.mimetype)) {
+            safeUnlink(file.path);
+            out.push({ name: file.originalname, error: 'Formato no compatible. Sube PDF, DOCX o TXT.' });
+            continue;
+        }
+        const extracted = await extractDocument(file.path, file.mimetype);
+        const id = uuid();
+        const name = file.originalname.slice(0, 200);
+        db.prepare(`INSERT INTO ai_documents (id, user_id, conversation_id, name, mime, size, path, extracted, pages)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)`).run(id, req.user.id, name, file.mimetype, file.size, file.path, extracted?.text ?? null, extracted?.pages ?? null);
+        const chunks = extracted ? chunkDocument(extracted) : [];
+        const insert = db.prepare(`INSERT INTO document_chunks (id, document_id, user_id, conversation_id, chunk_index,
+        page, char_offset, section, label, text, chars)
+       VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`);
+        for (const chunk of chunks) {
+            insert.run(uuid(), id, req.user.id, chunk.index, chunk.page, chunk.charOffset, chunk.section, name, chunk.text, chunk.text.length);
+        }
+        out.push({
+            id,
+            name,
+            mime: file.mimetype,
+            size: file.size,
+            pages: extracted?.pages ?? null,
+            chars: extracted?.text.length ?? 0,
+            chunks: chunks.length,
+            status: extracted?.text ? 'ready' : 'empty',
+            note: extracted?.text
+                ? chunks.length > 0
+                    ? `${chunks.length} fragmento(s) con página/sección listos para estudiar.`
+                    : 'El documento es corto; se usará completo.'
+                : file.mimetype === 'application/pdf'
+                    ? 'No se detectó texto legible. Si es un PDF escaneado, este servidor no tiene OCR configurado; no se inventará su contenido.'
+                    : 'No se pudo extraer texto del archivo.',
+        });
+    }
+    res.status(201).json({ documents: out });
+}));
+hermesRouter.get('/documents/:id/preview', asyncHandler(async (req, res) => {
+    const doc = ownDocument(req.user.id, req.params.id);
+    const chunks = documentChunks(doc.id, req.user.id);
+    const text = String(doc.extracted ?? '');
+    res.json({
+        document: {
+            id: doc.id,
+            name: doc.name,
+            mime: doc.mime,
+            size: doc.size,
+            pages: doc.pages,
+            chars: text.length,
+            createdAt: doc.created_at,
+            status: text ? 'ready' : 'empty',
+            ocrNote: text
+                ? null
+                : 'No hay texto legible. El OCR no está configurado en este servidor; no se inventa el contenido.',
+        },
+        preview: text.slice(0, 14_000),
+        truncated: text.length > 14_000,
+        chunks: chunks.slice(0, 40).map((c) => ({
+            id: c.id,
+            index: c.chunkIndex,
+            page: c.page,
+            section: c.section,
+            chars: c.text.length,
+            excerpt: quote(c.text, 420),
+        })),
+        totalChunks: chunks.length,
+    });
+}));
+hermesRouter.delete('/documents/:id', asyncHandler(async (req, res) => {
+    const doc = db.prepare('SELECT * FROM ai_documents WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
+    if (!doc)
+        throw notFound('Documento no encontrado.');
+    safeUnlink(doc.path);
+    db.prepare('DELETE FROM ai_documents WHERE id = ?').run(doc.id);
+    res.json({ ok: true });
+}));
+// ── Exámenes escritos y orales ───────────────────────────────
+const createExamSchema = z.object({
+    documentId: z.string().uuid(),
+    format: z.enum(['written', 'oral']).default('written'),
+    studyMode: z.enum(MODES).default('repaso'),
+    difficulty: z.enum(['facil', 'intermedio', 'dificil']).default('intermedio'),
+    questionCount: z.number().int().min(3).max(20).default(8),
+    types: z.array(z.enum(KINDS)).max(7).default([]),
+    section: z.string().trim().max(160).default(''),
+    scope: z.enum(['all', 'random']).default('all'),
+});
+hermesRouter.post('/exams', asyncHandler(async (req, res) => {
+    const data = createExamSchema.parse(req.body ?? {});
+    const doc = ownDocument(req.user.id, data.documentId);
+    const chunks = documentChunks(doc.id, req.user.id);
+    if (chunks.length === 0 || !doc.extracted) {
+        throw badRequest('Este archivo no tiene texto legible. Si es un PDF escaneado, necesitas OCR, que no está configurado en el servidor. Hermes no inventará preguntas sobre contenido que no puede leer.');
+    }
+    const selected = selectChunks(chunks, data.section, data.scope, data.questionCount);
+    const generated = await generateQuestions({
+        chunks: selected,
+        documentId: doc.id,
+        documentName: doc.name,
+        count: data.questionCount,
+        difficulty: data.difficulty,
+        mode: data.studyMode,
+        types: data.types,
+    });
+    if (generated.questions.length === 0) {
+        throw badRequest('No hay suficiente texto verificable para crear preguntas con este documento. Prueba otra sección o sube un archivo con más contenido legible.');
+    }
+    const examId = uuid();
+    const title = `Hermes · ${doc.name}`;
+    const inserted = [];
+    db.exec('BEGIN');
+    try {
+        db.prepare(`INSERT INTO hermes_exams (id, user_id, document_id, title, format, study_mode, difficulty,
+        question_count, generated_by, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(examId, req.user.id, doc.id, title, data.format, data.studyMode, data.difficulty, generated.questions.length, generated.generatedBy, generated.note);
+        const insert = db.prepare(`INSERT INTO hermes_exam_questions (id, exam_id, position, kind, prompt, options_json,
+        correct_json, expected_text, explanation, source_text, page, section, chunk_index, citations_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+        generated.questions.forEach((q, index) => {
+            const id = uuid();
+            insert.run(id, examId, index + 1, q.kind, q.prompt, JSON.stringify(q.options), JSON.stringify({ index: q.correctIndex }), q.expected, q.explanation, q.sourceText, q.page, q.section, q.chunkIndex, JSON.stringify(q.citations));
+            inserted.push({ id, q });
+        });
+        db.exec('COMMIT');
+    }
+    catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+    }
+    res.status(201).json({
+        ...examView(req.user.id, examId),
+        note: generated.note,
+        generatedBy: generated.generatedBy,
+    });
+}));
+hermesRouter.get('/exams', asyncHandler(async (req, res) => {
+    const rows = db
+        .prepare(`SELECT e.*, d.name AS document_name,
+              (SELECT COUNT(*) FROM hermes_exam_questions q WHERE q.exam_id = e.id) AS total,
+              (SELECT COUNT(*) FROM hermes_answers a WHERE a.exam_id = e.id) AS answered
+       FROM hermes_exams e JOIN ai_documents d ON d.id = e.document_id
+       WHERE e.user_id = ? ORDER BY e.created_at DESC LIMIT 60`)
+        .all(req.user.id);
+    res.json({
+        exams: rows.map((e) => ({
+            id: e.id,
+            title: e.title,
+            documentId: e.document_id,
+            documentName: e.document_name,
+            format: e.format,
+            studyMode: e.study_mode,
+            difficulty: e.difficulty,
+            questionCount: e.question_count,
+            status: e.status,
+            score: e.score,
+            total: e.total,
+            answered: e.answered,
+            createdAt: e.created_at,
+            completedAt: e.completed_at,
+        })),
+    });
+}));
+hermesRouter.get('/exams/:id', asyncHandler(async (req, res) => {
+    res.json(examView(req.user.id, req.params.id));
+}));
+/**
+ * Todas las preguntas de un examen sin las respuestas correctas. Permite el
+ * modo "responder todo al final" de los exámenes escritos.
+ */
+hermesRouter.get('/exams/:id/questions', asyncHandler(async (req, res) => {
+    const exam = ownedExam(req.user.id, req.params.id);
+    const rows = db
+        .prepare('SELECT * FROM hermes_exam_questions WHERE exam_id = ? ORDER BY position')
+        .all(exam.id);
+    const saved = db
+        .prepare('SELECT question_id, answer_text, answer_index, verdict FROM hermes_answers WHERE exam_id = ?')
+        .all(exam.id);
+    const byQuestion = new Map(saved.map((row) => [row.question_id, row]));
+    res.json({
+        exam: {
+            id: exam.id,
+            title: exam.title,
+            format: exam.format,
+            studyMode: exam.study_mode,
+            difficulty: exam.difficulty,
+            status: exam.status,
+            documentName: db.prepare('SELECT name FROM ai_documents WHERE id = ?').get(exam.document_id)?.name ?? null,
+        },
+        progress: examSummary(exam.id),
+        questions: rows.map((row) => {
+            const answer = byQuestion.get(row.id);
+            return {
+                ...publicQuestion(row),
+                saved: answer
+                    ? { answerText: answer.answer_text, answerIndex: answer.answer_index, verdict: answer.verdict }
+                    : null,
+            };
+        }),
+    });
+}));
+const answerSchema = z.object({
+    questionId: z.string().uuid(),
+    answerText: z.string().max(6000).default(''),
+    answerIndex: z.number().int().min(0).max(5).nullable().optional(),
+    unclear: z.boolean().optional(),
+    transcriptConfidence: z.number().min(0).max(1).nullable().optional(),
+});
+hermesRouter.post('/exams/:id/answers', asyncHandler(async (req, res) => {
+    const data = answerSchema.parse(req.body ?? {});
+    const userId = req.user.id;
+    const exam = ownedExam(userId, req.params.id);
+    if (exam.status === 'completed')
+        throw conflict('Este examen ya terminó. Abre el resultado o crea uno nuevo.');
+    const row = db
+        .prepare('SELECT * FROM hermes_exam_questions WHERE id = ? AND exam_id = ?')
+        .get(data.questionId, exam.id);
+    if (!row)
+        throw notFound('Pregunta no encontrada en este examen.');
+    if (db.prepare('SELECT 1 FROM hermes_answers WHERE exam_id = ? AND question_id = ?').get(exam.id, data.questionId)) {
+        throw conflict('Esta pregunta ya fue respondida.');
+    }
+    // Si el micrófono no captó bien, no se penaliza: se pide repetir y no se
+    // registra ningún intento.
+    if (data.unclear) {
+        return res.json({
+            recorded: false,
+            unclear: true,
+            message: 'No se registró la respuesta. Repite la respuesta cuando estés listo.',
+            progress: examSummary(exam.id),
+            next: row ? publicQuestion(row) : null,
+        });
+    }
+    if ((data.answerText.trim().length === 0) && (data.answerIndex === null || data.answerIndex === undefined)) {
+        throw badRequest('Escribe o dicta una respuesta antes de continuar.');
+    }
+    if (data.transcriptConfidence !== null && data.transcriptConfidence !== undefined && data.transcriptConfidence < 0.35 && exam.format === 'oral') {
+        return res.json({
+            recorded: false,
+            unclear: true,
+            message: 'La transcripción es poco clara. Repite la respuesta para no calificarla por un fallo del micrófono.',
+            progress: examSummary(exam.id),
+            next: publicQuestion(row),
+        });
+    }
+    const question = rowToQuestion(row);
+    const graded = await gradeOpenAnswer({
+        question,
+        answerText: data.answerText,
+        answerIndex: data.answerIndex ?? null,
+        oral: exam.format === 'oral',
+    });
+    db.prepare(`INSERT INTO hermes_answers (id, exam_id, question_id, user_id, answer_text, answer_index,
+      verdict, score, feedback, missing_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(uuid(), exam.id, row.id, userId, data.answerText.trim(), data.answerIndex ?? null, graded.verdict, graded.score, graded.feedback, JSON.stringify(graded.missing));
+    const progress = examSummary(exam.id);
+    if (progress.pending === 0) {
+        db.prepare("UPDATE hermes_exams SET status = 'completed', score = ?, completed_at = datetime('now') WHERE id = ?")
+            .run(progress.score, exam.id);
+    }
+    const reveal = exam.study_mode !== 'examen' || progress.pending === 0;
+    const next = nextQuestion(exam.id);
+    res.json({
+        recorded: true,
+        verdict: reveal ? graded.verdict : null,
+        score: reveal ? graded.score : null,
+        feedback: reveal
+            ? graded.feedback
+            : 'Respuesta registrada. En modo examen la corrección se muestra al finalizar.',
+        missing: reveal ? graded.missing : [],
+        expected: reveal ? graded.expected : null,
+        sourceText: reveal ? graded.sourceText : null,
+        page: reveal ? graded.page : null,
+        section: reveal ? graded.section : null,
+        citations: reveal ? (graded.citation ? [graded.citation] : []) : [],
+        progress,
+        next: next ? publicQuestion(next) : null,
+        finished: progress.pending === 0,
+    });
+}));
+hermesRouter.post('/exams/:id/finish', asyncHandler(async (req, res) => {
+    const exam = ownedExam(req.user.id, req.params.id);
+    const progress = examSummary(exam.id);
+    if (exam.status !== 'completed') {
+        db.prepare("UPDATE hermes_exams SET status = 'completed', score = ?, completed_at = datetime('now') WHERE id = ?")
+            .run(progress.score, exam.id);
+    }
+    res.json(resultView(req.user.id, exam.id));
+}));
+hermesRouter.get('/exams/:id/result', asyncHandler(async (req, res) => {
+    res.json(resultView(req.user.id, req.params.id));
+}));
+hermesRouter.post('/exams/:id/practice-failed', asyncHandler(async (req, res) => {
+    const userId = req.user.id;
+    const exam = ownedExam(userId, req.params.id);
+    const failed = db
+        .prepare(`SELECT q.* FROM hermes_exam_questions q
+       JOIN hermes_answers a ON a.question_id = q.id AND a.exam_id = q.exam_id
+       WHERE q.exam_id = ? AND a.verdict IN ('incorrect','partial','unclear') ORDER BY q.position`)
+        .all(exam.id);
+    if (failed.length === 0)
+        throw badRequest('No hay preguntas falladas que repetir en este examen.');
+    const newId = uuid();
+    db.exec('BEGIN');
+    try {
+        db.prepare(`INSERT INTO hermes_exams (id, user_id, document_id, title, format, study_mode, difficulty,
+        question_count, generated_by, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'fallback', ?)`).run(newId, userId, exam.document_id, `Refuerzo · ${exam.title}`, exam.format, 'repaso', exam.difficulty, failed.length, 'Práctica creada solo con las preguntas que necesitas reforzar.');
+        const insert = db.prepare(`INSERT INTO hermes_exam_questions (id, exam_id, position, kind, prompt, options_json,
+        correct_json, expected_text, explanation, source_text, page, section, chunk_index, citations_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+        failed.forEach((q, index) => {
+            insert.run(uuid(), newId, index + 1, q.kind, q.prompt, q.options_json, q.correct_json, q.expected_text, q.explanation, q.source_text, q.page, q.section, q.chunk_index, q.citations_json);
+        });
+        db.exec('COMMIT');
+    }
+    catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+    }
+    res.status(201).json(examView(userId, newId));
+}));
+hermesRouter.delete('/exams/:id', asyncHandler(async (req, res) => {
+    const exam = ownedExam(req.user.id, req.params.id);
+    db.prepare('DELETE FROM hermes_exams WHERE id = ?').run(exam.id);
+    res.json({ ok: true });
+}));
+// ── Chat académico con RAG sobre los documentos ──────────────
+function searchChunks(userId, documentId, question, limit = 6) {
+    const terms = queryTerms(question);
+    const summaryIntent = /resum|de que trata|de qué trata|idea principal|puntos importantes|conceptos clave|explica el documento/i.test(question);
+    const rows = [];
+    if (terms.length > 0) {
+        const query = terms.map((t) => `"${t.replace(/"/g, '')}"`).join(' OR ');
+        try {
+            rows.push(...db
+                .prepare(`SELECT c.id, c.chunk_index AS chunkIndex, c.page, c.section, c.char_offset AS charOffset,
+                    c.text, c.label, bm25(document_chunks_fts) AS rank
+             FROM document_chunks_fts
+             JOIN document_chunks c ON c.rowid = document_chunks_fts.rowid
+             WHERE document_chunks_fts MATCH ? AND c.user_id = ?
+               AND (? = '' OR c.document_id = ?)
+             ORDER BY rank LIMIT ?`)
+                .all(query, userId, documentId ?? '', documentId ?? '', limit));
+        }
+        catch {
+            /* la consulta FTS puede fallar con términos muy cortos; se usa LIKE */
+        }
+    }
+    if (rows.length === 0 && terms.length > 0) {
+        const clauses = terms.slice(0, 5).map(() => 'LOWER(c.text) LIKE ?').join(' OR ');
+        const params = terms.slice(0, 5).map((t) => `%${fold(t)}%`);
+        rows.push(...db
+            .prepare(`SELECT c.id, c.chunk_index AS chunkIndex, c.page, c.section, c.char_offset AS charOffset,
+                  c.text, c.label
+           FROM document_chunks c
+           WHERE c.user_id = ? AND (? = '' OR c.document_id = ?) AND (${clauses})
+           LIMIT ?`)
+            .all(userId, documentId ?? '', documentId ?? '', ...params, limit));
+    }
+    if (rows.length === 0 && summaryIntent) {
+        rows.push(...db
+            .prepare(`SELECT c.id, c.chunk_index AS chunkIndex, c.page, c.section, c.char_offset AS charOffset,
+                  c.text, c.label
+           FROM document_chunks c
+           WHERE c.user_id = ? AND (? = '' OR c.document_id = ?)
+           ORDER BY c.chunk_index LIMIT ?`)
+            .all(userId, documentId ?? '', documentId ?? '', Math.min(5, limit)));
+    }
+    const seen = new Set();
+    return rows
+        .filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)))
+        .slice(0, limit)
+        .map((r) => ({
+        id: r.id,
+        chunkIndex: Number(r.chunkIndex),
+        page: r.page ?? null,
+        section: r.section ?? null,
+        charOffset: Number(r.charOffset ?? 0),
+        text: r.text,
+        label: r.label,
+    }));
+}
+const chatSchema = z.object({
+    message: z.string().trim().min(2).max(2000),
+    documentId: z.string().uuid().nullable().optional(),
+    voice: z.boolean().optional(),
+});
+hermesRouter.post('/chat', asyncHandler(async (req, res) => {
+    const data = chatSchema.parse(req.body ?? {});
+    const userId = req.user.id;
+    if (data.documentId)
+        ownDocument(userId, data.documentId);
+    const historyRows = db
+        .prepare(`SELECT role, content FROM hermes_chat_messages
+       WHERE user_id = ? AND (? IS NULL OR document_id = ?) ORDER BY created_at DESC LIMIT 6`)
+        .all(userId, data.documentId ?? null, data.documentId ?? null);
+    const history = historyRows.reverse().map((r) => ({ role: r.role, content: r.content }));
+    const chunks = searchChunks(userId, data.documentId ?? null, data.message, 6);
+    const documentName = data.documentId
+        ? String(db.prepare('SELECT name FROM ai_documents WHERE id = ?').get(data.documentId)?.name ?? 'Documento')
+        : 'Tus documentos';
+    const sources = chunks.map((chunk, index) => ({
+        ref: `F${index + 1}`,
+        citation: chunkToCitation(chunk, data.documentId ?? '', `F${index + 1}`),
+        text: chunk.text,
+    }));
+    const response = await answerWithSources({
+        question: data.message,
+        sources,
+        history,
+        documentName,
+    });
+    db.prepare(`INSERT INTO hermes_chat_messages (id, user_id, document_id, role, content, citations_json)
+     VALUES (?, ?, ?, 'user', ?, '[]')`).run(uuid(), userId, data.documentId ?? null, data.message);
+    db.prepare(`INSERT INTO hermes_chat_messages (id, user_id, document_id, role, content, citations_json)
+     VALUES (?, ?, ?, 'assistant', ?, ?)`).run(uuid(), userId, data.documentId ?? null, response.answer, JSON.stringify(response.citations));
+    res.json({
+        answer: response.answer,
+        citations: response.citations,
+        fallback: response.fallback,
+        noInfo: response.answer === NO_INFO_ANSWER,
+        documentId: data.documentId ?? null,
+    });
+}));
+hermesRouter.get('/chat/history', asyncHandler(async (req, res) => {
+    const documentId = typeof req.query.documentId === 'string' ? req.query.documentId : null;
+    const rows = db
+        .prepare(`SELECT id, role, content, citations_json, created_at FROM hermes_chat_messages
+       WHERE user_id = ? AND (? IS NULL OR document_id = ?)
+       ORDER BY created_at DESC LIMIT 40`)
+        .all(req.user.id, documentId, documentId);
+    res.json({
+        messages: rows.reverse().map((r) => ({
+            id: r.id,
+            role: r.role,
+            content: r.content,
+            citations: parseJson(r.citations_json, []),
+            createdAt: r.created_at,
+        })),
+    });
+}));
+// ── Progreso real ────────────────────────────────────────────
+hermesRouter.get('/progress', asyncHandler(async (req, res) => {
+    const userId = req.user.id;
+    const exams = db
+        .prepare(`SELECT e.*, d.name AS document_name,
+              (SELECT COUNT(*) FROM hermes_exam_questions q WHERE q.exam_id = e.id) AS total
+       FROM hermes_exams e JOIN ai_documents d ON d.id = e.document_id
+       WHERE e.user_id = ? ORDER BY e.created_at DESC`)
+        .all(userId);
+    const answers = db
+        .prepare(`SELECT a.verdict, a.score, q.section, q.kind, a.created_at
+       FROM hermes_answers a JOIN hermes_exam_questions q ON q.id = a.question_id
+       WHERE a.user_id = ? ORDER BY a.created_at DESC LIMIT 1000`)
+        .all(userId);
+    const docs = db
+        .prepare('SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(COALESCE(extracted, \'\'))), 0) AS chars FROM ai_documents WHERE user_id = ?')
+        .get(userId);
+    const completed = exams.filter((e) => e.status === 'completed' && e.score !== null);
+    const avg = completed.length
+        ? Math.round(completed.reduce((sum, e) => sum + Number(e.score), 0) / completed.length)
+        : 0;
+    const bySection = new Map();
+    for (const a of answers) {
+        const key = a.section ?? 'Sin sección';
+        const item = bySection.get(key) ?? { section: key, total: 0, points: 0 };
+        item.total += 1;
+        item.points += Number(a.score);
+        bySection.set(key, item);
+    }
+    const sections = [...bySection.values()]
+        .map((s) => ({ section: s.section, total: s.total, score: s.total ? Math.round((s.points / s.total) * 100) : 0 }))
+        .sort((a, b) => a.score - b.score);
+    const days = new Set(answers.map((a) => String(a.created_at).slice(0, 10)));
+    let streak = 0;
+    const cursor = new Date();
+    for (;;) {
+        const key = cursor.toISOString().slice(0, 10);
+        if (!days.has(key))
+            break;
+        streak += 1;
+        cursor.setUTCDate(cursor.getUTCDate() - 1);
+    }
+    res.json({
+        summary: {
+            examsTotal: exams.length,
+            examsCompleted: completed.length,
+            averageScore: avg,
+            bestScore: completed.length ? Math.max(...completed.map((e) => Number(e.score))) : 0,
+            answers: answers.length,
+            correct: answers.filter((a) => a.verdict === 'correct').length,
+            partial: answers.filter((a) => a.verdict === 'partial').length,
+            incorrect: answers.filter((a) => a.verdict === 'incorrect').length,
+            unclear: answers.filter((a) => a.verdict === 'unclear').length,
+            documents: docs.n,
+            documentChars: docs.chars,
+            studyDays: days.size,
+            streak,
+        },
+        sections,
+        weakTopics: sections.filter((s) => s.total >= 2 && s.score < 70),
+        recentExams: exams.slice(0, 8).map((e) => ({
+            id: e.id,
+            title: e.title,
+            documentName: e.document_name,
+            format: e.format,
+            status: e.status,
+            score: e.score,
+            total: e.total,
+            createdAt: e.created_at,
+        })),
+    });
+}));
+//# sourceMappingURL=hermes.routes.js.map

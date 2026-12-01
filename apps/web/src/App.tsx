@@ -8,6 +8,12 @@ import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
 import AiChat from './pages/AiChat';
 import Tutor from './pages/Tutor';
+import Hermes from './pages/Hermes';
+import HermesDocuments from './pages/HermesDocuments';
+import HermesChat from './pages/HermesChat';
+import HermesExams from './pages/HermesExams';
+import HermesProgress from './pages/HermesProgress';
+import HermesCustomize from './pages/HermesCustomize';
 import LibraryPage from './pages/Library';
 import NormDetail from './pages/NormDetail';
 import NewsPage from './pages/News';
@@ -130,6 +136,12 @@ export default function App() {
         <Route index element={<Dashboard />} />
         <Route path="/ai" element={<AiChat />} />
         <Route path="/tutor" element={<Tutor />} />
+        <Route path="/hermes" element={<Hermes />} />
+        <Route path="/hermes/documentos" element={<HermesDocuments />} />
+        <Route path="/hermes/hablar" element={<HermesChat />} />
+        <Route path="/hermes/cuestionarios" element={<HermesExams />} />
+        <Route path="/hermes/progreso" element={<HermesProgress />} />
+        <Route path="/hermes/personalizar" element={<HermesCustomize />} />
         <Route path="/biblioteca" element={<LibraryPage />} />
         <Route path="/biblioteca/:slug" element={<NormDetail />} />
         <Route path="/noticias" element={<NewsPage />} />

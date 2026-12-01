@@ -35,6 +35,13 @@
   ],
   "shortcuts": [
     {
+      "name": "Hermes · Tutor con voz",
+      "short_name": "Hermes",
+      "description": "Estudia tus documentos, habla con Hermes y rinde exámenes orales o escritos",
+      "url": "/hermes",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
       "name": "Biblioteca jurídica",
       "short_name": "Biblioteca",
       "description": "Normas, artículos y búsqueda en el corpus jurídico",

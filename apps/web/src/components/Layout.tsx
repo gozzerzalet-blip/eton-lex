@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Bell, BookMarked, ChevronRight, Command, GraduationCap, Home, Library, LogOut, Menu, MessageSquare,
-  Newspaper, Scale, Search, Settings, ShieldCheck, Sparkles, User, Users, Video, X,
+  Bell, BookMarked, ChevronRight, Command, FileText, Ghost, GraduationCap, Home, Library, LineChart, LogOut,
+  Menu, MessageSquare, Mic, Newspaper, Palette, Scale, Search, Settings, ShieldCheck, Sparkles, User, Users,
+  Video, X,
 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api';
@@ -24,6 +25,15 @@ const NAV = [
   { to: '/actualizaciones', label: 'Actualizaciones', icon: Scale },
 ];
 
+const HERMES = [
+  { to: '/hermes', label: 'Inicio de Hermes', icon: Ghost, end: true },
+  { to: '/hermes/documentos', label: 'Mis documentos', icon: FileText },
+  { to: '/hermes/hablar', label: 'Hablar con Hermes', icon: Mic },
+  { to: '/hermes/cuestionarios', label: 'Cuestionarios', icon: GraduationCap },
+  { to: '/hermes/progreso', label: 'Mi progreso', icon: LineChart },
+  { to: '/hermes/personalizar', label: 'Personaliza a Hermes', icon: Palette },
+];
+
 const SOCIAL = [
   { to: '/comunidad', label: 'Comunidad', icon: Users },
   { to: '/mensajes', label: 'Mensajes', icon: MessageSquare },
@@ -38,7 +48,7 @@ const ACCOUNT = [
 const MOBILE_NAV = [
   { to: '/', label: 'Inicio', icon: Home, end: true },
   { to: '/ai', label: 'ETON AI', icon: Sparkles },
-  { to: '/tutor', label: 'Tutor', icon: GraduationCap },
+  { to: '/hermes', label: 'Hermes', icon: Ghost },
   { to: '/biblioteca', label: 'Biblioteca', icon: Library },
   { to: '/mensajes', label: 'Mensajes', icon: MessageSquare },
   { to: '/salas', label: 'Salas', icon: Video },
@@ -104,7 +114,7 @@ export default function Layout() {
 
   const unread = notifData?.unread ?? 0;
 
-  const links = useMemo(() => ({ NAV, SOCIAL, ACCOUNT }), []);
+  const links = useMemo(() => ({ NAV, HERMES, SOCIAL, ACCOUNT }), []);
 
   const sidebar = (
     <div className="flex h-full flex-col">
@@ -114,6 +124,8 @@ export default function Layout() {
 
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 pb-4 no-scrollbar">
         <NavGroup items={links.NAV} />
+        <div className="divider mx-3 my-2" />
+        <NavGroup title="Hermes" items={links.HERMES} />
         <div className="divider mx-3 my-2" />
         <NavGroup items={links.SOCIAL} />
         <NavGroup items={links.ACCOUNT} />

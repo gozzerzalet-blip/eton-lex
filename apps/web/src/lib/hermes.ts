@@ -1,0 +1,359 @@
+/**
+ * Tipos y llamadas reales de Hermes.
+ * Nada de datos de demostración: todo viene de /api/hermes y, por tanto, de
+ * los documentos que el estudiante subió.
+ */
+import { api } from './api';
+
+export type HermesVerdict = 'correct' | 'partial' | 'incorrect' | 'unclear';
+export type HermesGlassesShape = 'round' | 'square' | 'oval' | 'rectangle';
+export type HermesGlassesThickness = 'thin' | 'medium' | 'thick';
+export type HermesAccessory = 'none' | 'cap' | 'headphones' | 'star';
+export type HermesStudyMode =
+  | 'socratico'
+  | 'examen'
+  | 'repaso'
+  | 'memorizacion'
+  | 'profesor'
+  | 'dificil'
+  | 'aleatorio';
+
+export type HermesProfile = {
+  glassesShape: HermesGlassesShape;
+  glassesColor: string;
+  glassesThickness: HermesGlassesThickness;
+  accessory: HermesAccessory;
+  voiceUri: string | null;
+  voiceRate: number;
+  voicePitch: number;
+  voiceLang: string;
+  updatedAt: string;
+};
+
+export type HermesDocument = {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  pages: number | null;
+  chars: number;
+  chunks: number;
+  createdAt: string;
+  status: 'ready' | 'empty';
+  format: string;
+};
+
+export type HermesCitation = {
+  ref: string;
+  label: string;
+  documentId: string;
+  documentName: string;
+  page: number | null;
+  section: string | null;
+  chunkIndex: number;
+};
+
+export type HermesQuestionKind =
+  | 'multiple'
+  | 'truefalse'
+  | 'cloze'
+  | 'open'
+  | 'definition'
+  | 'reasoning'
+  | 'match';
+
+export type HermesPublicQuestion = {
+  id: string;
+  position: number;
+  kind: HermesQuestionKind;
+  prompt: string;
+  options: string[];
+  page: number | null;
+  section: string | null;
+  sourceLabel: string | null;
+  citations: HermesCitation[];
+};
+
+export type HermesProgressSummary = {
+  total: number;
+  answered: number;
+  correct: number;
+  partial: number;
+  incorrect: number;
+  unclear: number;
+  pending: number;
+  score: number;
+};
+
+export type HermesExam = {
+  id: string;
+  documentId: string;
+  documentName: string | null;
+  documentPages: number | null;
+  title: string;
+  format: 'written' | 'oral';
+  studyMode: HermesStudyMode;
+  difficulty: 'facil' | 'intermedio' | 'dificil';
+  questionCount: number;
+  status: 'active' | 'completed';
+  score: number | null;
+  generatedBy: 'ai' | 'fallback';
+  note: string | null;
+  createdAt: string;
+  completedAt: string | null;
+};
+
+export type HermesExamView = {
+  exam: HermesExam;
+  progress: HermesProgressSummary;
+  next: HermesPublicQuestion | null;
+  note?: string | null;
+  generatedBy?: 'ai' | 'fallback';
+};
+
+export type HermesAllQuestions = {
+  exam: {
+    id: string;
+    title: string;
+    format: 'written' | 'oral';
+    studyMode: HermesStudyMode;
+    difficulty: 'facil' | 'intermedio' | 'dificil';
+    status: 'active' | 'completed';
+    documentName: string | null;
+  };
+  progress: HermesProgressSummary;
+  questions: Array<
+    HermesPublicQuestion & {
+      saved: { answerText: string; answerIndex: number | null; verdict: HermesVerdict } | null;
+    }
+  >;
+};
+
+export type HermesExamListItem = {
+  id: string;
+  title: string;
+  documentId: string;
+  documentName: string;
+  format: 'written' | 'oral';
+  studyMode: HermesStudyMode;
+  difficulty: 'facil' | 'intermedio' | 'dificil';
+  questionCount: number;
+  status: 'active' | 'completed';
+  score: number | null;
+  total: number;
+  answered: number;
+  createdAt: string;
+  completedAt: string | null;
+};
+
+export type HermesResultQuestion = {
+  id: string;
+  position: number;
+  kind: HermesQuestionKind;
+  prompt: string;
+  options: string[];
+  correctIndex: number | null;
+  expected: string;
+  explanation: string;
+  sourceText: string;
+  page: number | null;
+  section: string | null;
+  citations: HermesCitation[];
+  answerText: string | null;
+  answerIndex: number | null;
+  verdict: HermesVerdict | null;
+  score: number | null;
+  feedback: string | null;
+  missing: string[];
+};
+
+export type HermesResult = HermesExamView & {
+  questions: HermesResultQuestion[];
+  weakTopics: Array<{ section: string; score: number; total: number }>;
+};
+
+export type HermesAnswerResponse = {
+  recorded: boolean;
+  unclear?: boolean;
+  message?: string;
+  verdict?: HermesVerdict | null;
+  score?: number | null;
+  feedback?: string | null;
+  missing?: string[];
+  expected?: string | null;
+  sourceText?: string | null;
+  page?: number | null;
+  section?: string | null;
+  citations?: HermesCitation[];
+  progress: HermesProgressSummary;
+  next: HermesPublicQuestion | null;
+  finished: boolean;
+};
+
+export type HermesChatMessage = {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  citations: HermesCitation[];
+  createdAt: string;
+};
+
+export type HermesProgress = {
+  summary: {
+    examsTotal: number;
+    examsCompleted: number;
+    averageScore: number;
+    bestScore: number;
+    answers: number;
+    correct: number;
+    partial: number;
+    incorrect: number;
+    unclear: number;
+    documents: number;
+    documentChars: number;
+    studyDays: number;
+    streak: number;
+  };
+  sections: Array<{ section: string; total: number; score: number }>;
+  weakTopics: Array<{ section: string; total: number; score: number }>;
+  recentExams: Array<{
+    id: string;
+    title: string;
+    documentName: string;
+    format: 'written' | 'oral';
+    status: 'active' | 'completed';
+    score: number | null;
+    total: number;
+    createdAt: string;
+  }>;
+};
+
+export const hermes = {
+  profile: () => api<{ profile: HermesProfile }>('/hermes/profile'),
+  saveProfile: (patch: Partial<HermesProfile>) =>
+    api<{ profile: HermesProfile }>('/hermes/profile', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  documents: () => api<{ documents: HermesDocument[] }>('/hermes/documents'),
+  upload: (files: File[]) => {
+    const body = new FormData();
+    files.forEach((file) => body.append('files', file));
+    return api<{ documents: Array<Partial<HermesDocument> & { note?: string; error?: string }> }>(
+      '/hermes/documents',
+      { method: 'POST', body },
+    );
+  },
+  preview: (id: string) =>
+    api<{
+      document: HermesDocument & { ocrNote: string | null };
+      preview: string;
+      truncated: boolean;
+      chunks: Array<{ id: string; index: number; page: number | null; section: string | null; chars: number; excerpt: string }>;
+      totalChunks: number;
+    }>(`/hermes/documents/${id}/preview`),
+  removeDocument: (id: string) => api<{ ok: true }>(`/hermes/documents/${id}`, { method: 'DELETE' }),
+
+  exams: () => api<{ exams: HermesExamListItem[] }>('/hermes/exams'),
+  exam: (id: string) => api<HermesExamView>(`/hermes/exams/${id}`),
+  questions: (id: string) => api<HermesAllQuestions>(`/hermes/exams/${id}/questions`),
+  result: (id: string) => api<HermesResult>(`/hermes/exams/${id}/result`),
+  createExam: (input: {
+    documentId: string;
+    format: 'written' | 'oral';
+    studyMode: HermesStudyMode;
+    difficulty: 'facil' | 'intermedio' | 'dificil';
+    questionCount: number;
+    types: HermesQuestionKind[];
+    section?: string;
+    scope?: 'all' | 'random';
+  }) => api<HermesExamView>('/hermes/exams', { method: 'POST', body: JSON.stringify(input) }),
+  answer: (
+    id: string,
+    input: {
+      questionId: string;
+      answerText?: string;
+      answerIndex?: number | null;
+      unclear?: boolean;
+      transcriptConfidence?: number | null;
+    },
+  ) =>
+    api<HermesAnswerResponse>(`/hermes/exams/${id}/answers`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  finish: (id: string) => api<HermesResult>(`/hermes/exams/${id}/finish`, { method: 'POST' }),
+  practiceFailed: (id: string) =>
+    api<HermesExamView>(`/hermes/exams/${id}/practice-failed`, { method: 'POST' }),
+  removeExam: (id: string) => api<{ ok: true }>(`/hermes/exams/${id}`, { method: 'DELETE' }),
+
+  chat: (input: { message: string; documentId?: string | null }) =>
+    api<{
+      answer: string;
+      citations: HermesCitation[];
+      fallback: boolean;
+      noInfo: boolean;
+      documentId: string | null;
+    }>('/hermes/chat', { method: 'POST', body: JSON.stringify(input) }),
+  history: (documentId?: string | null) =>
+    api<{ messages: HermesChatMessage[] }>(
+      `/hermes/chat/history${documentId ? `?documentId=${encodeURIComponent(documentId)}` : ''}`,
+    ),
+  progress: () => api<HermesProgress>('/hermes/progress'),
+};
+
+export const MODE_INFO: Record<HermesStudyMode, { label: string; description: string }> = {
+  socratico: {
+    label: 'Socrático',
+    description: 'Hermes pregunta y te guía con preguntas hasta que llegas tú a la respuesta.',
+  },
+  examen: {
+    label: 'Examen',
+    description: 'Corrección guardada y revelada al final, como en una evaluación real.',
+  },
+  repaso: {
+    label: 'Repaso',
+    description: 'Preguntas variadas con corrección inmediata y cita de la página.',
+  },
+  memorizacion: {
+    label: 'Memorización',
+    description: 'Definiciones, completar frases y verdadero/falso sobre el texto exacto.',
+  },
+  profesor: {
+    label: 'Profesor',
+    description: 'Hermes explica el documento y luego comprueba si lo entendiste.',
+  },
+  dificil: {
+    label: 'Difícil',
+    description: 'Razonamiento y preguntas abiertas que exigen relacionar ideas.',
+  },
+  aleatorio: {
+    label: 'Aleatorio',
+    description: 'Mezcla todos los tipos de pregunta del documento.',
+  },
+};
+
+export const KIND_LABEL: Record<HermesQuestionKind, string> = {
+  multiple: 'Opción múltiple',
+  truefalse: 'Verdadero o falso',
+  cloze: 'Completar',
+  open: 'Respuesta abierta',
+  definition: 'Definición',
+  reasoning: 'Razonamiento',
+  match: 'Relacionar',
+};
+
+export const VERDICT_INFO: Record<HermesVerdict, { label: string; tone: string }> = {
+  correct: { label: 'Correcto', tone: 'text-emerald-700 dark:text-emerald-400' },
+  partial: { label: 'Parcial', tone: 'text-amber-700 dark:text-amber-400' },
+  incorrect: { label: 'Incorrecto', tone: 'text-rose-700 dark:text-rose-400' },
+  unclear: { label: 'No se entendió', tone: 'text-sky-700 dark:text-sky-400' },
+};
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
