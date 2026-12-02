@@ -6,7 +6,8 @@ import {
 import { toast } from 'sonner';
 import { hermes, type HermesChatMessage, type HermesCitation } from '../lib/hermes';
 import { useHermesVoice, isSpeechRecognitionSupported } from '../lib/useHermesVoice';
-import { HermesAvatar, type HermesState } from '../components/HermesAvatar';
+import { type HermesState } from '../components/HermesAvatar';
+import { HermesTutorAvatar } from '../components/HermesTutorAvatar';
 import { Badge, SectionHeader, Skeleton } from '../components/ui';
 import { cn } from '../lib/utils';
 
@@ -165,7 +166,7 @@ export default function HermesChat() {
 
       <div className="card mt-4 grid gap-4 p-4 sm:grid-cols-[150px_1fr] sm:p-5">
         <div className="flex flex-col items-center gap-2">
-          <HermesAvatar size={140} state={avatarState} />
+          <HermesTutorAvatar size={140} state={avatarState} />
           <p className="text-[11px] uppercase tracking-[0.14em] text-fg/40">{STATE_LABEL[avatarState]}</p>
         </div>
         <div className="min-w-0">

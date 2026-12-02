@@ -229,7 +229,8 @@ export async function gradeOpenAnswer(input: {
   );
 
   const answer = input.answerText.trim();
-  if (!answer) {
+  const hasChoice = input.answerIndex !== null && input.answerIndex !== undefined;
+  if (!answer && !hasChoice) {
     return {
       ...base,
       verdict: 'incorrect',

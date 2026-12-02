@@ -4,7 +4,7 @@ import {
   ArrowRight, BookOpenCheck, FileText, Flame, GraduationCap, Mic, Palette, Sparkles, Upload,
 } from 'lucide-react';
 import { hermes, MODE_INFO, type HermesStudyMode } from '../lib/hermes';
-import { HermesAvatar } from '../components/HermesAvatar';
+import { HermesTutorAvatar } from '../components/HermesTutorAvatar';
 import { Badge, Skeleton } from '../components/ui';
 
 export default function Hermes() {
@@ -23,7 +23,7 @@ export default function Hermes() {
         <div className="pointer-events-none absolute -right-24 -top-28 h-72 w-72 rounded-full bg-fg/[.03] blur-2xl" />
         <div className="relative grid items-center gap-6 sm:grid-cols-[190px_1fr]">
           <div className="flex justify-center sm:justify-start">
-            <HermesAvatar size={180} state={ready.length > 0 ? 'idle' : 'thinking'} />
+            <HermesTutorAvatar size={180} state={ready.length > 0 ? 'idle' : 'thinking'} />
           </div>
           <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-fg/40">Tu tutor académico</p>

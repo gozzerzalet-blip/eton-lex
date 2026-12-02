@@ -1,7 +1,7 @@
 import { updateSocketToken } from './socket';
 
 let accessToken: string | null = null;
-let refreshing: Promise<boolean> | null = null;
+let refreshing: Promise<{ accessToken: string; user: unknown } | null> | null = null;
 
 export class ApiClientError extends Error {
   status: number;
@@ -25,20 +25,25 @@ export function getAccessToken() {
 
 type Options = { noRetry?: boolean; raw?: boolean };
 
-async function refresh(): Promise<boolean> {
+type RefreshResult = { accessToken: string; user: unknown } | null;
+
+// El refresh token es de un solo uso: dos peticiones simultáneas harían que la
+// segunda llegue con un token ya rotado, falle con 401 y borre la cookie,
+// cerrando la sesión. Por eso todas las llamadas comparten la misma petición.
+function requestRefresh(): Promise<RefreshResult> {
   if (!refreshing) {
-    refreshing = (async () => {
+    refreshing = (async (): Promise<RefreshResult> => {
       try {
         const res = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' });
-        if (!res.ok) return false;
+        if (!res.ok) return null;
         const data = await res.json();
         accessToken = data.accessToken as string;
         // El socket se autenticó con el token anterior; si se reconecta después
         // de este refresh necesita presentar el nuevo, no uno expirado.
         updateSocketToken(accessToken);
-        return true;
+        return { accessToken: accessToken as string, user: data.user };
       } catch {
-        return false;
+        return null;
       } finally {
         setTimeout(() => { refreshing = null; }, 50);
       }
@@ -47,17 +52,12 @@ async function refresh(): Promise<boolean> {
   return refreshing;
 }
 
+async function refresh(): Promise<boolean> {
+  return (await requestRefresh()) !== null;
+}
+
 export async function refreshSession(): Promise<{ accessToken: string; user: unknown } | null> {
-  try {
-    const res = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' });
-    if (!res.ok) return null;
-    const data = await res.json();
-    accessToken = data.accessToken as string;
-    updateSocketToken(accessToken);
-    return data;
-  } catch {
-    return null;
-  }
+  return requestRefresh();
 }
 
 export async function api<T = unknown>(path: string, init: RequestInit = {}, opts: Options = {}): Promise<T> {

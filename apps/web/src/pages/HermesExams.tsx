@@ -12,7 +12,8 @@ import {
   type HermesResult, type HermesStudyMode, type HermesVerdict,
 } from '../lib/hermes';
 import { useHermesVoice, isSpeechRecognitionSupported } from '../lib/useHermesVoice';
-import { HermesAvatar, type HermesState } from '../components/HermesAvatar';
+import { type HermesState } from '../components/HermesAvatar';
+import { HermesTutorAvatar } from '../components/HermesTutorAvatar';
 import { Badge, EmptyState, SectionHeader, Skeleton } from '../components/ui';
 import { CitationList } from './HermesChat';
 import { cn } from '../lib/utils';
@@ -362,7 +363,7 @@ export default function HermesExams() {
           <div className="card p-4 sm:p-6">
             <div className="flex items-start gap-4">
               <div className="hidden shrink-0 sm:block">
-                <HermesAvatar size={92} state={avatarState} />
+                <HermesTutorAvatar size={92} state={avatarState} />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -989,7 +990,7 @@ function ResultView({
     <div className="mt-4 space-y-4">
       <div className="card p-5">
         <div className="flex flex-wrap items-center gap-5">
-          <HermesAvatar size={110} state={score >= 70 ? 'finished' : 'partial'} />
+          <HermesTutorAvatar size={110} state={score >= 70 ? 'finished' : 'partial'} />
           <div className="min-w-0 flex-1">
             <p className="text-[11px] uppercase tracking-[0.18em] text-fg/40">
               {result.exam.format === 'oral' ? 'Examen oral' : 'Examen escrito'} · {result.exam.documentName}
