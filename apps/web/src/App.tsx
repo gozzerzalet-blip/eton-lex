@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Layout from './components/Layout';
-import { TempleMark } from './components/TempleMark';
+import { BrandMark } from './components/BrandMark';
 import { useAuth } from './lib/store';
 import Login from './pages/Login';
 import Register from './pages/Register';
@@ -57,7 +57,7 @@ function Splash() {
     <div className="flex min-h-screen items-center justify-center">
       <div className="flex flex-col items-center gap-5">
         <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl border border-line/80 bg-paper text-fg shadow-[0_18px_38px_-24px_rgba(0,0,0,.9)]">
-          <TempleMark className="h-9 w-9" />
+          <BrandMark className="h-9 w-9 object-contain" />
           <span className="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset ring-white/60 dark:ring-white/10" />
         </div>
         <div className="text-center">

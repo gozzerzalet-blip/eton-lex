@@ -11,7 +11,7 @@
  * Al cambiar VERSION se invalidan las cachés antiguas en la activación.
  */
 
-const VERSION = 'eton-lex-v11';
+const VERSION = 'eton-lex-v12';
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const CACHE_PREFIX = 'eton-lex-';
@@ -36,7 +36,7 @@ const OFFLINE_HTML = `<!doctype html>
   :root { color-scheme: light dark; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center;
     background: #F1F1F3; color: #0A0A0A;
-    font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; }
+    font-family: Arial, system-ui, -apple-system, 'Segoe UI', sans-serif; }
   @media (prefers-color-scheme: dark) {
     body { background: #0A0A0B; color: #F4F4F6; }
     .card { background: #121214 !important; border-color: #2C2C30 !important; }
