@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+﻿import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -106,8 +106,8 @@ export default function HermesExams() {
     const settings = profile.data?.profile;
     voice.speak(question.prompt, {
       voiceUri: settings?.voiceUri ?? null,
-      rate: settings?.voiceRate ?? 0.98,
-      pitch: settings?.voicePitch ?? 0.9,
+      rate: settings?.voiceRate ?? 1,
+      pitch: settings?.voicePitch ?? 1,
       lang: settings?.voiceLang ?? 'es-PE',
       onStart: () => setAvatarState('speaking'),
       onEnd: () => setAvatarState('idle'),
@@ -157,7 +157,7 @@ export default function HermesExams() {
       setConfidence(result.confidence);
       setAvatarState('idle');
       if (result.confidence !== null && result.confidence < 0.45) {
-        toast.warning('La transcripción puede tener errores. Revísala y corrígela antes de enviar.');
+        toast.warning('La transcripciÃ³n puede tener errores. RevÃ­sala y corrÃ­gela antes de enviar.');
       }
     } catch (err) {
       toast.error((err as Error).message);
@@ -174,7 +174,7 @@ export default function HermesExams() {
       const hasChoice = selectedIndex !== null;
       const hasText = answerText.trim().length > 0;
       if (!hasChoice && !hasText) {
-        toast.error(exam.exam.format === 'oral' ? 'Dicta tu respuesta o escríbela antes de enviarla.' : 'Responde la pregunta antes de continuar.');
+        toast.error(exam.exam.format === 'oral' ? 'Dicta tu respuesta o escrÃ­bela antes de enviarla.' : 'Responde la pregunta antes de continuar.');
         return;
       }
     }
@@ -262,7 +262,7 @@ export default function HermesExams() {
       setScreen('run');
       skipLoadRef.current = true;
       setSearchParams({ exam: view.exam.id }, { replace: true });
-      toast.success('Práctica creada solo con las preguntas que necesitas reforzar.');
+      toast.success('PrÃ¡ctica creada solo con las preguntas que necesitas reforzar.');
     } catch (err) {
       toast.error((err as Error).message);
     }
@@ -283,8 +283,8 @@ export default function HermesExams() {
     const settings = profile.data?.profile;
     voice.speak(question.prompt, {
       voiceUri: settings?.voiceUri ?? null,
-      rate: settings?.voiceRate ?? 0.98,
-      pitch: settings?.voicePitch ?? 0.9,
+      rate: settings?.voiceRate ?? 1,
+      pitch: settings?.voicePitch ?? 1,
       lang: settings?.voiceLang ?? 'es-PE',
       onStart: () => setAvatarState('speaking'),
       onEnd: () => setAvatarState('idle'),
@@ -307,10 +307,10 @@ export default function HermesExams() {
         title={screen === 'result' ? 'Resultado del examen' : screen === 'run' ? 'Examen en curso' : 'Cuestionarios'}
         description={
           screen === 'result'
-            ? 'Corrección basada únicamente en tu documento, con la página para comprobarlo.'
+            ? 'CorrecciÃ³n basada Ãºnicamente en tu documento, con la pÃ¡gina para comprobarlo.'
             : screen === 'run'
-              ? 'Una pregunta a la vez. En los exámenes orales Hermes te la lee y tú respondes hablando.'
-              : 'Elige el documento, el tipo de examen y cuántas preguntas quieres. Todo se genera del texto real.'
+              ? 'Una pregunta a la vez. En los exÃ¡menes orales Hermes te la lee y tÃº respondes hablando.'
+              : 'Elige el documento, el tipo de examen y cuÃ¡ntas preguntas quieres. Todo se genera del texto real.'
         }
         action={
           screen !== 'setup' ? (
@@ -370,7 +370,7 @@ export default function HermesExams() {
                   <Badge tone="neutral">{KIND_LABEL[question.kind]}</Badge>
                   <span className="text-[11px] text-fg/40">
                     Pregunta {question.position}
-                    {question.page ? ` · pág. ${question.page}` : ''}
+                    {question.page ? ` Â· pÃ¡g. ${question.page}` : ''}
                   </span>
                 </div>
                 <p className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed text-fg/90">{question.prompt}</p>
@@ -381,7 +381,7 @@ export default function HermesExams() {
                       <Volume2 size={13} /> Escuchar de nuevo
                     </button>
                     <button className="btn btn-ghost btn-sm" onClick={() => void submitAnswer(true)} disabled={listening || submitting}>
-                      <MicOff size={13} /> No se entendió
+                      <MicOff size={13} /> No se entendiÃ³
                     </button>
                     <button className="btn btn-ghost btn-sm" onClick={voice.stop} disabled={!voice.speaking}>
                       <Square size={12} /> Detener voz
@@ -424,7 +424,7 @@ export default function HermesExams() {
                 ) : (
                   <label className="block">
                     <span className="label">
-                      {exam.exam.format === 'oral' ? 'Transcripción de tu respuesta (revísala antes de enviar)' : 'Tu respuesta'}
+                      {exam.exam.format === 'oral' ? 'TranscripciÃ³n de tu respuesta (revÃ­sala antes de enviar)' : 'Tu respuesta'}
                     </span>
                     <textarea
                       className="input min-h-[130px] resize-y text-[13px] leading-relaxed"
@@ -435,8 +435,8 @@ export default function HermesExams() {
                       }}
                       placeholder={
                         exam.exam.format === 'oral'
-                          ? 'Pulsa el micrófono y responde hablando. También puedes escribir aquí.'
-                          : 'Responde con tus propias palabras. Hermes evalúa el significado, no la redacción literal.'
+                          ? 'Pulsa el micrÃ³fono y responde hablando. TambiÃ©n puedes escribir aquÃ­.'
+                          : 'Responde con tus propias palabras. Hermes evalÃºa el significado, no la redacciÃ³n literal.'
                       }
                     />
                   </label>
@@ -455,7 +455,7 @@ export default function HermesExams() {
                         disabled={listening || submitting}
                       >
                         {listening ? <Loader2 size={14} className="animate-spin" /> : recognitionSupported ? <Mic size={14} /> : <MicOff size={14} />}
-                        {listening ? 'Escuchando…' : 'Responder hablando'}
+                        {listening ? 'Escuchandoâ€¦' : 'Responder hablando'}
                       </button>
                       {answerText.trim() && (
                         <button className="btn btn-ghost btn-sm" onClick={() => setAnswerText('')} disabled={listening}>
@@ -466,9 +466,9 @@ export default function HermesExams() {
                         className="btn btn-ghost btn-sm"
                         onClick={() => void submitAnswer(true)}
                         disabled={submitting || listening}
-                        title="No se entendió el audio: no se registra ningún intento"
+                        title="No se entendiÃ³ el audio: no se registra ningÃºn intento"
                       >
-                        No se entendió, repetir
+                        No se entendiÃ³, repetir
                       </button>
                     </>
                   )}
@@ -485,7 +485,7 @@ export default function HermesExams() {
                 {!recognitionSupported && exam.exam.format === 'oral' && (
                   <p className="mt-3 rounded-lg bg-amber-500/10 px-2.5 py-2 text-[11.5px] text-amber-800 dark:text-amber-300">
                     Este navegador no permite reconocimiento de voz. Puedes escribir tu respuesta oral y Hermes la
-                    evaluará igual; la síntesis de voz sí funciona si el navegador la ofrece.
+                    evaluarÃ¡ igual; la sÃ­ntesis de voz sÃ­ funciona si el navegador la ofrece.
                   </p>
                 )}
               </div>
@@ -596,7 +596,7 @@ function SetupForm({
         <EmptyState
           icon={<FileText size={22} />}
           title="Necesitas un documento con texto"
-          description="Los exámenes se generan únicamente con el contenido de tus archivos. Sube un PDF con texto, un DOCX o un TXT."
+          description="Los exÃ¡menes se generan Ãºnicamente con el contenido de tus archivos. Sube un PDF con texto, un DOCX o un TXT."
           action={<Link to="/hermes/documentos" className="btn btn-primary btn-sm">Subir documento</Link>}
         />
       ) : (
@@ -607,7 +607,7 @@ function SetupForm({
               <select className="input" value={selectedDoc?.id ?? ''} onChange={(event) => setDocumentId(event.target.value)}>
                 {readyDocs.map((doc) => (
                   <option key={doc.id} value={doc.id}>
-                    {doc.name} · {doc.format} · {doc.chunks} fragmento(s)
+                    {doc.name} Â· {doc.format} Â· {doc.chunks} fragmento(s)
                   </option>
                 ))}
               </select>
@@ -628,8 +628,8 @@ function SetupForm({
               </div>
               <p className="mt-1.5 text-[11px] text-fg/40">
                 {format === 'written'
-                  ? 'Preguntas en pantalla, con corrección y explicación por pregunta.'
-                  : 'Hermes lee cada pregunta en voz alta y evalúa lo que respondes hablando.'}
+                  ? 'Preguntas en pantalla, con correcciÃ³n y explicaciÃ³n por pregunta.'
+                  : 'Hermes lee cada pregunta en voz alta y evalÃºa lo que respondes hablando.'}
               </p>
             </div>
 
@@ -652,14 +652,14 @@ function SetupForm({
                     onClick={() => setDifficulty(value)}
                     className={cn('chip flex-1 justify-center capitalize', difficulty === value && 'chip-active')}
                   >
-                    {value === 'facil' ? 'Fácil' : value === 'dificil' ? 'Difícil' : 'Intermedio'}
+                    {value === 'facil' ? 'FÃ¡cil' : value === 'dificil' ? 'DifÃ­cil' : 'Intermedio'}
                   </button>
                 ))}
               </div>
             </div>
 
             <label className="block">
-              <span className="label">Número de preguntas: {questionCount}</span>
+              <span className="label">NÃºmero de preguntas: {questionCount}</span>
               <input
                 type="range"
                 min={3}
@@ -673,12 +673,12 @@ function SetupForm({
             </label>
 
             <label className="block">
-              <span className="label">Sección (opcional)</span>
+              <span className="label">SecciÃ³n (opcional)</span>
               <input
                 className="input"
                 value={section}
                 onChange={(event) => setSection(event.target.value)}
-                placeholder="Ej. «Capítulo II» o «Responsabilidad civil»"
+                placeholder="Ej. Â«CapÃ­tulo IIÂ» o Â«Responsabilidad civilÂ»"
               />
             </label>
 
@@ -699,7 +699,7 @@ function SetupForm({
 
             {format === 'written' && (
               <div className="sm:col-span-2">
-                <span className="label">Presentación</span>
+                <span className="label">PresentaciÃ³n</span>
                 <div className="flex gap-2">
                   {(['one', 'all'] as const).map((value) => (
                     <button
@@ -713,8 +713,8 @@ function SetupForm({
                 </div>
                 <p className="mt-1.5 text-[11px] text-fg/40">
                   {presentation === 'one'
-                    ? 'Ves la corrección después de cada respuesta (salvo en modo examen).'
-                    : 'Ves todas las preguntas juntas y la corrección se muestra al enviar el examen completo.'}
+                    ? 'Ves la correcciÃ³n despuÃ©s de cada respuesta (salvo en modo examen).'
+                    : 'Ves todas las preguntas juntas y la correcciÃ³n se muestra al enviar el examen completo.'}
                 </p>
               </div>
             )}
@@ -740,10 +740,10 @@ function SetupForm({
           <div className="mt-5 flex flex-wrap items-center gap-3">
             <button className="btn btn-primary" onClick={start} disabled={creating}>
               {creating ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
-              {creating ? 'Generando preguntas del documento…' : 'Comenzar examen'}
+              {creating ? 'Generando preguntas del documentoâ€¦' : 'Comenzar examen'}
             </button>
             <p className="text-[11px] text-fg/40">
-              La generación puede tardar unos segundos. Si el proveedor de IA no responde, Hermes usa frases
+              La generaciÃ³n puede tardar unos segundos. Si el proveedor de IA no responde, Hermes usa frases
               literales del documento en lugar de inventar preguntas.
             </p>
           </div>
@@ -751,9 +751,9 @@ function SetupForm({
       )}
 
       <div className="card p-4 sm:p-5">
-        <h2 className="font-display text-lg text-fg">Historial de exámenes</h2>
+        <h2 className="font-display text-lg text-fg">Historial de exÃ¡menes</h2>
         <div className="mt-3 space-y-1.5">
-          {exams.length === 0 && <p className="py-4 text-center text-[12px] text-fg/40">Aún no hay exámenes.</p>}
+          {exams.length === 0 && <p className="py-4 text-center text-[12px] text-fg/40">AÃºn no hay exÃ¡menes.</p>}
           {exams.map((exam) => (
             <button
               key={exam.id}
@@ -766,7 +766,7 @@ function SetupForm({
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] text-fg/85">{exam.documentName}</span>
                 <span className="block text-[11px] text-fg/40">
-                  {exam.format === 'oral' ? 'Oral' : 'Escrito'} · {exam.answered}/{exam.total} respondidas
+                  {exam.format === 'oral' ? 'Oral' : 'Escrito'} Â· {exam.answered}/{exam.total} respondidas
                 </span>
               </span>
               <span className="text-[12px] tabular-nums text-fg/60">
@@ -846,7 +846,7 @@ function AllQuestionsForm({
               <Badge tone="neutral">{KIND_LABEL[question.kind]}</Badge>
               <span className="text-[11px] text-fg/40">
                 Pregunta {question.position}
-                {question.page ? ` · pág. ${question.page}` : ''}
+                {question.page ? ` Â· pÃ¡g. ${question.page}` : ''}
               </span>
             </div>
             <p className="mt-2 whitespace-pre-wrap text-[14px] leading-relaxed text-fg/90">{question.prompt}</p>
@@ -887,7 +887,7 @@ function AllQuestionsForm({
       <div className="card flex flex-wrap items-center gap-3 p-4">
         <button className="btn btn-primary" onClick={() => void submitAll()} disabled={!allAnswered || busy}>
           {busy ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
-          {busy ? 'Corrigiendo con el documento…' : 'Enviar examen completo'}
+          {busy ? 'Corrigiendo con el documentoâ€¦' : 'Enviar examen completo'}
         </button>
         <p className="text-[11.5px] text-fg/45">
           {allAnswered
@@ -946,7 +946,7 @@ function FeedbackPanel({
 
       {examMode && !feedback.finished && (
         <p className="mt-3 text-[11.5px] text-fg/40">
-          En modo examen la corrección completa se muestra al terminar, para que no puedas ajustar respuestas
+          En modo examen la correcciÃ³n completa se muestra al terminar, para que no puedas ajustar respuestas
           con la respuesta del documento delante.
         </p>
       )}
@@ -957,7 +957,7 @@ function FeedbackPanel({
           {feedback.finished ? 'Ver resultados' : 'Continuar'}
         </button>
         <span className="text-[11px] text-fg/40">
-          {progress.answered}/{progress.total} respondidas · {progress.correct} correctas · {progress.partial} parciales
+          {progress.answered}/{progress.total} respondidas Â· {progress.correct} correctas Â· {progress.partial} parciales
         </span>
       </div>
     </div>
@@ -993,11 +993,11 @@ function ResultView({
           <HermesTutorAvatar size={110} state={score >= 70 ? 'finished' : 'partial'} />
           <div className="min-w-0 flex-1">
             <p className="text-[11px] uppercase tracking-[0.18em] text-fg/40">
-              {result.exam.format === 'oral' ? 'Examen oral' : 'Examen escrito'} · {result.exam.documentName}
+              {result.exam.format === 'oral' ? 'Examen oral' : 'Examen escrito'} Â· {result.exam.documentName}
             </p>
             <p className="mt-1 font-display text-4xl text-fg">{score}%</p>
             <p className="mt-1 text-[12.5px] text-fg/55">
-              {result.progress.correct} correctas · {result.progress.partial} parciales · {result.progress.incorrect} incorrectas ·{' '}
+              {result.progress.correct} correctas Â· {result.progress.partial} parciales Â· {result.progress.incorrect} incorrectas Â·{' '}
               {result.progress.unclear} sin entender, de {result.progress.total}.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -1021,7 +1021,7 @@ function ResultView({
           <div className="mt-2 flex flex-wrap gap-2">
             {result.weakTopics.map((topic) => (
               <Badge key={topic.section} tone="warn">
-                {topic.section} · {topic.score}%
+                {topic.section} Â· {topic.score}%
               </Badge>
             ))}
           </div>
@@ -1061,7 +1061,7 @@ function ResultView({
                   <span className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-fg/40">
                     <Badge tone="neutral">{KIND_LABEL[question.kind]}</Badge>
                     {info && <span className={info.tone}>{info.label}</span>}
-                    {question.page ? <span>· pág. {question.page}</span> : null}
+                    {question.page ? <span>Â· pÃ¡g. {question.page}</span> : null}
                   </span>
                 </span>
                 <ChevronRight size={14} className={cn('mt-1 shrink-0 text-fg/25 transition-transform', expanded && 'rotate-90')} />
@@ -1090,13 +1090,13 @@ function ResultView({
                   )}
                   {question.feedback && (
                     <div>
-                      <p className="text-[11px] uppercase tracking-[0.12em] text-fg/40">Corrección de Hermes</p>
+                      <p className="text-[11px] uppercase tracking-[0.12em] text-fg/40">CorrecciÃ³n de Hermes</p>
                       <p className="mt-1 whitespace-pre-wrap text-fg/70">{question.feedback}</p>
                     </div>
                   )}
                   {question.sourceText && (
                     <blockquote className="rounded-lg border-l-2 border-fg/25 bg-fg/[.03] px-3 py-2 text-[12px] italic text-fg/55">
-                      «{question.sourceText}»
+                      Â«{question.sourceText}Â»
                     </blockquote>
                   )}
                   <CitationList citations={question.citations} />

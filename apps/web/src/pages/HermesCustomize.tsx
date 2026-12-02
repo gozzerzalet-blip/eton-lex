@@ -38,8 +38,8 @@ const DEFAULTS: HermesProfile = {
   glassesThickness: 'medium',
   accessory: 'none',
   voiceUri: null,
-  voiceRate: 0.98,
-  voicePitch: 0.9,
+  voiceRate: 1,
+  voicePitch: 1,
   voiceLang: 'es-PE',
   updatedAt: '',
 };
@@ -245,8 +245,8 @@ export default function HermesCustomize() {
           <section className="card p-5">
             <h2 className="flex items-center gap-2 font-display text-lg text-fg"><Volume2 size={17} /> Voz</h2>
             <p className="mt-1 text-[12px] text-fg/45">
-              Hermes usa las voces instaladas en tu navegador o sistema. Prioriza una voz masculina en español; si
-              tu equipo no la tiene, puedes elegir otra o seguir en silencio y leer en pantalla.
+              Hermes usa las voces instaladas en tu navegador o sistema y elige la más natural en español. Si tu
+              equipo no tiene una voz adecuada, puedes elegir otra o seguir en silencio y leer en pantalla.
             </p>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <label className="block sm:col-span-2">
@@ -256,7 +256,7 @@ export default function HermesCustomize() {
                   value={draft.voiceUri ?? ''}
                   onChange={(event) => setDraft((d) => ({ ...d, voiceUri: event.target.value || null }))}
                 >
-                  <option value="">Automática (mejor voz masculina en español)</option>
+                  <option value="">Automática (voz natural en español)</option>
                   {spanishVoices.map((item) => (
                     <option key={item.voiceURI} value={item.voiceURI}>
                       {item.name} — {item.lang}

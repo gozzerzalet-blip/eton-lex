@@ -13,7 +13,7 @@
  */
 import { config } from '../../config.js';
 import { streamChat } from '../ai/providers.js';
-import { buildExtractiveQuestions, contentTerms, gradeWithDocument, normalizeModelQuestion, parseJsonArray, parseJsonObject, quote, } from './grounding.js';
+import { buildExtractiveQuestions, contentTerms, gradeWithDocument, normalizeModelQuestion, parseJsonArray, parseJsonObject, queryTerms, quote, splitSentences, } from './grounding.js';
 const ALL_KINDS = ['multiple', 'truefalse', 'cloze', 'open', 'definition', 'reasoning', 'match'];
 export const NO_INFO_ANSWER = 'No encuentro esa información en los documentos que me proporcionaste. ¿Quieres que revisemos juntos otra sección?';
 const KIND_LABEL = {
@@ -244,6 +244,44 @@ export async function gradeOpenAnswer(input) {
         return base;
     }
 }
+/**
+ * Respuesta de respaldo cuando no hay proveedor de IA: elige las frases del
+ * documento más cercanas a la pregunta y las devuelve tal cual, con su fuente.
+ * No vuelca párrafos enteros, así la lectura en voz alta suena natural y el
+ * estudiante escucha solo lo que responde a su duda.
+ */
+function extractiveAnswer(question, sources) {
+    const terms = queryTerms(question);
+    const candidates = [];
+    let order = 0;
+    for (const source of sources) {
+        for (const raw of splitSentences(source.text)) {
+            const text = raw.replace(/\s+/g, ' ').trim();
+            if (text.length < 30)
+                continue;
+            const lower = text.toLowerCase();
+            const score = terms.reduce((acc, term) => acc + (lower.includes(term) ? 1 : 0), 0);
+            order += 1;
+            candidates.push({ text, ref: source.ref, citation: source.citation, score, order });
+        }
+    }
+    if (candidates.length === 0)
+        return { answer: NO_INFO_ANSWER, citations: [] };
+    const withMatch = candidates.filter((item) => item.score > 0);
+    const chosen = (withMatch.length > 0 ? withMatch : candidates)
+        .slice()
+        .sort((a, b) => b.score - a.score || a.order - b.order)
+        .slice(0, 3)
+        .sort((a, b) => a.order - b.order);
+    const usedRefs = new Set(chosen.map((item) => item.ref));
+    const body = chosen
+        .map((item) => `${/[.!?…]$/.test(item.text) ? item.text : `${item.text}.`} [${item.ref}]`)
+        .join(' ');
+    return {
+        answer: `Tu documento lo dice así: ${body}`,
+        citations: sources.map((s) => s.citation).filter((c) => usedRefs.has(c.ref)),
+    };
+}
 /** Responde una duda usando solo los fragmentos recuperados del documento. */
 export async function answerWithSources(input) {
     if (input.sources.length === 0) {
@@ -251,12 +289,8 @@ export async function answerWithSources(input) {
     }
     const citations = input.sources.map((s) => s.citation);
     if (!config.ai.configured) {
-        const excerpts = input.sources.slice(0, 3).map((s) => `«${quote(s.text, 600)}» — ${s.citation.page ? `página ${s.citation.page}` : 'fragmento del documento'}${s.citation.section ? `, ${s.citation.section}` : ''} [${s.ref}]`);
-        return {
-            answer: `Esto es lo que dice el documento que subiste:\n\n${excerpts.join('\n\n')}\n\nNo añado información que no aparezca en él.`,
-            citations,
-            fallback: true,
-        };
+        const extracted = extractiveAnswer(input.question, input.sources);
+        return { ...extracted, fallback: true };
     }
     const sourcesText = input.sources
         .map((s) => `[${s.ref}] ${input.documentName} — ${s.citation.page ? `página ${s.citation.page}` : 'página no delimitada'}${s.citation.section ? `, sección ${s.citation.section}` : ''}\n${quote(s.text, 1600)}`)
@@ -302,12 +336,8 @@ export async function answerWithSources(input) {
     }
     catch (err) {
         console.warn('[hermes] chat con IA no disponible:', err.message);
-        const excerpts = input.sources.slice(0, 3).map((s) => `«${quote(s.text, 600)}» — ${s.citation.page ? `página ${s.citation.page}` : 'fragmento del documento'}${s.citation.section ? `, ${s.citation.section}` : ''} [${s.ref}]`);
-        return {
-            answer: `El proveedor de IA no respondió en este momento. Esto es lo que dice literalmente el documento:\n\n${excerpts.join('\n\n')}\n\nNo añado información que no aparezca en él.`,
-            citations,
-            fallback: true,
-        };
+        const extracted = extractiveAnswer(input.question, input.sources);
+        return { ...extracted, fallback: true };
     }
 }
 //# sourceMappingURL=questions.js.map

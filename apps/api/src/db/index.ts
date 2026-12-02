@@ -167,6 +167,17 @@ export function migrate(): void {
     db.exec("DELETE FROM news WHERE scope = 'internacional'");
     db.prepare("INSERT INTO schema_meta (key) VALUES ('news_sources_spanish')").run();
   }
+
+  // La voz de Hermes pasó a tono y velocidad neutros (1.00) para sonar natural.
+  // Solo se ajustan los perfiles que nunca eligieron una voz propia.
+  if (!db.prepare("SELECT 1 FROM schema_meta WHERE key = 'hermes_voice_natural'").get()) {
+    db.exec(`
+      UPDATE hermes_profiles
+      SET voice_rate = 1, voice_pitch = 1
+      WHERE voice_uri IS NULL AND voice_rate = 0.98 AND voice_pitch = 0.9
+    `);
+    db.prepare("INSERT INTO schema_meta (key) VALUES ('hermes_voice_natural')").run();
+  }
 }
 
 export const now = () => new Date().toISOString().replace('T', ' ').slice(0, 19);

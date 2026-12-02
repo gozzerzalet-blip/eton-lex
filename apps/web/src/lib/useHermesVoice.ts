@@ -18,6 +18,9 @@ const FEMALE_HINTS = [
   'elvira', 'triana', 'vera', 'dalia', 'renata', 'valeria', 'female', 'mujer',
 ];
 
+const NATURAL_HINTS = ['natural', 'neural', 'premium', 'enhanced', 'wavenet', 'studio', 'siri', 'google'];
+const ROBOTIC_HINTS = ['compact', 'espeak', 'eloquence', 'pico', 'festival', 'robot', 'básica', 'basica'];
+
 export function isSpeechSynthesisSupported() {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
 }
@@ -27,47 +30,117 @@ export function isSpeechRecognitionSupported() {
   return Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
 }
 
-/** Elige la mejor voz masculina en español disponible en este equipo. */
+/**
+ * Elige la voz más natural disponible en español, con preferencia masculina.
+ * Prioriza voces neuronales/naturales (Google, Microsoft Natural, etc.) sobre
+ * las voces compactas del sistema, que suenan metálicas.
+ */
 export function pickSpanishMaleVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
   const spanish = voices.filter((v) => v.lang?.toLowerCase().startsWith('es'));
   if (spanish.length === 0) return voices[0] ?? null;
   const score = (voice: SpeechSynthesisVoice) => {
     const name = `${voice.name} ${voice.voiceURI}`.toLowerCase();
+    const lang = voice.lang.toLowerCase();
     let value = 0;
-    if (voice.lang.toLowerCase() === 'es-pe') value += 6;
-    else if (voice.lang.toLowerCase() === 'es-es') value += 4;
-    else if (voice.lang.toLowerCase().startsWith('es-')) value += 2;
+    if (lang === 'es-pe') value += 8;
+    else if (lang === 'es-mx' || lang === 'es-419' || lang === 'es-us') value += 6;
+    else if (lang === 'es-es') value += 4;
+    else value += 2;
+    if (NATURAL_HINTS.some((hint) => name.includes(hint))) value += 16;
+    if (ROBOTIC_HINTS.some((hint) => name.includes(hint))) value -= 14;
     if (MALE_HINTS.some((hint) => name.includes(hint))) value += 10;
-    if (FEMALE_HINTS.some((hint) => name.includes(hint))) value -= 8;
-    if (voice.localService) value += 1;
+    if (FEMALE_HINTS.some((hint) => name.includes(hint))) value -= 9;
+    if (voice.localService) value += 2;
+    if (voice.default) value += 1;
     return value;
   };
   return [...spanish].sort((a, b) => score(b) - score(a))[0] ?? null;
 }
 
-function splitForSpeech(text: string, max = 190): string[] {
-  const clean = text
-    .replace(/\[F\d+\]/gi, ' ')
-    .replace(/[#*_`>]/g, '')
+/**
+ * Prepara el texto para leerlo en voz alta: quita marcas que el sintetizador
+ * leería literalmente (corchetes de cita, asteriscos, enlaces) y expande las
+ * abreviaturas jurídicas más comunes para que suene a una explicación hablada.
+ */
+export function normalizeForSpeech(text: string): string {
+  let out = text
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/\[[^\]]{0,80}\]/g, ' ')
+    .replace(/[*_`#>|~]/g, ' ')
+    .replace(/[«»""]/g, ' ')
+    .replace(/[•·]/g, ', ');
+
+  out = out
+    .replace(/\bEE\.\s?UU\./gi, 'Estados Unidos')
+    .replace(/\bN\.?\s?[º°]\s*/g, 'número ')
+    .replace(/\b[Nn]úm\.\s*/g, 'número ')
+    .replace(/\b[Nn]um\.\s*/g, 'numeral ')
+    .replace(/\barts\.\s*/gi, 'artículos ')
+    .replace(/\bart\.\s*/gi, 'artículo ')
+    .replace(/\bpágs\.\s*/gi, 'páginas ')
+    .replace(/\bpág\.\s*/gi, 'página ')
+    .replace(/\bS\/N\b/g, 'sin número')
+    .replace(/\bS\/\.\s*/g, 'soles ')
+    .replace(/\bDr\.\s*/g, 'doctor ')
+    .replace(/\bDra\.\s*/g, 'doctora ')
+    .replace(/\bSr\.\s*/g, 'señor ')
+    .replace(/\bSra\.\s*/g, 'señora ')
+    .replace(/\betc\./gi, 'etcétera')
+    .replace(/\bvs\./gi, 'versus')
+    .replace(/\bp\.\s?ej\./gi, 'por ejemplo')
+    .replace(/\bCfr\./g, 'confróntese')
+    .replace(/\bop\.\s?cit\./gi, 'obra citada')
+    .replace(/\binc\.\s*/gi, 'inciso ')
+    .replace(/\blit\.\s*/gi, 'literal ')
+    .replace(/\baprox\./gi, 'aproximadamente')
+    .replace(/\bcap\.\s*/gi, 'capítulo ')
+    .replace(/\btít\.\s*/gi, 'título ')
+    .replace(/\bsecc?\.\s*/gi, 'sección ')
+    .replace(/\b[Aa]rtículo\s+(\d+)\s*[º°]/g, 'artículo $1')
+    .replace(/§\s*/g, 'sección ')
+    .replace(/\s*—\s*/g, ', ')
     .replace(/\s+/g, ' ')
     .trim();
+
+  return out;
+}
+
+type SpeechChunk = { text: string; pause: number };
+
+function splitForSpeech(text: string, max = 170): SpeechChunk[] {
+  const clean = normalizeForSpeech(text);
   if (!clean) return [];
-  const sentences = clean.match(/[^.!?;:]+[.!?;:]?/g) ?? [clean];
-  const chunks: string[] = [];
+
+  const sentences = clean.match(/[^.!?;:]+[.!?;:]+|[^.!?;:]+$/g) ?? [clean];
+  const chunks: SpeechChunk[] = [];
   let current = '';
+
+  const pauseFor = (value: string) => {
+    const last = value.trim().slice(-1);
+    if (last === '.' || last === '!' || last === '?') return 180;
+    if (last === ';' || last === ':') return 120;
+    return 80;
+  };
+
+  const push = (value: string) => {
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    chunks.push({ text: trimmed, pause: pauseFor(trimmed) });
+  };
+
   for (const raw of sentences) {
     const sentence = raw.trim();
     if (!sentence) continue;
     if (sentence.length > max) {
       if (current) {
-        chunks.push(current);
+        push(current);
         current = '';
       }
       const words = sentence.split(' ');
       let part = '';
       for (const word of words) {
         if ((part + ' ' + word).trim().length > max) {
-          chunks.push(part.trim());
+          push(part);
           part = word;
         } else {
           part = `${part} ${word}`.trim();
@@ -77,14 +150,14 @@ function splitForSpeech(text: string, max = 190): string[] {
       continue;
     }
     if ((current + ' ' + sentence).trim().length > max) {
-      if (current) chunks.push(current);
+      if (current) push(current);
       current = sentence;
     } else {
       current = `${current} ${sentence}`.trim();
     }
   }
-  if (current) chunks.push(current);
-  return chunks.filter(Boolean);
+  if (current) push(current);
+  return chunks;
 }
 
 export type SpeakOptions = {
@@ -163,17 +236,27 @@ export function useHermesVoice() {
           options.onEnd?.();
           return;
         }
-        const utterance = new SpeechSynthesisUtterance(chunks[index]);
+        const chunk = chunks[index];
+        const utterance = new SpeechSynthesisUtterance(chunk.text);
         if (chosen) utterance.voice = chosen;
-        utterance.lang = options.lang ?? 'es-PE';
-        utterance.rate = Math.min(1.4, Math.max(0.6, options.rate ?? 0.98));
-        utterance.pitch = Math.min(1.4, Math.max(0.6, options.pitch ?? 0.9));
+        // Usar el idioma real de la voz elegida evita acentos mezclados.
+        utterance.lang = chosen?.lang ?? options.lang ?? 'es-PE';
+        utterance.rate = Math.min(1.4, Math.max(0.6, options.rate ?? 1));
+        utterance.pitch = Math.min(1.4, Math.max(0.6, options.pitch ?? 1));
         utterance.volume = 1;
         if (index === 0) utterance.onstart = () => options.onStart?.();
         utterance.onboundary = (event) => options.onBoundary?.(event.charIndex);
         utterance.onend = () => {
+          if (generation !== generationRef.current) return;
           index += 1;
-          speakNext();
+          // Pausa breve entre ideas: da respiración y evita el ritmo de robot.
+          if (index >= chunks.length) {
+            speakNext();
+            return;
+          }
+          window.setTimeout(() => {
+            if (generation === generationRef.current) speakNext();
+          }, chunk.pause);
         };
         utterance.onerror = (event) => {
           if (generation !== generationRef.current) return;

@@ -656,8 +656,8 @@ CREATE TABLE IF NOT EXISTS hermes_profiles (
   glasses_thickness TEXT NOT NULL DEFAULT 'medium',
   accessory         TEXT NOT NULL DEFAULT 'none',
   voice_uri         TEXT,
-  voice_rate        REAL NOT NULL DEFAULT 0.98,
-  voice_pitch       REAL NOT NULL DEFAULT 0.9,
+  voice_rate        REAL NOT NULL DEFAULT 1,
+  voice_pitch       REAL NOT NULL DEFAULT 1,
   voice_lang        TEXT NOT NULL DEFAULT 'es-PE',
   updated_at        TEXT NOT NULL DEFAULT (datetime('now'))
 );

@@ -20,7 +20,9 @@ import {
   normalizeModelQuestion,
   parseJsonArray,
   parseJsonObject,
+  queryTerms,
   quote,
+  splitSentences,
   type GradeResult,
   type HermesChunk,
   type HermesCitation,
@@ -300,6 +302,49 @@ export async function gradeOpenAnswer(input: {
 
 export type ChatSource = { ref: string; citation: HermesCitation; text: string };
 
+/**
+ * Respuesta de respaldo cuando no hay proveedor de IA: elige las frases del
+ * documento más cercanas a la pregunta y las devuelve tal cual, con su fuente.
+ * No vuelca párrafos enteros, así la lectura en voz alta suena natural y el
+ * estudiante escucha solo lo que responde a su duda.
+ */
+function extractiveAnswer(
+  question: string,
+  sources: ChatSource[],
+): { answer: string; citations: HermesCitation[] } {
+  const terms = queryTerms(question);
+  const candidates: Array<{ text: string; ref: string; citation: HermesCitation; score: number; order: number }> = [];
+  let order = 0;
+  for (const source of sources) {
+    for (const raw of splitSentences(source.text)) {
+      const text = raw.replace(/\s+/g, ' ').trim();
+      if (text.length < 30) continue;
+      const lower = text.toLowerCase();
+      const score = terms.reduce((acc, term) => acc + (lower.includes(term) ? 1 : 0), 0);
+      order += 1;
+      candidates.push({ text, ref: source.ref, citation: source.citation, score, order });
+    }
+  }
+  if (candidates.length === 0) return { answer: NO_INFO_ANSWER, citations: [] };
+
+  const withMatch = candidates.filter((item) => item.score > 0);
+  const chosen = (withMatch.length > 0 ? withMatch : candidates)
+    .slice()
+    .sort((a, b) => b.score - a.score || a.order - b.order)
+    .slice(0, 3)
+    .sort((a, b) => a.order - b.order);
+
+  const usedRefs = new Set(chosen.map((item) => item.ref));
+  const body = chosen
+    .map((item) => `${/[.!?…]$/.test(item.text) ? item.text : `${item.text}.`} [${item.ref}]`)
+    .join(' ');
+
+  return {
+    answer: `Tu documento lo dice así: ${body}`,
+    citations: sources.map((s) => s.citation).filter((c) => usedRefs.has(c.ref)),
+  };
+}
+
 /** Responde una duda usando solo los fragmentos recuperados del documento. */
 export async function answerWithSources(input: {
   question: string;
@@ -314,14 +359,8 @@ export async function answerWithSources(input: {
 
   const citations = input.sources.map((s) => s.citation);
   if (!config.ai.configured) {
-    const excerpts = input.sources.slice(0, 3).map(
-      (s) => `«${quote(s.text, 600)}» — ${s.citation.page ? `página ${s.citation.page}` : 'fragmento del documento'}${s.citation.section ? `, ${s.citation.section}` : ''} [${s.ref}]`,
-    );
-    return {
-      answer: `Esto es lo que dice el documento que subiste:\n\n${excerpts.join('\n\n')}\n\nNo añado información que no aparezca en él.`,
-      citations,
-      fallback: true,
-    };
+    const extracted = extractiveAnswer(input.question, input.sources);
+    return { ...extracted, fallback: true };
   }
 
   const sourcesText = input.sources
@@ -375,13 +414,7 @@ export async function answerWithSources(input: {
     return { answer, citations: usedCitations, fallback: false };
   } catch (err) {
     console.warn('[hermes] chat con IA no disponible:', (err as Error).message);
-    const excerpts = input.sources.slice(0, 3).map(
-      (s) => `«${quote(s.text, 600)}» — ${s.citation.page ? `página ${s.citation.page}` : 'fragmento del documento'}${s.citation.section ? `, ${s.citation.section}` : ''} [${s.ref}]`,
-    );
-    return {
-      answer: `El proveedor de IA no respondió en este momento. Esto es lo que dice literalmente el documento:\n\n${excerpts.join('\n\n')}\n\nNo añado información que no aparezca en él.`,
-      citations,
-      fallback: true,
-    };
+    const extracted = extractiveAnswer(input.question, input.sources);
+    return { ...extracted, fallback: true };
   }
 }
