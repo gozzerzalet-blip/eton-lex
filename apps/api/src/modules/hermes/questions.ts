@@ -418,3 +418,91 @@ export async function answerWithSources(input: {
     return { ...extracted, fallback: true };
   }
 }
+
+/**
+ * Explica un apartado del documento como profesor particular.
+ *
+ * Solo recibe la sección necesaria (nunca el documento completo). Si no hay
+ * motor de lenguaje, devuelve el texto literal: es preferible a inventar una
+ * explicación que el documento no respalde.
+ */
+export async function explainSection(input: {
+  title: string;
+  text: string;
+  documentName: string;
+  page: number | null;
+  simpler?: boolean;
+  example?: boolean;
+  signal?: AbortSignal;
+}): Promise<{ explanation: string; question: string; fallback: boolean }> {
+  const title = input.title.trim() || 'este apartado';
+  const fallbackQuestion = `Con tus palabras, ¿qué significa «${title}»?`;
+
+  if (!config.ai.configured) {
+    return {
+      explanation:
+        `Vamos a estudiar «${title}». El documento dice: «${quote(input.text, 900)}». ` +
+        'No hay un motor de lenguaje activo para simplificarlo más, pero la idea que debes conservar es exactamente la del texto.',
+      question: fallbackQuestion,
+      fallback: true,
+    };
+  }
+
+  const extra = input.simpler
+    ? 'El estudiante no lo entendió: usa frases todavía más cortas y un ejemplo nuevo.'
+    : input.example
+      ? 'El estudiante pide otro ejemplo: añade uno cotidiano distinto.'
+      : '';
+
+  try {
+    const text = await askModel(
+      [
+        {
+          role: 'system',
+          content:
+            'Eres Hermes, profesor particular cálido y riguroso. Enseñas SOLO con el texto literal del apartado. ' +
+            'No inventes conceptos, artículos, requisitos, cifras ni ejemplos que contradigan el texto. ' +
+            'Habla en español latinoamericano, con frases cortas y cotidianas, como a alguien que empieza desde cero. ' +
+            'Respeta exactamente este formato, sin nada antes ni después:\n' +
+            'EXPLICACION:\n' +
+            '1) la idea en palabras sencillas.\n' +
+            '2) un ejemplo cotidiano para imaginarlo.\n' +
+            '3) qué significa jurídicamente, solo si el texto lo permite.\n' +
+            '4) una frase textual entre comillas que lo respalde.\n' +
+            'PREGUNTA:\n' +
+            'una sola pregunta breve para comprobar que entendió.\n' +
+            'Máximo 190 palabras en total. No repitas el texto completo ni añadas introducciones largas.',
+        },
+        {
+          role: 'user',
+          content:
+            `Documento: ${input.documentName}\n` +
+            `Apartado: ${title}\n` +
+            `${input.page ? `Página: ${input.page}\n` : ''}` +
+            `Texto literal del apartado:\n"""${quote(input.text, 4000)}"""\n` +
+            (extra ? `\nIndicación adicional: ${extra}` : ''),
+        },
+      ],
+      input.signal,
+    );
+
+    const match = text.match(/EXPLICACION\s*:\s*([\s\S]*?)(?:\n\s*PREGUNTA\s*:\s*([\s\S]*))?$/i);
+    const explanation = (match?.[1] ?? text).trim();
+    const question = (match?.[2] ?? '').trim();
+    if (!explanation) throw new Error('explicación vacía');
+    return {
+      explanation,
+      question: question || fallbackQuestion,
+      fallback: false,
+    };
+  } catch (err) {
+    console.warn('[hermes] explicación con IA no disponible:', (err as Error).message);
+    return {
+      explanation:
+        `Vamos a estudiar «${title}». El documento dice: «${quote(input.text, 900)}». ` +
+        'Léelo con calma; la idea principal es exactamente esa.',
+      question: fallbackQuestion,
+      fallback: true,
+    };
+  }
+}

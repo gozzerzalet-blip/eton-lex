@@ -284,6 +284,16 @@ export const hermes = {
       body: JSON.stringify(input),
     }),
   finish: (id: string) => api<HermesResult>(`/hermes/exams/${id}/finish`, { method: 'POST' }),
+  skipQuestion: (id: string, questionId: string) =>
+    api<{
+      skipped: true;
+      progress: HermesProgressSummary;
+      next: HermesPublicQuestion | null;
+      finished: boolean;
+    }>(`/hermes/exams/${id}/skip`, {
+      method: 'POST',
+      body: JSON.stringify({ questionId }),
+    }),
   practiceFailed: (id: string) =>
     api<HermesExamView>(`/hermes/exams/${id}/practice-failed`, { method: 'POST' }),
   removeExam: (id: string) => api<{ ok: true }>(`/hermes/exams/${id}`, { method: 'DELETE' }),
@@ -357,3 +367,86 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+export type HermesTutorStatus = 'pending' | 'evaluating' | 'understood' | 'needs_review' | 'skipped';
+
+export type HermesTutorSection = {
+  id: string;
+  position: number;
+  title: string;
+  page: number | null;
+  status: HermesTutorStatus;
+  attempts: number;
+  chars: number;
+  question: string | null;
+};
+
+export type HermesTutorState = {
+  document: { id: string; name: string; pages: number | null };
+  sections: HermesTutorSection[];
+  current: {
+    id: string;
+    position: number;
+    title: string;
+    page: number | null;
+    status: HermesTutorStatus;
+    attempts: number;
+    explanation: string | null;
+    question: string | null;
+    verdict: string | null;
+  } | null;
+  progress: { total: number; understood: number; taught: number; percent: number; covered: number };
+  messages: Array<{
+    id: string;
+    role: 'user' | 'assistant';
+    kind: string;
+    content: string;
+    section_id: string | null;
+    created_at: string;
+  }>;
+  finished: boolean;
+  weak: Array<{ id: string; position: number; title: string; page: number | null; status: HermesTutorStatus }>;
+};
+
+export type HermesTutorExplain =
+  | {
+      done: false;
+      section: { id: string; title: string; page: number | null; position: number };
+      explanation: string;
+      question: string;
+      fallback: boolean;
+      state: HermesTutorState;
+    }
+  | { done: true; state: HermesTutorState };
+
+export type HermesTutorAnswer =
+  | {
+      done: false;
+      verdict: HermesVerdict;
+      score: number;
+      feedback: string;
+      missing: string[];
+      section: { id: string; title: string; position: number; status: HermesTutorStatus };
+      next: HermesTutorSection | null;
+      state: HermesTutorState;
+    }
+  | { done: true; state: HermesTutorState };
+
+export const hermesTutor = {
+  state: (documentId: string) => api<HermesTutorState>(`/hermes/tutor/${documentId}`),
+  explain: (documentId: string, body: { sectionId?: string; simpler?: boolean; example?: boolean } = {}) =>
+    api<HermesTutorExplain>(`/hermes/tutor/${documentId}/explain`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  answer: (documentId: string, text: string) =>
+    api<HermesTutorAnswer>(`/hermes/tutor/${documentId}/answer`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
+  skip: (documentId: string, sectionId?: string) =>
+    api<{ done: boolean; state: HermesTutorState }>(`/hermes/tutor/${documentId}/skip`, {
+      method: 'POST',
+      body: JSON.stringify({ sectionId }),
+    }),
+};

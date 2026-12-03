@@ -25,9 +25,11 @@ import {
 } from './grounding.js';
 import { answerWithSources, generateQuestions, gradeOpenAnswer, NO_INFO_ANSWER } from './questions.js';
 import { synthesize, ttsStatus } from './tts.js';
+import { tutorRouter } from './tutor.routes.js';
 
 export const hermesRouter = Router();
 hermesRouter.use(requireAuth);
+hermesRouter.use('/tutor', tutorRouter);
 
 /** Estado real de la voz: neuronal configurada o voz del navegador. */
 hermesRouter.get(
@@ -499,7 +501,7 @@ const createExamSchema = z.object({
   format: z.enum(['written', 'oral']).default('written'),
   studyMode: z.enum(MODES).default('repaso'),
   difficulty: z.enum(['facil', 'intermedio', 'dificil']).default('intermedio'),
-  questionCount: z.number().int().min(3).max(20).default(8),
+  questionCount: z.number().int().min(1).max(20).default(8),
   types: z.array(z.enum(KINDS as [HermesQuestionKind, ...HermesQuestionKind[]])).max(7).default([]),
   section: z.string().trim().max(160).default(''),
   scope: z.enum(['all', 'random']).default('all'),
@@ -725,6 +727,44 @@ hermesRouter.post('/exams/:id/answers', asyncHandler(async (req, res) => {
     page: reveal ? graded.page : null,
     section: reveal ? graded.section : null,
     citations: reveal ? (graded.citation ? [graded.citation] : []) : [],
+    progress,
+    next: next ? publicQuestion(next) : null,
+    finished: progress.pending === 0,
+  });
+}));
+
+hermesRouter.post('/exams/:id/skip', asyncHandler(async (req, res) => {
+  const { questionId } = z.object({ questionId: z.string().min(1).max(80) }).parse(req.body ?? {});
+  const userId = req.user!.id;
+  const exam = ownedExam(userId, req.params.id);
+  if (exam.status === 'completed') throw conflict('Este examen ya terminó. Abre el resultado o crea uno nuevo.');
+
+  const row = db
+    .prepare('SELECT * FROM hermes_exam_questions WHERE id = ? AND exam_id = ?')
+    .get(questionId, exam.id) as any;
+  if (!row) throw notFound('Pregunta no encontrada en este examen.');
+  if (db.prepare('SELECT 1 FROM hermes_answers WHERE exam_id = ? AND question_id = ?').get(exam.id, questionId)) {
+    throw conflict('Esta pregunta ya fue respondida.');
+  }
+
+  // Saltar no inventa una respuesta: queda registrada como no respondida para
+  // que el informe final la incluya en lo que hay que repasar.
+  db.prepare(
+    `INSERT INTO hermes_answers (id, exam_id, question_id, user_id, answer_text, answer_index,
+      verdict, score, feedback, missing_json) VALUES (?, ?, ?, ?, ?, NULL, 'unclear', 0, ?, '[]')`,
+  ).run(
+    uuid(), exam.id, row.id, userId, '(pregunta saltada)',
+    'Pregunta saltada por el estudiante. Puedes repasarla en el informe final.',
+  );
+
+  const progress = examSummary(exam.id);
+  if (progress.pending === 0) {
+    db.prepare("UPDATE hermes_exams SET status = 'completed', score = ?, completed_at = datetime('now') WHERE id = ?")
+      .run(progress.score, exam.id);
+  }
+  const next = nextQuestion(exam.id);
+  res.json({
+    skipped: true,
     progress,
     next: next ? publicQuestion(next) : null,
     finished: progress.pending === 0,

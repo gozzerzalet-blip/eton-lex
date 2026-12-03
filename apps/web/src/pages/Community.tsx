@@ -123,7 +123,7 @@ export default function Community() {
         eyebrow="Comunidad privada"
         title="Estudiantes de Derecho, conectados"
         description="Perfiles académicos, amigos, grupos de estudio y apuntes compartidos. Tu actividad solo es visible según tus ajustes de privacidad."
-        action={<Badge tone="gold">{user?.university ?? 'Comunidad ETON LEX'}</Badge>}
+        action={<Badge tone="gold">{user?.university ?? 'Comunidad Hermes'}</Badge>}
       />
 
       <Tabs

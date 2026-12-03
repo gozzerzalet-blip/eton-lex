@@ -726,6 +726,45 @@ CREATE TABLE IF NOT EXISTS hermes_chat_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_hermes_chat_user ON hermes_chat_messages(user_id, created_at DESC);
 
+-- Tutoría guiada: el documento se divide en secciones reales (no en un resumen)
+-- y cada una guarda su estado de comprensión. La cobertura se calcula con estas
+-- filas, así que Hermes no puede declarar terminado un documento a medias.
+CREATE TABLE IF NOT EXISTS hermes_tutor_sections (
+  id               TEXT PRIMARY KEY,
+  user_id          TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  document_id      TEXT NOT NULL REFERENCES ai_documents(id) ON DELETE CASCADE,
+  position         INTEGER NOT NULL,
+  title            TEXT NOT NULL,
+  page             INTEGER,
+  start_chunk      INTEGER NOT NULL,
+  end_chunk        INTEGER NOT NULL,
+  source_text      TEXT NOT NULL,
+  chars            INTEGER NOT NULL,
+  status           TEXT NOT NULL DEFAULT 'pending'
+                   CHECK (status IN ('pending','evaluating','understood','needs_review','skipped')),
+  attempts         INTEGER NOT NULL DEFAULT 0,
+  last_explanation TEXT,
+  last_question    TEXT,
+  last_verdict     TEXT,
+  updated_at       TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (document_id, position)
+);
+CREATE INDEX IF NOT EXISTS idx_hermes_sections_doc
+  ON hermes_tutor_sections(user_id, document_id, position);
+
+CREATE TABLE IF NOT EXISTS hermes_tutor_messages (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  document_id TEXT NOT NULL REFERENCES ai_documents(id) ON DELETE CASCADE,
+  section_id  TEXT,
+  role        TEXT NOT NULL CHECK (role IN ('user','assistant')),
+  kind        TEXT NOT NULL DEFAULT 'text',
+  content     TEXT NOT NULL,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_hermes_tutor_messages
+  ON hermes_tutor_messages(user_id, document_id, created_at);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id         TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle, ArrowRight, BookOpen, CheckCircle2, ChevronRight, CircleHelp, FileText, Loader2,
-  Mic, MicOff, RotateCcw, Sparkles, Square, Volume2, XCircle,
+  Mic, MicOff, RotateCcw, SkipForward, Sparkles, Square, Volume2, XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -220,6 +220,38 @@ export default function HermesExams() {
     }
   };
 
+  const skipQuestion = async () => {
+    if (!exam || !question || submitting || listening) return;
+    setSubmitting(true);
+    voice.stop();
+    setAvatarState('surprised');
+    try {
+      const response = await hermes.skipQuestion(exam.exam.id, question.id);
+      setProgress(response.progress);
+      setNotice('Pregunta saltada. Queda anotada para repasarla al final.');
+      queryClient.invalidateQueries({ queryKey: ['hermes', 'exams'] });
+      if (response.finished) {
+        const data = await hermes.finish(exam.exam.id);
+        setResult(data);
+        setScreen('result');
+        setAvatarState('finished');
+        queryClient.invalidateQueries({ queryKey: ['hermes', 'progress'] });
+        return;
+      }
+      setQuestion(response.next);
+      setFeedback(null);
+      setAnswerText('');
+      setSelectedIndex(null);
+      setConfidence(null);
+      setAvatarState('idle');
+    } catch (err) {
+      toast.error((err as Error).message);
+      setAvatarState('error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const continueExam = async () => {
     if (!exam) return;
     if (feedback?.finished) {
@@ -361,10 +393,30 @@ export default function HermesExams() {
           </div>
 
           <div className="card p-4 sm:p-6">
-            <div className="flex items-start gap-4">
-              <div className="hidden shrink-0 sm:block">
-                <HermesTutorAvatar size={92} state={avatarState} />
+            {exam.exam.format === 'oral' && (
+              <div className="mb-4 flex flex-col items-center">
+                <HermesTutorAvatar size={168} state={avatarState} />
+                <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-fg/35">
+                  {avatarState === 'speaking'
+                    ? 'Hermes está hablando'
+                    : avatarState === 'listening'
+                      ? 'Hermes te escucha'
+                      : avatarState === 'thinking'
+                        ? 'Hermes está evaluando'
+                        : avatarState === 'correct'
+                          ? 'Respuesta correcta'
+                          : avatarState === 'incorrect'
+                            ? 'Vamos a repasarlo'
+                            : 'Examen oral'}
+                </p>
               </div>
+            )}
+            <div className="flex items-start gap-4">
+              {exam.exam.format !== 'oral' && (
+                <div className="hidden shrink-0 sm:block">
+                  <HermesTutorAvatar size={92} state={avatarState} />
+                </div>
+              )}
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge tone="neutral">{KIND_LABEL[question.kind]}</Badge>
@@ -472,6 +524,14 @@ export default function HermesExams() {
                       </button>
                     </>
                   )}
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => void skipQuestion()}
+                    disabled={submitting || listening}
+                    title="Saltar esta pregunta; quedará anotada para repasar"
+                  >
+                    <SkipForward size={13} /> Saltar pregunta
+                  </button>
                   <button
                     className="btn btn-primary btn-sm ml-auto"
                     onClick={() => void submitAnswer(false)}
@@ -662,14 +722,14 @@ function SetupForm({
               <span className="label">Número de preguntas: {questionCount}</span>
               <input
                 type="range"
-                min={3}
+                min={1}
                 max={20}
                 step={1}
                 value={questionCount}
                 onChange={(event) => setQuestionCount(Number(event.target.value))}
                 className="w-full accent-[#0a0a0b]"
               />
-              <div className="flex justify-between text-[10px] text-fg/35"><span>3</span><span>20</span></div>
+              <div className="flex justify-between text-[10px] text-fg/35"><span>1</span><span>20</span></div>
             </label>
 
             <label className="block">

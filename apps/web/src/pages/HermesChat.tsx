@@ -20,6 +20,7 @@ const STATE_LABEL: Record<HermesState, string> = {
   partial: 'Respuesta parcial',
   incorrect: 'Respuesta incorrecta',
   unclear: 'No se entendió',
+  surprised: 'Sorprendido',
   error: 'Problema de audio',
   finished: 'Examen terminado',
 };

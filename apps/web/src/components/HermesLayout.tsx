@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  FileText, GraduationCap, Home, LineChart, LogOut, Menu, Mic, Moon, Palette, Settings, Sun, Users, X,
+  FileText, GraduationCap, Home, LineChart, LogOut, Menu, Mic, Moon, Palette, Settings, Sun, Users, X, BookOpen,
 } from 'lucide-react';
 import { useAuth } from '../lib/store';
 import { cn } from '../lib/utils';
@@ -10,6 +10,7 @@ import { Avatar } from './ui';
 const NAV = [
   { to: '/hermes', label: 'Inicio', icon: Home, end: true },
   { to: '/hermes/documentos', label: 'Mis documentos', icon: FileText },
+  { to: '/hermes/tutoria', label: 'Tutoría de estudio', icon: BookOpen },
   { to: '/hermes/hablar', label: 'Hablar con Hermes', icon: Mic },
   { to: '/hermes/cuestionarios', label: 'Cuestionarios', icon: GraduationCap },
   { to: '/hermes/progreso', label: 'Mi progreso', icon: LineChart },
@@ -21,6 +22,7 @@ const NAV = [
 const MOBILE_NAV = [
   { to: '/hermes', label: 'Inicio', icon: Home, end: true },
   { to: '/hermes/documentos', label: 'Archivos', icon: FileText },
+  { to: '/hermes/tutoria', label: 'Tutoría', icon: BookOpen },
   { to: '/hermes/hablar', label: 'Hablar', icon: Mic },
   { to: '/hermes/cuestionarios', label: 'Exámenes', icon: GraduationCap },
   { to: '/hermes/personalizar', label: 'Hermes', icon: Palette },
@@ -29,6 +31,7 @@ const MOBILE_NAV = [
 const TITLES: Record<string, { title: string; subtitle: string }> = {
   '/hermes': { title: 'Inicio', subtitle: 'Tu tutor de estudio' },
   '/hermes/documentos': { title: 'Mis documentos', subtitle: 'Estudiar con archivos' },
+  '/hermes/tutoria': { title: 'Tutoría de estudio', subtitle: 'Aprende todo el documento' },
   '/hermes/hablar': { title: 'Hablar con Hermes', subtitle: 'Conversación por voz y texto' },
   '/hermes/cuestionarios': { title: 'Cuestionarios', subtitle: 'Exámenes escritos y orales' },
   '/hermes/progreso': { title: 'Mi progreso', subtitle: 'Lo que ya dominas' },

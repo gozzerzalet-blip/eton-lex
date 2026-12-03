@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Headphones, Lock, RotateCcw, Save, Sparkles, Volume2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { hermes, type HermesAccessory, type HermesProfile } from '../lib/hermes';
-import { HermesAvatar } from '../components/HermesAvatar';
+import { HermesAvatar, type HermesState } from '../components/HermesAvatar';
 import { useHermesVoice, pickSpanishMaleVoice } from '../lib/useHermesVoice';
 import { Badge, SectionHeader, Skeleton } from '../components/ui';
 import { cn } from '../lib/utils';
@@ -33,6 +33,13 @@ export default function HermesCustomize() {
   const progress = useQuery({ queryKey: ['hermes', 'progress'], queryFn: hermes.progress });
   const voice = useHermesVoice();
   const [draft, setDraft] = useState<HermesProfile>(DEFAULTS);
+  const [previewState, setPreviewState] = useState<HermesState>('idle');
+
+  useEffect(() => {
+    if (previewState === 'idle' || previewState === 'speaking') return;
+    const id = window.setTimeout(() => setPreviewState('idle'), 2600);
+    return () => window.clearTimeout(id);
+  }, [previewState]);
 
   useEffect(() => {
     if (profile.data?.profile) setDraft({ ...DEFAULTS, ...profile.data.profile });
@@ -98,10 +105,43 @@ export default function HermesCustomize() {
         <div className="card sticky top-20 flex h-fit flex-col items-center p-5">
           <HermesAvatar
             size={220}
-            state="idle"
+            state={previewState}
             accessory={draft.accessory}
           />
           <p className="mt-2 text-[11px] uppercase tracking-[0.18em] text-fg/35">Vista previa</p>
+          <div className="mt-3 grid w-full grid-cols-2 gap-1.5">
+            {([
+              ['speaking', 'Hablando'],
+              ['thinking', 'Pensando'],
+              ['listening', 'Escuchando'],
+              ['correct', 'Acierto'],
+              ['incorrect', 'Fallo'],
+              ['surprised', 'Sorpresa'],
+            ] as Array<[HermesState, string]>).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setPreviewState(value)}
+                className={cn(
+                  'rounded-lg border px-2 py-1.5 text-[11px] transition-colors',
+                  previewState === value
+                    ? 'border-fg/25 bg-fg/[.08] text-fg'
+                    : 'border-line/70 text-fg/50 hover:bg-fg/[.04] hover:text-fg/80',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {previewState !== 'idle' && (
+            <button
+              type="button"
+              className="mt-1.5 text-[11px] text-fg/40 hover:text-fg/70"
+              onClick={() => setPreviewState('idle')}
+            >
+              Volver a la expresión tranquila
+            </button>
+          )}
           <div className="mt-4 w-full space-y-2">
             <button className="btn btn-primary w-full btn-sm" onClick={() => save.mutate(draft)} disabled={save.isPending}>
               {save.isPending ? <Sparkles size={14} className="animate-pulse" /> : <Save size={14} />}

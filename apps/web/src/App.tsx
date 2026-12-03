@@ -14,6 +14,7 @@ import Tutor from './pages/Tutor';
 import Hermes from './pages/Hermes';
 import HermesDocuments from './pages/HermesDocuments';
 import HermesChat from './pages/HermesChat';
+import HermesTutor from './pages/HermesTutor';
 import HermesExams from './pages/HermesExams';
 import HermesProgress from './pages/HermesProgress';
 import HermesCustomize from './pages/HermesCustomize';
@@ -38,6 +39,7 @@ const HERMES_TITLES: Record<string, string> = {
   '/hermes': 'Hermes — Tu tutor de estudio',
   '/hermes/documentos': 'Mis documentos — Hermes',
   '/hermes/hablar': 'Hablar con Hermes',
+  '/hermes/tutoria': 'Tutoría de estudio — Hermes',
   '/hermes/cuestionarios': 'Cuestionarios — Hermes',
   '/hermes/progreso': 'Mi progreso — Hermes',
   '/hermes/comunidad': 'Comunidad — Hermes',
@@ -212,6 +214,7 @@ export default function App() {
         <Route path="/hermes" element={<Hermes />} />
         <Route path="/hermes/documentos" element={<HermesDocuments />} />
         <Route path="/hermes/hablar" element={<HermesChat />} />
+        <Route path="/hermes/tutoria" element={<HermesTutor />} />
         <Route path="/hermes/cuestionarios" element={<HermesExams />} />
         <Route path="/hermes/progreso" element={<HermesProgress />} />
         <Route path="/hermes/comunidad" element={<Community />} />
