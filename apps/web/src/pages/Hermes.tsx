@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  ArrowRight, BookOpenCheck, FileText, Flame, GraduationCap, Mic, Palette, Sparkles, Upload,
+  ArrowRight, BookOpenCheck, FileText, Flame, GraduationCap, Mic, Palette, Sparkles, Upload, UsersRound,
 } from 'lucide-react';
 import { hermes, MODE_INFO, type HermesStudyMode } from '../lib/hermes';
 import { HermesTutorAvatar } from '../components/HermesTutorAvatar';
@@ -41,6 +41,9 @@ export default function Hermes() {
               </Link>
               <Link to="/hermes/cuestionarios" className="btn btn-sm">
                 <GraduationCap size={14} /> Crear un examen
+              </Link>
+              <Link to="/hermes/grupos" className="btn btn-sm">
+                <UsersRound size={14} /> Tutoría en grupo
               </Link>
             </div>
             {ready.length === 0 && (

@@ -102,7 +102,7 @@ export function requireRole(...roles) {
 export function parsePrivacyFields(raw) {
     const base = {
         university: 'everyone', career: 'everyone', faculty: 'everyone', cycle: 'everyone',
-        city: 'everyone', bio: 'everyone', links: 'everyone', interests: 'everyone',
+        city: 'everyone', bio: 'everyone', links: 'everyone', interests: 'everyone', iq: 'friends',
     };
     if (!raw)
         return base;
@@ -195,7 +195,7 @@ export function fieldAllowed(level, isSelf, isFriend) {
 export function publicUser(userId, includePrivate = false, viewerId) {
     const row = db.prepare(`
     SELECT id, name, email, avatar_url, cover_url, username, public_id, university, university_id, campus_id,
-           university_type, faculty, career, country, city, cycle, bio, links, privacy_fields,
+           university_type, iq, faculty, career, country, city, cycle, bio, links, privacy_fields,
            role, created_at, last_seen_at, theme, privacy, onboarded, email_verified, bubble_colors
     FROM users WHERE id = ?
   `).get(userId);
@@ -227,6 +227,7 @@ export function publicUser(userId, includePrivate = false, viewerId) {
         universityId: visible('university') ? row.university_id : undefined,
         campusId: visible('university') ? row.campus_id : undefined,
         universityType: visible('university') ? row.university_type : undefined,
+        iq: visible('iq') ? row.iq : undefined,
         faculty: visible('faculty') ? row.faculty : undefined,
         career: visible('career') ? row.career : undefined,
         country: row.country,

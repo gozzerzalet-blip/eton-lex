@@ -28,7 +28,7 @@ usersRouter.get('/', asyncHandler(async (req, res) => {
 
   const rows = db.prepare(`
     SELECT u.id, u.name, u.username, u.public_id, u.avatar_url, u.university,
-           u.cycle, u.privacy, u.privacy_fields
+           u.iq, u.cycle, u.privacy, u.privacy_fields
     FROM users u WHERE ${where.join(' AND ')}
     ORDER BY u.name LIMIT ?
   `).all(...params, limit) as any[];
@@ -44,6 +44,7 @@ usersRouter.get('/', asyncHandler(async (req, res) => {
       publicId: u.public_id,
       avatarUrl: u.avatar_url,
       university: visible('university') ? u.university : undefined,
+      iq: visible('iq') ? u.iq : undefined,
       cycle: visible('cycle') ? u.cycle : undefined,
       relation: relations.get(u.id)?.status ?? 'accepted',
       affinity: 0,
@@ -70,10 +71,13 @@ usersRouter.get('/lookup', asyncHandler(async (req, res) => {
   const q = String(req.query.q ?? '').trim();
   if (q.length < 4) { res.json({ user: null }); return; }
   const row = db.prepare(`
-    SELECT id, name, username, public_id, avatar_url, university, cycle
+    SELECT id, name, username, public_id, avatar_url, university, iq, cycle, privacy_fields
     FROM users WHERE public_id = ? OR username = ? OR email = ? LIMIT 1
   `).get(q, q, q) as any;
   if (!row || row.id === req.user!.id) { res.json({ user: null }); return; }
+  const relation = relationsFor(req.user!.id).get(row.id)?.status ?? null;
+  const privacy = parsePrivacyFields(row.privacy_fields);
+  const showIq = fieldAllowed(privacy.iq ?? 'friends', false, relation === 'accepted');
   res.json({
     user: {
       id: row.id,
@@ -82,8 +86,9 @@ usersRouter.get('/lookup', asyncHandler(async (req, res) => {
       publicId: row.public_id,
       avatarUrl: row.avatar_url,
       university: row.university,
+      iq: showIq ? row.iq : undefined,
       cycle: row.cycle,
-      relation: relationsFor(req.user!.id).get(row.id)?.status ?? null,
+      relation,
     },
   });
 }));
@@ -101,7 +106,7 @@ usersRouter.get('/search', asyncHandler(async (req, res) => {
   const limit = Math.min(Number(req.query.limit ?? 20) || 20, 50);
   const pattern = `%${q}%`;
   const rows = db.prepare(`
-    SELECT u.id, u.name, u.username, u.public_id, u.avatar_url, u.university
+    SELECT u.id, u.name, u.username, u.public_id, u.avatar_url, u.university, u.iq, u.privacy_fields
     FROM users u
     WHERE u.id != ?
       AND (u.name LIKE ? OR u.username LIKE ? OR u.public_id LIKE ?)
@@ -132,6 +137,11 @@ usersRouter.get('/search', asyncHandler(async (req, res) => {
       publicId: row.public_id ?? null,
       avatarUrl: row.avatar_url ?? null,
       university: row.university ?? null,
+      iq: (() => {
+        const privacy = parsePrivacyFields(row.privacy_fields);
+        const accepted = relation === 'accepted';
+        return fieldAllowed(privacy.iq ?? 'friends', false, accepted) ? row.iq ?? null : null;
+      })(),
       relation,
       ...(direction ? { direction } : {}),
     };

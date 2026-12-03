@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Check, MessageSquare, Plus, Search, Send, UserMinus, UserPlus, Users, X,
+  Check, MessageSquare, Plus, Search, Send, UserMinus, UserPlus, Users, UsersRound, X, ArrowRight,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, ApiClientError } from '../lib/api';
@@ -27,6 +27,8 @@ type GroupsResponse = {
 
 export default function Community() {
   const { user } = useAuth();
+  const location = useLocation();
+  const base = location.pathname.startsWith('/hermes') ? '/hermes' : '';
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'feed' | 'friends' | 'groups'>('feed');
   const [postText, setPostText] = useState('');
@@ -97,7 +99,7 @@ export default function Community() {
         method: 'POST',
         body: JSON.stringify({ type: 'direct', memberIds: [userId] }),
       });
-      window.location.assign(`/mensajes/${res.conversation.id}`);
+      window.location.assign(`${base}/mensajes/${res.conversation.id}`);
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : 'No se pudo abrir la conversación.');
     }
@@ -120,11 +122,27 @@ export default function Community() {
   return (
     <div className="space-y-6">
       <SectionHeader
-        eyebrow="Comunidad privada"
+        eyebrow={base ? 'Comunidad Hermes' : 'Comunidad privada'}
         title="Estudiantes de Derecho, conectados"
         description="Perfiles académicos, amigos, grupos de estudio y apuntes compartidos. Tu actividad solo es visible según tus ajustes de privacidad."
         action={<Badge tone="gold">{user?.university ?? 'Comunidad Hermes'}</Badge>}
       />
+
+      {base && (
+        <Link
+          to={`${base}/grupos`}
+          className="card card-hover flex items-center gap-3 p-4"
+        >
+          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-fg/[.06] text-fg/60">
+            <UsersRound size={18} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[13px] font-medium text-fg/85">Tutoría en grupo</span>
+            <span className="block text-[11px] text-fg/40">Hermes pregunta por turnos a varios miembros sobre el mismo documento.</span>
+          </span>
+          <ArrowRight size={15} className="shrink-0 text-fg/30" />
+        </Link>
+      )}
 
       <Tabs
         value={tab}
@@ -178,7 +196,7 @@ export default function Community() {
                   <div className="flex items-center gap-2.5">
                     <Avatar name={p.author.name} url={p.author.avatarUrl} size={32} />
                     <div className="min-w-0 flex-1">
-                      <Link to={`/perfil/${p.author.id}`} className="text-[12.5px] font-medium text-fg/85 hover:underline">{p.author.name}</Link>
+                      <Link to={`${base}/perfil/${p.author.id}`} className="text-[12.5px] font-medium text-fg/85 hover:underline">{p.author.name}</Link>
                       <p className="text-[10px] text-fg/30">{p.author.university ?? 'Estudiante de Derecho'} · {timeAgo(p.createdAt)}</p>
                     </div>
                     <Badge>{p.kind === 'question' ? 'Pregunta' : p.kind === 'document' ? 'Documento' : 'Nota'}</Badge>
@@ -219,7 +237,7 @@ export default function Community() {
                 {friendsQuery.data?.friends.slice(0, 8).map((f) => (
                   <div key={f.id} className="flex items-center gap-2 rounded-lg px-1 py-1 hover:bg-fg/[.03]">
                     <Avatar name={f.name} url={f.avatar_url} size={26} />
-                    <Link to={`/perfil/${f.id}`} className="min-w-0 flex-1 truncate text-[12px] text-fg/70 hover:underline">{f.name}</Link>
+                    <Link to={`${base}/perfil/${f.id}`} className="min-w-0 flex-1 truncate text-[12px] text-fg/70 hover:underline">{f.name}</Link>
                     <button onClick={() => startChat(f.id)} className="p-1 text-fg/30 hover:text-fg/70" title="Enviar mensaje"><MessageSquare size={12} /></button>
                   </div>
                 ))}
@@ -238,7 +256,7 @@ export default function Community() {
                 <div key={f.id} className="flex items-center gap-2.5 rounded-xl border border-line px-2.5 py-2">
                   <Avatar name={f.name} url={f.avatar_url} size={30} />
                   <div className="min-w-0 flex-1">
-                    <Link to={`/perfil/${f.id}`} className="block truncate text-[12.5px] text-fg/80 hover:underline">{f.name}</Link>
+                    <Link to={`${base}/perfil/${f.id}`} className="block truncate text-[12.5px] text-fg/80 hover:underline">{f.name}</Link>
                     <p className="truncate text-[10px] text-fg/30">{f.university ?? '—'} {f.cycle ? `· ${f.cycle}` : ''}</p>
                   </div>
                   <button onClick={() => startChat(f.id)} className="p-1.5 text-fg/30 hover:text-fg/70" title="Mensaje"><MessageSquare size={13} /></button>
@@ -265,7 +283,7 @@ export default function Community() {
                 <div className="flex items-center gap-2.5 rounded-xl border border-line px-2.5 py-2">
                   <Avatar name={studentsQuery.data.user.name} url={studentsQuery.data.user.avatarUrl} size={32} />
                   <div className="min-w-0 flex-1">
-                    <Link to={`/perfil/${studentsQuery.data.user.id}`} className="block truncate text-[12.5px] text-fg/80 hover:underline">{studentsQuery.data.user.name}</Link>
+                    <Link to={`${base}/perfil/${studentsQuery.data.user.id}`} className="block truncate text-[12.5px] text-fg/80 hover:underline">{studentsQuery.data.user.name}</Link>
                     <p className="truncate text-[10px] text-fg/30">{[studentsQuery.data.user.university, studentsQuery.data.user.cycle].filter(Boolean).join(' · ') || 'Sin datos académicos'}</p>
                   </div>
                   {studentsQuery.data.user.relation === 'accepted' ? (

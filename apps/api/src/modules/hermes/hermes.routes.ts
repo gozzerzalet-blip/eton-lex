@@ -1057,3 +1057,266 @@ hermesRouter.get('/progress', asyncHandler(async (req, res) => {
     })),
   });
 }));
+
+// ── Tutoría en grupo ─────────────────────────────────────────
+// Varias personas comparten un documento y Hermes pregunta a cada una. Las
+// preguntas se generan una sola vez y se guardan, de modo que todos ven lo
+// mismo y ninguna respuesta se pierde al recargar la página.
+function groupMember(sessionId: string, userId: string) {
+  return db
+    .prepare('SELECT * FROM hermes_group_members WHERE session_id = ? AND user_id = ?')
+    .get(sessionId, userId) as any;
+}
+
+function groupSessionRow(sessionId: string) {
+  return db
+    .prepare(
+      `SELECT s.*, d.name AS document_name FROM hermes_group_sessions s
+       JOIN ai_documents d ON d.id = s.document_id WHERE s.id = ?`,
+    )
+    .get(sessionId) as any;
+}
+
+function groupView(sessionId: string, viewerId: string) {
+  const session = groupSessionRow(sessionId);
+  if (!session) throw notFound('La tutoría en grupo no existe o fue eliminada.');
+  if (!groupMember(sessionId, viewerId)) throw notFound('No perteneces a esta tutoría en grupo.');
+
+  const members = db
+    .prepare(
+      `SELECT m.user_id AS userId, m.role, m.joined_at AS joinedAt, u.name, u.avatar_url AS avatarUrl,
+        (SELECT COUNT(*) FROM hermes_group_answers a
+          WHERE a.session_id = m.session_id AND a.user_id = m.user_id) AS answered,
+        (SELECT COALESCE(SUM(a.score), 0) FROM hermes_group_answers a
+          WHERE a.session_id = m.session_id AND a.user_id = m.user_id) AS score
+       FROM hermes_group_members m JOIN users u ON u.id = m.user_id
+       WHERE m.session_id = ? ORDER BY m.joined_at`,
+    )
+    .all(sessionId) as any[];
+
+  const questionRows = db
+    .prepare('SELECT * FROM hermes_group_questions WHERE session_id = ? ORDER BY position')
+    .all(sessionId) as any[];
+  const answerRows = db
+    .prepare(
+      `SELECT a.*, u.name AS user_name FROM hermes_group_answers a
+       JOIN users u ON u.id = a.user_id WHERE a.session_id = ? ORDER BY a.created_at`,
+    )
+    .all(sessionId) as any[];
+
+  const byQuestion = new Map<string, any[]>();
+  for (const answer of answerRows) {
+    const list = byQuestion.get(answer.question_id) ?? [];
+    list.push({
+      userId: answer.user_id,
+      userName: answer.user_name,
+      answerText: answer.answer_text,
+      answerIndex: answer.answer_index,
+      verdict: answer.verdict,
+      score: answer.score,
+      feedback: answer.feedback,
+      createdAt: answer.created_at,
+    });
+    byQuestion.set(answer.question_id, list);
+  }
+
+  const total = questionRows.length;
+  const questions = questionRows.map((row) => {
+    const answers = byQuestion.get(row.id) ?? [];
+    const mine = answers.find((answer) => answer.userId === viewerId) ?? null;
+    // Las respuestas ajenas solo se revelan cuando la persona ya respondió esa
+    // pregunta (o cuando la tutoría terminó). Así nadie copia la corrección.
+    const reveal = Boolean(mine) || session.status === 'closed';
+    return {
+      ...publicQuestion(row),
+      answers: reveal ? answers : [],
+      mine,
+      everyoneAnswered: members.length > 0 && answers.length >= members.length,
+    };
+  });
+
+  return {
+    session: {
+      id: session.id,
+      title: session.title,
+      joinCode: session.join_code,
+      documentId: session.document_id,
+      documentName: session.document_name,
+      status: session.status,
+      ownerId: session.owner_id,
+      viewerId,
+      createdAt: session.created_at,
+      closedAt: session.closed_at,
+      total,
+      answered: questionRows.filter((row) => (byQuestion.get(row.id) ?? []).some((a) => a.userId === viewerId)).length,
+    },
+    members,
+    questions,
+  };
+}
+
+hermesRouter.post('/groups', asyncHandler(async (req, res) => {
+  const data = z
+    .object({
+      documentId: z.string().uuid(),
+      title: z.string().trim().max(80).optional(),
+      questionCount: z.number().int().min(3).max(12).default(5),
+    })
+    .parse(req.body ?? {});
+  const doc = ownDocument(req.user!.id, data.documentId);
+  const chunks = documentChunks(doc.id, req.user!.id);
+  if (chunks.length === 0 || !doc.extracted) {
+    throw badRequest('Este archivo no tiene texto legible para estudiar en grupo.');
+  }
+
+  const selected = selectChunks(chunks, '', 'all', data.questionCount);
+  const generated = await generateQuestions({
+    chunks: selected,
+    documentId: doc.id,
+    documentName: doc.name,
+    count: data.questionCount,
+    difficulty: 'intermedio',
+    mode: 'repaso',
+    types: ['open', 'definition', 'reasoning'],
+  });
+  if (generated.questions.length === 0) {
+    throw badRequest('No hay suficiente contenido verificable para abrir la tutoría en grupo.');
+  }
+
+  const sessionId = uuid();
+  let joinCode = '';
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const candidate = uuid().replace(/-/g, '').slice(0, 6).toUpperCase();
+    if (!db.prepare('SELECT 1 FROM hermes_group_sessions WHERE join_code = ?').get(candidate)) {
+      joinCode = candidate;
+      break;
+    }
+  }
+  if (!joinCode) throw conflict('No se pudo generar un código de invitación. Inténtalo otra vez.');
+
+  db.exec('BEGIN');
+  try {
+    db.prepare(
+      `INSERT INTO hermes_group_sessions (id, owner_id, document_id, title, join_code)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).run(sessionId, req.user!.id, doc.id, data.title || `Tutoría · ${doc.name}`, joinCode);
+    db.prepare(
+      "INSERT INTO hermes_group_members (session_id, user_id, role) VALUES (?, ?, 'host')",
+    ).run(sessionId, req.user!.id);
+    const insert = db.prepare(
+      `INSERT INTO hermes_group_questions (id, session_id, position, kind, prompt, options_json,
+        correct_json, expected_text, explanation, source_text, page, section, chunk_index, citations_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    generated.questions.forEach((question, index) => {
+      insert.run(
+        uuid(), sessionId, index + 1, question.kind, question.prompt, JSON.stringify(question.options),
+        JSON.stringify({ index: question.correctIndex }), question.expected, question.explanation,
+        question.sourceText, question.page, question.section, question.chunkIndex,
+        JSON.stringify(question.citations),
+      );
+    });
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  res.status(201).json(groupView(sessionId, req.user!.id));
+}));
+
+hermesRouter.get('/groups', asyncHandler(async (req, res) => {
+  const rows = db
+    .prepare(
+      `SELECT s.id, s.title, s.join_code AS joinCode, s.status, s.created_at AS createdAt,
+        s.owner_id AS ownerId, d.name AS documentName,
+        (SELECT COUNT(*) FROM hermes_group_members m WHERE m.session_id = s.id) AS members,
+        (SELECT COUNT(*) FROM hermes_group_questions q WHERE q.session_id = s.id) AS total,
+        (SELECT COUNT(*) FROM hermes_group_answers a
+          WHERE a.session_id = s.id AND a.user_id = ?) AS answered
+       FROM hermes_group_sessions s
+       JOIN hermes_group_members m ON m.session_id = s.id AND m.user_id = ?
+       JOIN ai_documents d ON d.id = s.document_id
+       ORDER BY s.created_at DESC LIMIT 40`,
+    )
+    .all(req.user!.id, req.user!.id);
+  res.json({ groups: rows });
+}));
+
+hermesRouter.post('/groups/join', asyncHandler(async (req, res) => {
+  const { code } = z.object({ code: z.string().trim().min(4).max(12) }).parse(req.body ?? {});
+  const session = db
+    .prepare('SELECT * FROM hermes_group_sessions WHERE UPPER(join_code) = UPPER(?)')
+    .get(code) as any;
+  if (!session) throw notFound('No encontramos una tutoría con ese código.');
+  if (session.status === 'closed') throw conflict('Esta tutoría en grupo ya terminó.');
+
+  db.prepare(
+    `INSERT INTO hermes_group_members (session_id, user_id, role) VALUES (?, ?, 'member')
+     ON CONFLICT(session_id, user_id) DO NOTHING`,
+  ).run(session.id, req.user!.id);
+  res.json({ id: session.id, view: groupView(session.id, req.user!.id) });
+}));
+
+hermesRouter.get('/groups/:id', asyncHandler(async (req, res) => {
+  res.json(groupView(req.params.id, req.user!.id));
+}));
+
+hermesRouter.post('/groups/:id/answers', asyncHandler(async (req, res) => {
+  const data = z
+    .object({
+      questionId: z.string().min(1).max(80),
+      answerText: z.string().max(6000).default(''),
+      answerIndex: z.number().int().min(0).max(5).nullable().optional(),
+    })
+    .parse(req.body ?? {});
+  const userId = req.user!.id;
+  const session = groupSessionRow(req.params.id);
+  if (!session) throw notFound('La tutoría en grupo no existe.');
+  if (!groupMember(session.id, userId)) throw notFound('No perteneces a esta tutoría en grupo.');
+  if (session.status === 'closed') throw conflict('Esta tutoría en grupo ya terminó.');
+
+  const row = db
+    .prepare('SELECT * FROM hermes_group_questions WHERE id = ? AND session_id = ?')
+    .get(data.questionId, session.id) as any;
+  if (!row) throw notFound('Pregunta no encontrada en esta tutoría.');
+  if (db.prepare('SELECT 1 FROM hermes_group_answers WHERE question_id = ? AND user_id = ?').get(row.id, userId)) {
+    throw conflict('Ya respondiste esta pregunta en la tutoría.');
+  }
+  if (!data.answerText.trim() && (data.answerIndex === null || data.answerIndex === undefined)) {
+    throw badRequest('Escribe o dicta una respuesta antes de enviarla.');
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 22_000);
+  let graded;
+  try {
+    graded = await gradeOpenAnswer({
+      question: rowToQuestion(row),
+      answerText: data.answerText,
+      answerIndex: data.answerIndex ?? null,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  db.prepare(
+    `INSERT INTO hermes_group_answers (id, session_id, question_id, user_id, answer_text, answer_index,
+      verdict, score, feedback, missing_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    uuid(), session.id, row.id, userId, data.answerText.trim(), data.answerIndex ?? null,
+    graded.verdict, graded.score, graded.feedback, JSON.stringify(graded.missing),
+  );
+
+  res.json({ recorded: true, graded, view: groupView(session.id, userId) });
+}));
+
+hermesRouter.post('/groups/:id/close', asyncHandler(async (req, res) => {
+  const session = groupSessionRow(req.params.id);
+  if (!session) throw notFound('La tutoría en grupo no existe.');
+  if (session.owner_id !== req.user!.id) throw conflict('Solo quien abrió la tutoría puede cerrarla.');
+  db.prepare("UPDATE hermes_group_sessions SET status = 'closed', closed_at = datetime('now') WHERE id = ?")
+    .run(session.id);
+  res.json(groupView(session.id, req.user!.id));
+}));

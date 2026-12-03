@@ -9,6 +9,7 @@ export type User = {
   universityId?: string | null;
   campusId?: string | null;
   universityType?: 'publica' | 'privada' | null;
+  iq?: number | null;
   faculty?: string | null;
   career?: string | null;
   country?: string | null;

@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS users (
   university_id   TEXT,
   campus_id       TEXT,
   university_type TEXT CHECK (university_type IN ('publica','privada')),
+  iq              INTEGER,
   faculty         TEXT,
   career          TEXT,
   country         TEXT DEFAULT 'Perú',
@@ -714,6 +715,67 @@ CREATE TABLE IF NOT EXISTS hermes_answers (
   UNIQUE (exam_id, question_id)
 );
 CREATE INDEX IF NOT EXISTS idx_hermes_answers_exam ON hermes_answers(exam_id);
+
+-- Tutoría en grupo: varias personas estudian el mismo documento y Hermes les
+-- pregunta por turnos. Cada respuesta se guarda por separado para que nadie
+-- pueda responder dos veces la misma pregunta y el informe sea verificable.
+CREATE TABLE IF NOT EXISTS hermes_group_sessions (
+  id           TEXT PRIMARY KEY,
+  owner_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  document_id  TEXT NOT NULL REFERENCES ai_documents(id) ON DELETE CASCADE,
+  title        TEXT NOT NULL,
+  join_code    TEXT NOT NULL UNIQUE,
+  status       TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  closed_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_hermes_groups_owner ON hermes_group_sessions(owner_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS hermes_group_members (
+  session_id  TEXT NOT NULL REFERENCES hermes_group_sessions(id) ON DELETE CASCADE,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role        TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('host','member')),
+  joined_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (session_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS hermes_group_questions (
+  id              TEXT PRIMARY KEY,
+  session_id      TEXT NOT NULL REFERENCES hermes_group_sessions(id) ON DELETE CASCADE,
+  position        INTEGER NOT NULL,
+  kind            TEXT NOT NULL,
+  prompt          TEXT NOT NULL,
+  options_json    TEXT NOT NULL DEFAULT '[]',
+  correct_json    TEXT NOT NULL DEFAULT '{}',
+  expected_text   TEXT NOT NULL DEFAULT '',
+  explanation     TEXT NOT NULL DEFAULT '',
+  source_text     TEXT NOT NULL DEFAULT '',
+  page            INTEGER,
+  section         TEXT,
+  chunk_index     INTEGER,
+  citations_json  TEXT NOT NULL DEFAULT '[]',
+  created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (session_id, position)
+);
+CREATE INDEX IF NOT EXISTS idx_hermes_group_questions
+  ON hermes_group_questions(session_id, position);
+
+CREATE TABLE IF NOT EXISTS hermes_group_answers (
+  id           TEXT PRIMARY KEY,
+  session_id   TEXT NOT NULL REFERENCES hermes_group_sessions(id) ON DELETE CASCADE,
+  question_id  TEXT NOT NULL REFERENCES hermes_group_questions(id) ON DELETE CASCADE,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  answer_text  TEXT NOT NULL DEFAULT '',
+  answer_index INTEGER,
+  verdict      TEXT NOT NULL CHECK (verdict IN ('correct','partial','incorrect','unclear')),
+  score        REAL NOT NULL DEFAULT 0,
+  feedback     TEXT NOT NULL DEFAULT '',
+  missing_json TEXT NOT NULL DEFAULT '[]',
+  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (question_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_hermes_group_answers
+  ON hermes_group_answers(session_id, question_id);
 
 CREATE TABLE IF NOT EXISTS hermes_chat_messages (
   id              TEXT PRIMARY KEY,

@@ -26,6 +26,7 @@ export function migrate() {
             ['university_id', 'TEXT'],
             ['campus_id', 'TEXT'],
             ['university_type', 'TEXT'],
+            ['iq', 'INTEGER'],
             ['faculty', 'TEXT'],
             ['career', 'TEXT'],
             ['country', "TEXT DEFAULT 'Perú'"],
@@ -95,6 +96,7 @@ export function migrate() {
     const userAdditions = [
         ['university_id', 'TEXT'],
         ['campus_id', 'TEXT'],
+        ['iq', 'INTEGER'],
         ['faculty', 'TEXT'],
         ['career', 'TEXT'],
         ['cover_url', 'TEXT'],

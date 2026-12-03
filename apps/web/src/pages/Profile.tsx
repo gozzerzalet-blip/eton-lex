@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  BookOpen, CalendarDays, Camera, Check, ExternalLink, FileText, GraduationCap, MapPin, MessageSquare,
+  BookOpen, Brain, CalendarDays, Camera, Check, ExternalLink, FileText, GraduationCap, MapPin, MessageSquare,
   Pencil, Plus, ShieldAlert, ShieldCheck, Sparkles, Trash2, UserMinus, UserPlus, Users, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -47,6 +47,7 @@ type ProfileForm = {
   universityId: string;
   campusId: string;
   universityType: 'publica' | 'privada' | '';
+  iq: string;
   faculty: string;
   career: string;
   cycle: string;
@@ -61,6 +62,7 @@ type ProfileForm = {
 
 const PRIVACY_FIELDS: Array<{ key: string; label: string }> = [
   { key: 'university', label: 'Universidad' },
+  { key: 'iq', label: 'IQ' },
   { key: 'faculty', label: 'Facultad' },
   { key: 'career', label: 'Carrera' },
   { key: 'cycle', label: 'Ciclo' },
@@ -78,7 +80,7 @@ const PRIVACY_LEVELS: Array<{ value: PrivacyLevel; label: string }> = [
 
 const DEFAULT_PRIVACY_FIELDS: Record<string, PrivacyLevel> = {
   university: 'everyone', faculty: 'everyone', career: 'everyone', cycle: 'everyone',
-  city: 'everyone', bio: 'everyone', links: 'everyone', interests: 'everyone',
+  city: 'everyone', bio: 'everyone', links: 'everyone', interests: 'everyone', iq: 'friends',
 };
 
 function makeForm(user?: User | null): ProfileForm {
@@ -89,6 +91,7 @@ function makeForm(user?: User | null): ProfileForm {
     universityId: user?.universityId ?? '',
     campusId: user?.campusId ?? '',
     universityType: user?.universityType ?? '',
+    iq: user?.iq != null ? String(user.iq) : '',
     faculty: user?.faculty ?? '',
     career: user?.career ?? '',
     cycle: user?.cycle ?? '',
@@ -123,6 +126,8 @@ export default function Profile() {
   const { id } = useParams();
   const { user, setUser } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const base = location.pathname.startsWith('/hermes') ? '/hermes' : '';
   const queryClient = useQueryClient();
   const profileId = id ?? user?.id;
   const isOwn = !id || id === user?.id;
@@ -181,6 +186,7 @@ export default function Profile() {
         universityId: form.universityId || null,
         campusId: form.campusId || null,
         universityType: form.universityType || null,
+        iq: form.iq.trim() ? Number(form.iq) : null,
         faculty: form.faculty.trim() || null,
         career: form.career.trim() || null,
         coverUrl: normalizeUrl(form.coverUrl) || null,
@@ -233,6 +239,13 @@ export default function Profile() {
       toast.error('El nombre de usuario debe tener al menos 3 caracteres.');
       return;
     }
+    if (form.iq.trim()) {
+      const iq = Number(form.iq);
+      if (!Number.isInteger(iq) || iq < 50 || iq > 200) {
+        toast.error('El IQ debe ser un número entero entre 50 y 200.');
+        return;
+      }
+    }
     const links = form.links
       .map((link) => ({
         label: (link.label.trim() || link.url.trim()).slice(0, 60),
@@ -284,7 +297,7 @@ export default function Profile() {
         method: 'POST',
         body: JSON.stringify({ type: 'direct', memberIds: [profileId] }),
       });
-      navigate(`/mensajes/${response.conversation.id}`);
+      navigate(`${base}/mensajes/${response.conversation.id}`);
     } catch (error) {
       toast.error(error instanceof ApiClientError ? error.message : 'No se pudo abrir la conversación.');
     }
@@ -362,7 +375,7 @@ export default function Profile() {
       const body = new FormData();
       Array.from(files).forEach((file) => body.append('files', file));
       await api('/documents', { method: 'POST', body });
-      toast.success('Documento subido. Ya puedes consultarlo con ETON AI.');
+      toast.success(base ? 'Documento subido. Ya puedes consultarlo con Hermes.' : 'Documento subido. Ya puedes consultarlo con ETON AI.');
       queryClient.invalidateQueries({ queryKey: ['documents'] });
       queryClient.invalidateQueries({ queryKey: ['profile-stats'] });
     } catch (error) {
@@ -404,7 +417,7 @@ export default function Profile() {
         icon={<Users size={20} />}
         title="Perfil no disponible"
         description="El estudiante no existe o su perfil no es visible con la configuración de privacidad actual."
-        action={<Link to="/comunidad" className="btn btn-sm">Volver a la comunidad</Link>}
+        action={<Link to={`${base}/comunidad`} className="btn btn-sm">Volver a la comunidad</Link>}
       />
     );
   }
@@ -417,7 +430,7 @@ export default function Profile() {
       <SectionHeader
         eyebrow={isOwn ? 'Mi perfil' : 'Perfil de estudiante'}
         title={isOwn ? 'Tu identidad académica' : displayed.name}
-        description={isOwn ? 'Tus datos académicos, documentos y normas seguidas. Puedes controlar qué comparte la comunidad desde Configuración.' : undefined}
+        description={isOwn ? (base ? 'Tus datos académicos, documentos y actividad. Puedes controlar qué comparte la comunidad desde Configuración.' : 'Tus datos académicos, documentos y normas seguidas. Puedes controlar qué comparte la comunidad desde Configuración.') : undefined}
         action={isOwn ? <Badge tone="gold"><ShieldCheck size={10} /> {displayed?.emailVerified ? 'Correo verificado' : 'Correo por verificar'}</Badge> : undefined}
       />
 
@@ -524,6 +537,7 @@ export default function Profile() {
               )}
               <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-fg/40">
                 {displayed.university && <span className="flex items-center gap-1"><GraduationCap size={12} /> {displayed.university}{displayed.universityType ? ` · ${displayed.universityType === 'publica' ? 'Pública' : 'Privada'}` : ''}</span>}
+                {displayed.iq != null && <span className="flex items-center gap-1"><Brain size={12} /> IQ {displayed.iq}</span>}
                 {displayed.faculty && <span className="flex items-center gap-1"><BookOpen size={12} /> {displayed.faculty}</span>}
                 {displayed.career && <span className="flex items-center gap-1"><GraduationCap size={12} /> {displayed.career}</span>}
                 {displayed.cycle && <span>{displayed.cycle}</span>}
@@ -536,7 +550,7 @@ export default function Profile() {
               {isOwn ? (
                 <>
                   <button onClick={() => setEditing((value) => !value)} className="btn btn-sm"><Pencil size={13} /> {editing ? 'Cerrar edición' : 'Editar perfil'}</button>
-                  <Link to="/configuracion" className="btn btn-sm">Configuración</Link>
+                  <Link to={`${base}/configuracion`} className="btn btn-sm">Configuración</Link>
                 </>
               ) : (
                 <>
@@ -620,6 +634,17 @@ export default function Profile() {
             <div>
               <label className="label">Ciclo</label>
               <input value={form.cycle} onChange={(event) => setForm((value) => ({ ...value, cycle: event.target.value }))} className="input" placeholder="Ej. 6.º ciclo" maxLength={40} />
+            </div>
+            <div>
+              <label className="label">IQ (opcional)</label>
+              <input
+                value={form.iq}
+                onChange={(event) => setForm((value) => ({ ...value, iq: event.target.value.replace(/[^0-9]/g, '').slice(0, 3) }))}
+                className="input"
+                inputMode="numeric"
+                placeholder="Ej. 120"
+              />
+              <p className="mt-1 text-[10px] text-fg/25">Solo se muestra a quien tú elijas abajo.</p>
             </div>
             <div>
               <label className="label">Ciudad</label>
@@ -715,10 +740,12 @@ export default function Profile() {
       {isOwn && (
         <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {[
-            { label: 'Consultas a ETON AI', value: stats?.aiConversations ?? 0, icon: Sparkles, to: '/ai' },
-            { label: 'Normas guardadas', value: stats?.savedNorms ?? 0, icon: BookOpen, to: '/biblioteca' },
-            { label: 'Amigos', value: stats?.friends ?? 0, icon: Users, to: '/comunidad' },
-            { label: 'Documentos', value: stats?.documents ?? 0, icon: FileText, to: '/perfil' },
+            { label: base ? 'Consultas a Hermes' : 'Consultas a ETON AI', value: stats?.aiConversations ?? 0, icon: Sparkles, to: base ? '/hermes/hablar' : '/ai' },
+            ...(base
+              ? [{ label: 'Grupos de estudio', value: profileQuery.data?.groups.length ?? 0, icon: Users, to: '/hermes/grupos' }]
+              : [{ label: 'Normas guardadas', value: stats?.savedNorms ?? 0, icon: BookOpen, to: '/biblioteca' }]),
+            { label: 'Amigos', value: stats?.friends ?? 0, icon: Users, to: base ? '/hermes/comunidad' : '/comunidad' },
+            { label: 'Documentos', value: stats?.documents ?? 0, icon: FileText, to: base ? '/hermes/documentos' : '/perfil' },
           ].map((item) => (
             <Link key={item.label} to={item.to} className="card card-hover p-4">
               <item.icon size={16} className="text-fg/30" />
@@ -782,13 +809,13 @@ export default function Profile() {
 
           {isOwn && !documentsQuery.isLoading && documents.length === 0 && (
             <div className="mt-4">
-              <EmptyState icon={<FileText size={18} />} title="Sin documentos" description="Sube apuntes, demandas o resoluciones en PDF, Word o imagen para analizarlos con ETON AI." action={<button onClick={() => docRef.current?.click()} className="btn btn-sm"><Plus size={13} /> Subir el primero</button>} />
+              <EmptyState icon={<FileText size={18} />} title="Sin documentos" description={base ? 'Sube apuntes, demandas o resoluciones en PDF, Word o imagen para estudiarlos con Hermes.' : 'Sube apuntes, demandas o resoluciones en PDF, Word o imagen para analizarlos con ETON AI.'} action={<button onClick={() => docRef.current?.click()} className="btn btn-sm"><Plus size={13} /> Subir el primero</button>} />
             </div>
           )}
         </section>
 
         <div className="space-y-5">
-          {isOwn && (
+          {isOwn && !base && (
             <section className="card p-5">
               <h2 className="flex items-center gap-2 font-display text-lg text-fg/90"><BookOpen size={16} className="text-fg/40" /> Normas que sigues</h2>
               {followsQuery.isLoading && <div className="mt-3 space-y-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-10 w-full" />)}</div>}
@@ -814,7 +841,7 @@ export default function Profile() {
             {(profileQuery.data?.groups.length ?? 0) === 0 && <p className="mt-3 text-[11.5px] text-fg/30">{isOwn ? 'No perteneces a ningún grupo todavía.' : 'No comparte grupos públicos.'}</p>}
             <div className="mt-3 space-y-1.5">
               {profileQuery.data?.groups.map((group) => (
-                <Link key={group.id} to="/comunidad" className="block rounded-xl border border-line px-3 py-2 hover:bg-fg/[.03]">
+                <Link key={group.id} to={`${base}/comunidad`} className="block rounded-xl border border-line px-3 py-2 hover:bg-fg/[.03]">
                   <p className="text-[12px] text-fg/80">{group.name}</p>
                   {group.description && <p className="mt-0.5 line-clamp-1 text-[10.5px] text-fg/30">{group.description}</p>}
                 </Link>
@@ -829,7 +856,7 @@ export default function Profile() {
                 ? 'Controla quién puede ver tu perfil y tu actividad desde Configuración → Privacidad.'
                 : 'La visibilidad de este perfil depende de los ajustes de privacidad del estudiante.'}
             </p>
-            {isOwn && <Link to="/configuracion" className="btn btn-sm mt-3">Abrir configuración</Link>}
+            {isOwn && <Link to={`${base}/configuracion`} className="btn btn-sm mt-3">Abrir configuración</Link>}
           </section>
         </div>
       </div>

@@ -15,6 +15,7 @@ import Hermes from './pages/Hermes';
 import HermesDocuments from './pages/HermesDocuments';
 import HermesChat from './pages/HermesChat';
 import HermesTutor from './pages/HermesTutor';
+import HermesGroups from './pages/HermesGroups';
 import HermesExams from './pages/HermesExams';
 import HermesProgress from './pages/HermesProgress';
 import HermesCustomize from './pages/HermesCustomize';
@@ -40,9 +41,12 @@ const HERMES_TITLES: Record<string, string> = {
   '/hermes/documentos': 'Mis documentos — Hermes',
   '/hermes/hablar': 'Hablar con Hermes',
   '/hermes/tutoria': 'Tutoría de estudio — Hermes',
+  '/hermes/grupos': 'Tutoría en grupo — Hermes',
   '/hermes/cuestionarios': 'Cuestionarios — Hermes',
   '/hermes/progreso': 'Mi progreso — Hermes',
   '/hermes/comunidad': 'Comunidad — Hermes',
+  '/hermes/mensajes': 'Mensajes — Hermes',
+  '/hermes/perfil': 'Mi perfil — Hermes',
   '/hermes/personalizar': 'Personaliza a Hermes',
   '/hermes/configuracion': 'Configuración — Hermes',
   '/hermes/entrar': 'Entrar — Hermes',
@@ -215,9 +219,14 @@ export default function App() {
         <Route path="/hermes/documentos" element={<HermesDocuments />} />
         <Route path="/hermes/hablar" element={<HermesChat />} />
         <Route path="/hermes/tutoria" element={<HermesTutor />} />
+        <Route path="/hermes/grupos" element={<HermesGroups />} />
         <Route path="/hermes/cuestionarios" element={<HermesExams />} />
         <Route path="/hermes/progreso" element={<HermesProgress />} />
         <Route path="/hermes/comunidad" element={<Community />} />
+        <Route path="/hermes/mensajes" element={<Messages />} />
+        <Route path="/hermes/mensajes/:id" element={<Messages />} />
+        <Route path="/hermes/perfil" element={<Profile />} />
+        <Route path="/hermes/perfil/:id" element={<Profile />} />
         <Route path="/hermes/personalizar" element={<HermesCustomize />} />
         <Route path="/hermes/configuracion" element={<HermesSettings />} />
       </Route>

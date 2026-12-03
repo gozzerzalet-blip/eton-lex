@@ -74,6 +74,65 @@ export type HermesPublicQuestion = {
   citations: HermesCitation[];
 };
 
+export type HermesGroupAnswer = {
+  userId: string;
+  userName: string;
+  answerText: string;
+  answerIndex: number | null;
+  verdict: HermesVerdict;
+  score: number;
+  feedback: string;
+  createdAt: string;
+};
+
+export type HermesGroupQuestion = HermesPublicQuestion & {
+  answers: HermesGroupAnswer[];
+  mine: HermesGroupAnswer | null;
+  everyoneAnswered: boolean;
+};
+
+export type HermesGroupMember = {
+  userId: string;
+  role: 'host' | 'member';
+  joinedAt: string;
+  name: string;
+  avatarUrl: string | null;
+  answered: number;
+  score: number;
+};
+
+export type HermesGroupView = {
+  session: {
+    id: string;
+    title: string;
+    joinCode: string;
+    documentId: string;
+    documentName: string;
+    status: 'open' | 'closed';
+    ownerId: string;
+    viewerId: string;
+    createdAt: string;
+    closedAt: string | null;
+    total: number;
+    answered: number;
+  };
+  members: HermesGroupMember[];
+  questions: HermesGroupQuestion[];
+};
+
+export type HermesGroupListItem = {
+  id: string;
+  title: string;
+  joinCode: string;
+  status: 'open' | 'closed';
+  createdAt: string;
+  ownerId: string;
+  documentName: string;
+  members: number;
+  total: number;
+  answered: number;
+};
+
 export type HermesProgressSummary = {
   total: number;
   answered: number;
@@ -284,6 +343,24 @@ export const hermes = {
       body: JSON.stringify(input),
     }),
   finish: (id: string) => api<HermesResult>(`/hermes/exams/${id}/finish`, { method: 'POST' }),
+  groups: () => api<{ groups: HermesGroupListItem[] }>('/hermes/groups'),
+  createGroup: (input: { documentId: string; title?: string; questionCount: number }) =>
+    api<HermesGroupView>('/hermes/groups', { method: 'POST', body: JSON.stringify(input) }),
+  joinGroup: (code: string) =>
+    api<{ id: string; view: HermesGroupView }>('/hermes/groups/join', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+  group: (id: string) => api<HermesGroupView>(`/hermes/groups/${id}`),
+  answerGroup: (
+    id: string,
+    input: { questionId: string; answerText: string; answerIndex?: number | null },
+  ) =>
+    api<{ recorded: true; graded: { verdict: HermesVerdict; score: number; feedback: string; missing: string[] }; view: HermesGroupView }>(
+      `/hermes/groups/${id}/answers`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
+  closeGroup: (id: string) => api<HermesGroupView>(`/hermes/groups/${id}/close`, { method: 'POST' }),
   skipQuestion: (id: string, questionId: string) =>
     api<{
       skipped: true;

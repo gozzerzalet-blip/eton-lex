@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  FileText, GraduationCap, Home, LineChart, LogOut, Menu, Mic, Moon, Palette, Settings, Sun, Users, X, BookOpen,
+  FileText, GraduationCap, Home, LineChart, LogOut, Menu, MessageSquare, Mic, Moon, Palette, Settings, Sun, UserRound, Users, UsersRound, X, BookOpen,
 } from 'lucide-react';
 import { useAuth } from '../lib/store';
 import { cn } from '../lib/utils';
@@ -11,10 +11,13 @@ const NAV = [
   { to: '/hermes', label: 'Inicio', icon: Home, end: true },
   { to: '/hermes/documentos', label: 'Mis documentos', icon: FileText },
   { to: '/hermes/tutoria', label: 'Tutoría de estudio', icon: BookOpen },
+  { to: '/hermes/grupos', label: 'Tutoría en grupo', icon: UsersRound },
   { to: '/hermes/hablar', label: 'Hablar con Hermes', icon: Mic },
   { to: '/hermes/cuestionarios', label: 'Cuestionarios', icon: GraduationCap },
   { to: '/hermes/progreso', label: 'Mi progreso', icon: LineChart },
   { to: '/hermes/comunidad', label: 'Comunidad', icon: Users },
+  { to: '/hermes/mensajes', label: 'Mensajes', icon: MessageSquare },
+  { to: '/hermes/perfil', label: 'Mi perfil', icon: UserRound },
   { to: '/hermes/personalizar', label: 'Personaliza a Hermes', icon: Palette },
   { to: '/hermes/configuracion', label: 'Configuración', icon: Settings },
 ];
@@ -32,10 +35,13 @@ const TITLES: Record<string, { title: string; subtitle: string }> = {
   '/hermes': { title: 'Inicio', subtitle: 'Tu tutor de estudio' },
   '/hermes/documentos': { title: 'Mis documentos', subtitle: 'Estudiar con archivos' },
   '/hermes/tutoria': { title: 'Tutoría de estudio', subtitle: 'Aprende todo el documento' },
+  '/hermes/grupos': { title: 'Tutoría en grupo', subtitle: 'Hermes pregunta a varios' },
   '/hermes/hablar': { title: 'Hablar con Hermes', subtitle: 'Conversación por voz y texto' },
   '/hermes/cuestionarios': { title: 'Cuestionarios', subtitle: 'Exámenes escritos y orales' },
   '/hermes/progreso': { title: 'Mi progreso', subtitle: 'Lo que ya dominas' },
   '/hermes/comunidad': { title: 'Comunidad', subtitle: 'Estudia con otras personas' },
+  '/hermes/mensajes': { title: 'Mensajes', subtitle: 'Conversaciones privadas' },
+  '/hermes/perfil': { title: 'Mi perfil', subtitle: 'Tu identidad académica' },
   '/hermes/personalizar': { title: 'Personaliza a Hermes', subtitle: 'Accesorios y voz' },
   '/hermes/configuracion': { title: 'Configuración', subtitle: 'Tu cuenta y la app' },
 };

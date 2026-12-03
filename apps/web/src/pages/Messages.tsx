@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Archive, ArrowLeft, BellOff, Camera, Check, CheckCheck, Copy, Eye, FileText, Forward,
@@ -1188,6 +1188,8 @@ function CallLayer({ call }: { call: CallController }) {
 export default function Messages() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const base = location.pathname.startsWith('/hermes') ? '/hermes' : '';
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const socket = useSocket();
@@ -1875,7 +1877,7 @@ export default function Messages() {
         setDebouncedPeopleSearch('');
       }
       await queryClient.invalidateQueries({ queryKey: ['conversations'] });
-      navigate(`/mensajes/${response.conversation.id}`);
+      navigate(`${base}/mensajes/${response.conversation.id}`);
     } catch (error) {
       toast.error(error instanceof ApiClientError ? error.message : 'No se pudo iniciar la conversación.');
     }
@@ -1996,7 +1998,7 @@ export default function Messages() {
           return (
             <div key={item.id} className="relative" data-conversation-menu>
               <Link
-                to={`/mensajes/${item.id}`}
+                to={`${base}/mensajes/${item.id}`}
                 className={cn(
                   'flex items-center gap-3 border-b border-line px-3 py-3 transition-colors',
                   active ? 'bg-fg/[.055] shadow-[inset_0_0_0_1px_rgba(10,10,10,.035)] dark:bg-white/[.08]' : 'hover:bg-fg/[.03]',
@@ -2074,7 +2076,7 @@ export default function Messages() {
   const chat = id ? (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex items-center gap-3 border-b border-line/70 px-3 py-2.5 sm:px-4">
-        <button onClick={() => navigate('/mensajes')} className="btn btn-ghost btn-sm !px-1.5 lg:hidden" aria-label="Volver"><ArrowLeft size={17} /></button>
+        <button onClick={() => navigate(`${base}/mensajes`)} className="btn btn-ghost btn-sm !px-1.5 lg:hidden" aria-label="Volver"><ArrowLeft size={17} /></button>
         {conversation ? (
           <>
             <span className="relative">
@@ -2547,8 +2549,8 @@ export default function Messages() {
     <div className="space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <p className="text-[10.5px] font-semibold uppercase tracking-[0.18em] text-fg/30">Mensajería privada</p>
-          <h1 className="mt-1 font-display text-[30px] leading-none text-fg/95">Conversaciones</h1>
+          <p className="text-[10.5px] font-semibold uppercase tracking-[0.18em] text-fg/30">{base ? 'Comunidad Hermes' : 'Mensajería privada'}</p>
+          <h1 className="mt-1 font-display text-[30px] leading-none text-fg/95">{base ? 'Mensajes' : 'Conversaciones'}</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-2 text-[10px] text-fg/25">
@@ -2614,7 +2616,7 @@ export default function Messages() {
               </div>
             )}
 
-            <Link to={`/perfil/${otherMember?.id ?? ''}`} onClick={() => setInfoOpen(false)} className={cn('btn btn-sm w-full', !otherMember && 'hidden')}>
+            <Link to={`${base}/perfil/${otherMember?.id ?? ''}`} onClick={() => setInfoOpen(false)} className={cn('btn btn-sm w-full', !otherMember && 'hidden')}>
               <Users size={13} /> Ver perfil
             </Link>
           </div>
@@ -2800,7 +2802,7 @@ export default function Messages() {
                           <p className="truncate text-[10px] text-fg/35">{friend.university ?? 'Amigo'}</p>
                         </div>
                         {directChatId(friend.id) ? (
-                          <Link to={`/mensajes/${directChatId(friend.id)}`} onClick={() => setPeopleOpen(false)} className="btn btn-ghost btn-sm !px-2 !py-1 !text-[10px]">Abrir chat</Link>
+                          <Link to={`${base}/mensajes/${directChatId(friend.id)}`} onClick={() => setPeopleOpen(false)} className="btn btn-ghost btn-sm !px-2 !py-1 !text-[10px]">Abrir chat</Link>
                         ) : (
                           <button onClick={() => void startChat(friend.id, true)} className="btn btn-sm !px-2 !py-1 !text-[10px]"><Send size={11} /> Iniciar chat</button>
                         )}

@@ -458,6 +458,7 @@ authRouter.patch('/me', requireAuth, asyncHandler(async (req, res) => {
     universityId: z.string().trim().max(40).nullable().optional(),
     campusId: z.string().trim().max(80).nullable().optional(),
     universityType: z.enum(['publica', 'privada']).nullable().optional(),
+    iq: z.number().int().min(50, 'El IQ debe estar entre 50 y 200.').max(200, 'El IQ debe estar entre 50 y 200.').nullable().optional(),
     faculty: z.string().trim().max(120).nullable().optional(),
     career: z.string().trim().max(160).nullable().optional(),
     coverUrl: z.string().trim().max(300).nullable().optional(),
@@ -484,7 +485,7 @@ authRouter.patch('/me', requireAuth, asyncHandler(async (req, res) => {
   const values: any[] = [];
   const map: Record<string, string> = {
     name: 'name', university: 'university', universityId: 'university_id', campusId: 'campus_id',
-    universityType: 'university_type', faculty: 'faculty', career: 'career', coverUrl: 'cover_url',
+    universityType: 'university_type', iq: 'iq', faculty: 'faculty', career: 'career', coverUrl: 'cover_url',
     country: 'country', city: 'city', cycle: 'cycle', bio: 'bio', theme: 'theme',
   };
   for (const [key, column] of Object.entries(map)) {

@@ -1,6 +1,6 @@
 # HERMES — Progreso del proyecto
 
-Actualizado: 2026-12-02
+Actualizado: 2026-12-03
 
 ## Estado general
 
@@ -32,8 +32,9 @@ Arquitectura encontrada:
   `HermesTutorAvatar.tsx` (añade accesorios guardados).
 - **Voz**: `useHermesVoice.ts` (TTS del navegador o audio del servidor, pausa,
   reanudar, repetir, micrófono) y `tts.ts` (ElevenLabs/OpenAI opcionales).
-- **Exámenes**: escritos y orales, 3–20 preguntas, corrección con el documento.
-- **Comunidad**: reutilizaba el componente de ETON LEX (pendiente de sustituir).
+- **Exámenes**: escritos y orales, 1–20 preguntas, corrección con el documento.
+- **Comunidad**: el armazón ya no muestra la marca heredada; perfiles, chat y
+  llamadas se abren dentro de `/hermes`.
 
 Riesgos detectados: el componente de comunidad introduce marca ajena; la
 tutoría no existía; el avatar no tenía ojos animados; los exámenes no permitían
@@ -85,16 +86,34 @@ saltar preguntas.
 - [x] Manifiesto e iconos de Hermes; instalable desde el navegador.
 - [ ] Verificar instalación en Android/iPhone/escritorio.
 
-## ETAPA 9 — Pruebas
+## ETAPA 9 — Comunidad y tutoría en grupo (funcional)
+
+- [x] Perfil propio con foto, portada, universidad, IQ opcional y privacidad por
+  campo (el IQ solo se muestra a quien el estudiante autoriza).
+- [x] Buscar personas, enviar/aceptar solicitudes y abrir conversaciones.
+- [x] Mensajes dentro de Hermes (`/hermes/mensajes`) con burbujas tipo iMessage,
+  adjuntos, notas de voz, colores y llamadas WebRTC de audio/video.
+- [x] Perfil dentro de Hermes (`/hermes/perfil/:id`) sin marca heredada.
+- [x] Tutoría en grupo (`/hermes/grupos`): se elige un documento, Hermes genera
+  preguntas verificables, comparte un código de 6 caracteres y cada miembro
+  responde por separado. El anfitrión ve el avance y puede cerrar la sesión.
+- [x] Corrección de la tutoría en grupo con el mismo límite de 22 s y respaldo
+  léxico que la tutoría individual.
+
+## ETAPA 10 — Pruebas
 
 - [ ] Regresión completa antes de cada publicación.
 
 ## Siguiente tarea
 
-Comunidad propia de Hermes: perfiles (foto, portada, universidad, IQ,
-privacidad), amistades, chat tipo iMessage, llamadas WebRTC con timbre suave y
-tutoría grupal. Después, sustituir por completo la comunidad heredada para que
-no quede ninguna referencia a ETON LEX dentro de Hermes.
+Páginas nuevas verificadas en el navegador (escritorio y ancho móvil):
+`/hermes/grupos` (crear, unirse, responder), `/hermes/mensajes` y
+`/hermes/perfil` (IQ, portada, privacidad). Las respuestas ajenas de la tutoría
+en grupo solo se revelan cuando la persona ya respondió su pregunta o cuando la
+sesión se cerró; el botón «Cerrar» aparece solo para el anfitrión.
+
+Falta pulir la pronunciación jurídica de la voz (artículos, acrónimos, cifras y
+fechas) y verificar la instalación PWA en iPhone/Android/escritorio.
 
 ### Archivos tocados en esta iteración
 
@@ -108,5 +127,12 @@ no quede ninguna referencia a ETON LEX dentro de Hermes.
 - `apps/api/src/modules/hermes/tutor.ts`, `tutor.routes.ts` (nuevo)
 - `apps/api/src/modules/hermes/questions.ts` (`explainSection`)
 - `apps/api/src/modules/hermes/hermes.routes.ts` (skip, mínimo 1)
-- `apps/api/src/db/schema.sql` (tablas de tutoría)
-- `apps/web/public/sw.js` (caché v16)
+- `apps/api/src/db/schema.sql` (tablas de tutoría y de grupo)
+- `apps/api/src/lib/auth.ts`, `modules/auth/auth.routes.ts` (IQ y privacidad)
+- `apps/api/src/modules/users/users.routes.ts` (IQ en búsquedas y contactos)
+- `apps/api/src/lib/http.ts` (validación Zod → 400, sin caídas del servidor)
+- `apps/web/src/pages/HermesGroups.tsx` (tutoría en grupo)
+- `apps/web/src/pages/Community.tsx`, `Messages.tsx`, `Profile.tsx`
+  (rutas y marca dentro de Hermes, IQ, portada y privacidad)
+- `apps/web/src/components/HermesLayout.tsx` (Mensajes, Mi perfil, Grupos)
+- `apps/web/public/sw.js` (caché v17)

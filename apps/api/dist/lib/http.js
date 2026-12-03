@@ -22,12 +22,29 @@ export function errorHandler(err, req, res, _next) {
         res.status(err.status).json({ error: { code: err.code, message: err.message, details: err.details } });
         return;
     }
+    // Errores de validación de Zod: son datos incorrectos del cliente, no un
+    // fallo del servidor. Se responde 400 con el primer mensaje legible.
+    const zodErr = err;
+    if (zodErr?.name === 'ZodError' && Array.isArray(zodErr.issues)) {
+        const first = zodErr.issues[0];
+        res.status(400).json({
+            error: {
+                code: 'BAD_REQUEST',
+                message: first?.message || 'Revisa los datos enviados.',
+                details: zodErr.issues.slice(0, 8).map((issue) => ({
+                    path: issue.path?.join('.') ?? '',
+                    message: issue.message ?? '',
+                })),
+            },
+        });
+        return;
+    }
     const anyErr = err;
     if (anyErr?.code === 'SQLITE_CONSTRAINT_UNIQUE') {
         res.status(409).json({ error: { code: 'CONFLICT', message: 'Ese registro ya existe.' } });
         return;
     }
-    console.error(`[error] ${req.method} ${req.originalUrl}`, err);
+    console.error(`[error] ${req.method} ${req.originalUrl}`, err instanceof Error ? `${err.name}: ${err.message}` : String(err));
     res.status(500).json({
         error: {
             code: 'INTERNAL',

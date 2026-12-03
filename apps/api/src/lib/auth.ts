@@ -136,7 +136,7 @@ export type RelationStatus = 'pending' | 'accepted' | 'blocked';
 export function parsePrivacyFields(raw?: string | null): Record<string, PrivacyFieldLevel> {
   const base: Record<string, PrivacyFieldLevel> = {
     university: 'everyone', career: 'everyone', faculty: 'everyone', cycle: 'everyone',
-    city: 'everyone', bio: 'everyone', links: 'everyone', interests: 'everyone',
+    city: 'everyone', bio: 'everyone', links: 'everyone', interests: 'everyone', iq: 'friends',
   };
   if (!raw) return base;
   try {
@@ -231,7 +231,7 @@ export function fieldAllowed(level: PrivacyFieldLevel, isSelf: boolean, isFriend
 export function publicUser(userId: string, includePrivate = false, viewerId?: string) {
   const row = db.prepare(`
     SELECT id, name, email, avatar_url, cover_url, username, public_id, university, university_id, campus_id,
-           university_type, faculty, career, country, city, cycle, bio, links, privacy_fields,
+           university_type, iq, faculty, career, country, city, cycle, bio, links, privacy_fields,
            role, created_at, last_seen_at, theme, privacy, onboarded, email_verified, bubble_colors
     FROM users WHERE id = ?
   `).get(userId) as any;
@@ -263,6 +263,7 @@ export function publicUser(userId: string, includePrivate = false, viewerId?: st
     universityId: visible('university') ? row.university_id : undefined,
     campusId: visible('university') ? row.campus_id : undefined,
     universityType: visible('university') ? row.university_type : undefined,
+    iq: visible('iq') ? row.iq : undefined,
     faculty: visible('faculty') ? row.faculty : undefined,
     career: visible('career') ? row.career : undefined,
     country: row.country,
