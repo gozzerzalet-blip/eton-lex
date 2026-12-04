@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { hermes, type HermesChatMessage, type HermesCitation } from '../lib/hermes';
+import { api } from '../lib/api';
 import { useHermesVoice, isSpeechRecognitionSupported } from '../lib/useHermesVoice';
 import { type HermesState } from '../components/HermesAvatar';
 import { HermesTutorAvatar } from '../components/HermesTutorAvatar';
@@ -82,27 +83,79 @@ export default function HermesChat() {
     setSending(true);
     setAvatarState('thinking');
     voice.stop();
+    const assistantId = `local-a-${Date.now()}`;
+    let answer = '';
     try {
-      const response = await hermes.chat({
-        message: text,
-        documentId: documentId || null,
-      });
-      const assistant: HermesChatMessage = {
-        id: `local-a-${Date.now()}`,
-        role: 'assistant',
-        content: response.answer,
-        citations: response.citations,
-        createdAt: new Date().toISOString(),
-      };
-      setMessages((prev) => [...prev, assistant]);
-      setAvatarState(response.noInfo ? 'partial' : 'correct');
-      if (voiceOn) speak(response.answer);
+      const response = await api<Response>(
+        '/hermes/chat/stream',
+        {
+          method: 'POST',
+          body: JSON.stringify({ message: text, documentId: documentId || null }),
+        },
+        { raw: true },
+      );
+      if (!response.body) throw new Error('El servidor no devolvió la respuesta.');
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: assistantId,
+          role: 'assistant',
+          content: '',
+          citations: [],
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let donePayload: {
+        citations?: HermesCitation[];
+        noInfo?: boolean;
+        fallback?: boolean;
+      } | null = null;
+
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split('\n\n');
+        buffer = blocks.pop() ?? '';
+        for (const block of blocks) {
+          const lines = block.split('\n');
+          const event = lines.find((line) => line.startsWith('event:'))?.slice(6).trim() ?? 'message';
+          const dataLine = lines.find((line) => line.startsWith('data:'));
+          if (!dataLine) continue;
+          const payload = JSON.parse(dataLine.slice(5).trim());
+          if (event === 'delta' && typeof payload.text === 'string') {
+            answer += payload.text;
+            setMessages((prev) =>
+              prev.map((message) => (message.id === assistantId ? { ...message, content: answer } : message)),
+            );
+          } else if (event === 'done') {
+            donePayload = payload;
+          } else if (event === 'error') {
+            throw new Error(payload.message || 'No se pudo completar la respuesta.');
+          }
+        }
+      }
+
+      if (!answer.trim()) throw new Error('La respuesta llegó vacía.');
+      setMessages((prev) =>
+        prev.map((message) =>
+          message.id === assistantId
+            ? { ...message, content: answer, citations: donePayload?.citations ?? [] }
+            : message,
+        ),
+      );
+      setAvatarState(donePayload?.noInfo ? 'partial' : 'correct');
+      if (voiceOn) speak(answer);
       else window.setTimeout(() => setAvatarState('idle'), 1600);
     } catch (err) {
       toast.error((err as Error).message);
       setAvatarState('error');
       setMessages((prev) => [
-        ...prev,
+        ...prev.filter((message) => !(message.id === assistantId && !message.content.trim())),
         {
           id: `local-e-${Date.now()}`,
           role: 'assistant',

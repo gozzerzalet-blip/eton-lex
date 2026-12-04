@@ -791,42 +791,105 @@ const chatSchema = z.object({
     documentId: z.string().uuid().nullable().optional(),
     voice: z.boolean().optional(),
 });
+function chatContext(userId, documentId, message) {
+    const historyRows = db
+        .prepare(`SELECT role, content FROM hermes_chat_messages
+       WHERE user_id = ? AND (? IS NULL OR document_id = ?) ORDER BY created_at DESC LIMIT 6`)
+        .all(userId, documentId, documentId);
+    const history = historyRows
+        .reverse()
+        .map((r) => ({ role: r.role, content: r.content }));
+    const chunks = searchChunks(userId, documentId, message, 6);
+    const documentName = documentId
+        ? String(db.prepare('SELECT name FROM ai_documents WHERE id = ?').get(documentId)?.name ?? 'Documento')
+        : 'Tus documentos';
+    const sources = chunks.map((chunk, index) => ({
+        ref: `F${index + 1}`,
+        citation: chunkToCitation(chunk, documentId ?? '', `F${index + 1}`),
+        text: chunk.text,
+    }));
+    return { history, sources, documentName };
+}
+function saveChatExchange(userId, documentId, message, response) {
+    db.prepare(`INSERT INTO hermes_chat_messages (id, user_id, document_id, role, content, citations_json)
+     VALUES (?, ?, ?, 'user', ?, '[]')`).run(uuid(), userId, documentId, message);
+    db.prepare(`INSERT INTO hermes_chat_messages (id, user_id, document_id, role, content, citations_json)
+     VALUES (?, ?, ?, 'assistant', ?, ?)`).run(uuid(), userId, documentId, response.answer, JSON.stringify(response.citations));
+}
 hermesRouter.post('/chat', asyncHandler(async (req, res) => {
     const data = chatSchema.parse(req.body ?? {});
     const userId = req.user.id;
     if (data.documentId)
         ownDocument(userId, data.documentId);
-    const historyRows = db
-        .prepare(`SELECT role, content FROM hermes_chat_messages
-       WHERE user_id = ? AND (? IS NULL OR document_id = ?) ORDER BY created_at DESC LIMIT 6`)
-        .all(userId, data.documentId ?? null, data.documentId ?? null);
-    const history = historyRows.reverse().map((r) => ({ role: r.role, content: r.content }));
-    const chunks = searchChunks(userId, data.documentId ?? null, data.message, 6);
-    const documentName = data.documentId
-        ? String(db.prepare('SELECT name FROM ai_documents WHERE id = ?').get(data.documentId)?.name ?? 'Documento')
-        : 'Tus documentos';
-    const sources = chunks.map((chunk, index) => ({
-        ref: `F${index + 1}`,
-        citation: chunkToCitation(chunk, data.documentId ?? '', `F${index + 1}`),
-        text: chunk.text,
-    }));
+    const documentId = data.documentId ?? null;
+    const { history, sources, documentName } = chatContext(userId, documentId, data.message);
     const response = await answerWithSources({
         question: data.message,
         sources,
         history,
         documentName,
     });
-    db.prepare(`INSERT INTO hermes_chat_messages (id, user_id, document_id, role, content, citations_json)
-     VALUES (?, ?, ?, 'user', ?, '[]')`).run(uuid(), userId, data.documentId ?? null, data.message);
-    db.prepare(`INSERT INTO hermes_chat_messages (id, user_id, document_id, role, content, citations_json)
-     VALUES (?, ?, ?, 'assistant', ?, ?)`).run(uuid(), userId, data.documentId ?? null, response.answer, JSON.stringify(response.citations));
+    saveChatExchange(userId, documentId, data.message, response);
     res.json({
         answer: response.answer,
         citations: response.citations,
         fallback: response.fallback,
         noInfo: response.answer === NO_INFO_ANSWER,
-        documentId: data.documentId ?? null,
+        documentId,
     });
+}));
+/**
+ * La misma respuesta que /chat, pero enviada por partes (SSE) para que el
+ * estudiante empiece a leer de inmediato. Al final se guarda una sola vez y se
+ * envía `done` con las citas verificadas.
+ */
+hermesRouter.post('/chat/stream', asyncHandler(async (req, res) => {
+    const data = chatSchema.parse(req.body ?? {});
+    const userId = req.user.id;
+    if (data.documentId)
+        ownDocument(userId, data.documentId);
+    const documentId = data.documentId ?? null;
+    res.status(200);
+    res.setHeader('content-type', 'text/event-stream; charset=utf-8');
+    res.setHeader('cache-control', 'no-cache, no-transform');
+    res.setHeader('connection', 'keep-alive');
+    res.setHeader('x-accel-buffering', 'no');
+    res.flushHeaders?.();
+    const send = (event, payload) => {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+    const controller = new AbortController();
+    req.on('close', () => controller.abort());
+    let streamed = false;
+    try {
+        const { history, sources, documentName } = chatContext(userId, documentId, data.message);
+        const response = await answerWithSources({
+            question: data.message,
+            sources,
+            history,
+            documentName,
+            signal: controller.signal,
+            onDelta: (delta) => {
+                streamed = true;
+                send('delta', { text: delta });
+            },
+        });
+        if (!streamed)
+            send('delta', { text: response.answer });
+        saveChatExchange(userId, documentId, data.message, response);
+        send('done', {
+            citations: response.citations,
+            fallback: response.fallback,
+            noInfo: response.answer === NO_INFO_ANSWER,
+            documentId,
+        });
+    }
+    catch (err) {
+        send('error', { message: err.message || 'No se pudo completar la respuesta.' });
+    }
+    finally {
+        res.end();
+    }
 }));
 hermesRouter.get('/chat/history', asyncHandler(async (req, res) => {
     const documentId = typeof req.query.documentId === 'string' ? req.query.documentId : null;

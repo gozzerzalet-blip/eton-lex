@@ -34,9 +34,12 @@ export type HermesVoiceStatus = {
   configured: boolean;
   provider: 'elevenlabs' | 'openai' | 'none';
   engine: 'neural' | 'browser';
+  model: string;
   maxChars: number;
   cloned: boolean;
   exactVoice: boolean;
+  referenceHash: string | null;
+  referenceBytes: number;
   sampleAvailable: boolean;
   sampleUrl: string;
   reason: string;

@@ -33,9 +33,13 @@ Todas las rutas requieren sesión (`Authorization: Bearer …`).
 - `POST /exams/:id/finish`, `GET /exams/:id/result`.
 - `POST /exams/:id/practice-failed` — refuerzo solo con lo fallado.
 - `POST /chat` — respuesta fundamentada (RAG) sobre `document_chunks`.
+- `POST /chat/stream` — la misma respuesta por SSE (`delta`, `done`, `error`)
+  para que el estudiante empiece a leer mientras el modelo escribe.
 - `GET /chat/history`, `GET /progress`.
 - `GET /tts/status` — estado real de la voz: `exactVoice` solo es verdadero si
-  el servidor puede clonar la muestra con un proveedor autorizado.
+  el proveedor configurado ya clonó la muestra vigente; incluye `referenceHash`
+  y `referenceBytes` para comprobar que la identidad vocal corresponde al audio
+  oficial.
 - `GET /tts/sample` — devuelve la muestra original para compararla.
 - `POST /tts` — audio natural del texto; responde 503 si no hay proveedor y el
   navegador toma el relevo.
@@ -94,15 +98,24 @@ los campos siguen en la base de datos para no perder datos.
   ElevenLabs, la primera síntesis clona la muestra
   `apps/api/src/data/hermes-voice-sample.mp3` y guarda el `voice_id` en
   `schema_meta`.
+- **Identidad vocal ligada a la muestra**: al arrancar se calcula la huella
+  SHA-256 del MP3 oficial y se guarda junto al `voice_id`. Si el archivo cambia
+  (nueva grabación), el clon anterior se descarta y se vuelve a crear desde el
+  audio vigente. El modelo de IA no interviene en esta decisión: la voz es
+  independiente del proveedor conversacional.
 - **Respaldo real sin claves**: `SpeechSynthesis` del navegador. La voz se elige
   una sola vez en `lib/hermesVoice.ts` y se recuerda en el dispositivo, de modo
   que el chat, la tutoría, los exámenes y los grupos usan **exactamente la misma
   voz y los mismos ajustes**. Se priorizan voces neuronales/online masculinas en
   español; el texto se divide en fragmentos con pausas naturales.
+- **Sin sustitución silenciosa**: si hay una voz oficial clonada configurada y
+  el proveedor falla, la interfaz muestra el error y conserva la identidad; no
+  cambia a la voz del dispositivo. La voz del navegador solo se usa cuando
+  `GET /tts/status` indica que no hay proveedor de clonación.
 - **Honestidad sobre la muestra**: `GET /tts/status` devuelve `exactVoice: false`
-  mientras no haya un proveedor de clonación. La interfaz explica entonces que
-  se usa la mejor voz disponible del dispositivo y permite escuchar la muestra
-  original; nunca afirma que el MP3 ya está siendo usado.
+  mientras no haya un clon real de la muestra vigente. La interfaz explica
+  entonces que se usa la mejor voz disponible del dispositivo y permite
+  escuchar la muestra original; nunca afirma que el MP3 ya está siendo usado.
 - **Reconocimiento**: `SpeechRecognition`/`webkitSpeechRecognition`. La
   transcripción se muestra para revisión antes de enviarla. Si el audio no se
   entiende, el intento no se registra y se pide repetir.

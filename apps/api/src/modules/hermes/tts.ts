@@ -20,6 +20,7 @@ import { db } from '../../db/index.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SAMPLE_PATH = path.resolve(__dirname, '../../data/hermes-voice-sample.mp3');
 const VOICE_META_KEY = 'hermes_tts_voice_id';
+const SAMPLE_META_KEY = 'hermes_tts_sample_sha';
 const MAX_CHARS = 1200;
 
 export type TtsAudio = { audio: Buffer; mime: string };
@@ -27,28 +28,82 @@ export type TtsAudio = { audio: Buffer; mime: string };
 const cache = new Map<string, TtsAudio>();
 const CACHE_LIMIT = 60;
 
+/** Huella de la muestra oficial: si cambia, el clon anterior deja de ser válido. */
+function sampleSha(): string | null {
+  try {
+    if (!fs.existsSync(SAMPLE_PATH)) return null;
+    return crypto.createHash('sha256').update(fs.readFileSync(SAMPLE_PATH)).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+function metaValue(key: string): string | null {
+  try {
+    const row = db.prepare('SELECT value FROM schema_meta WHERE key = ?').get(key) as
+      | { value?: string }
+      | undefined;
+    return row?.value ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function setMeta(key: string, value: string) {
+  db.prepare(
+    'INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+  ).run(key, value);
+}
+
+/**
+ * La identidad vocal pertenece a la muestra, no al modelo de IA. Si la muestra
+ * oficial cambia (nueva grabación), se descarta el identificador clonado para
+ * que el proveedor vuelva a crear la voz desde el audio correcto. Así ninguna
+ * actualización puede dejar activo un clon de una muestra anterior.
+ */
+function syncReference(): string | null {
+  const current = sampleSha();
+  if (!current) return null;
+  const saved = metaValue(SAMPLE_META_KEY);
+  if (saved !== current) {
+    try {
+      db.prepare('DELETE FROM schema_meta WHERE key = ?').run(VOICE_META_KEY);
+    } catch {
+      /* sin tabla todavía: se reintenta en la próxima petición */
+    }
+    setMeta(SAMPLE_META_KEY, current);
+  }
+  return current;
+}
+
 export function ttsStatus() {
+  const reference = syncReference();
   const configured = config.voice.configured;
   const provider = config.voice.provider;
-  const cloned = Boolean(configured && (config.voice.voiceId || storedVoiceId()));
-  const exactVoice = Boolean(configured && provider === 'elevenlabs');
+  const voiceId = config.voice.voiceId || storedVoiceId();
+  const cloned = Boolean(configured && voiceId);
+  // Solo es "voz exacta" cuando el proveedor configurado clona la muestra y ya
+  // existe un clon creado a partir de la huella actual del audio oficial.
+  const exactVoice = Boolean(configured && provider === 'elevenlabs' && voiceId);
   return {
     configured,
     provider,
     engine: configured ? 'neural' : 'browser',
+    model: config.voice.model,
     maxChars: MAX_CHARS,
     cloned,
-    // `exactVoice` solo es verdadero cuando el servidor puede clonar la
-    // muestra con un proveedor autorizado. Nunca se afirma que la muestra se
-    // está usando si en realidad se recurre a la voz del dispositivo.
     exactVoice,
+    referenceHash: reference,
+    referenceBytes: fs.existsSync(SAMPLE_PATH) ? fs.statSync(SAMPLE_PATH).size : 0,
     sampleAvailable: fs.existsSync(SAMPLE_PATH),
     sampleUrl: '/api/hermes/tts/sample',
     reason: configured
       ? exactVoice
-        ? 'La muestra de voz está clonada en el proveedor configurado.'
-        : 'Hay una voz neuronal activa, pero no es un clon de la muestra.'
-      : 'No hay proveedor de clonación configurado. Hermes usa la mejor voz natural del dispositivo; la muestra MP3 no se está usando.',
+        ? 'La muestra de voz oficial está clonada en el proveedor y se usa en todos los modos.'
+        : provider === 'elevenlabs'
+          ? 'El proveedor de clonación está configurado. La voz se creará desde la muestra oficial en la primera reproducción.'
+          : 'Hay una voz neuronal activa, pero no es un clon de la muestra oficial.'
+      : 'No hay proveedor de clonación configurado. La muestra oficial no se está usando; el audio se reproduce con la voz del dispositivo y la interfaz lo indica.',
   };
 }
 
@@ -63,20 +118,11 @@ export function voiceSample(): TtsAudio | null {
 }
 
 function storedVoiceId(): string | null {
-  try {
-    const row = db
-      .prepare('SELECT value FROM schema_meta WHERE key = ?')
-      .get(VOICE_META_KEY) as { value?: string } | undefined;
-    return row?.value ?? null;
-  } catch {
-    return null;
-  }
+  return metaValue(VOICE_META_KEY);
 }
 
 function saveVoiceId(id: string) {
-  db.prepare(
-    'INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-  ).run(VOICE_META_KEY, id);
+  setMeta(VOICE_META_KEY, id);
 }
 
 function cleanup(text: string): string {
@@ -186,12 +232,17 @@ async function openai(text: string): Promise<TtsAudio> {
 /** Devuelve audio real o `null` cuando no hay proveedor configurado. */
 export async function synthesize(text: string): Promise<TtsAudio | null> {
   if (!config.voice.configured) return null;
+  // Asegura que el clon corresponda a la muestra oficial vigente.
+  const reference = syncReference();
   const clean = cleanup(text);
   if (!clean) return null;
 
+  // La clave incluye la identidad vocal (proveedor + clon + huella de la
+  // muestra): si cambia la voz oficial, no se reutiliza audio de la anterior.
+  const identity = config.voice.voiceId || storedVoiceId() || 'auto';
   const key = crypto
     .createHash('sha1')
-    .update(`${config.voice.provider}:${text}`)
+    .update(`${config.voice.provider}:${identity}:${reference ?? 'sin-muestra'}:${text}`)
     .digest('hex');
   const cached = cache.get(key);
   if (cached) return cached;

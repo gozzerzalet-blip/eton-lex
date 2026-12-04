@@ -25,12 +25,14 @@ const KIND_LABEL = {
     reasoning: 'razonamiento',
     match: 'relacionar conceptos',
 };
-async function askModel(messages, signal) {
+async function askModel(messages, signal, onDelta) {
     const timeout = AbortSignal.timeout(75_000);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
     let text = '';
-    for await (const delta of streamChat(messages, combined))
+    for await (const delta of streamChat(messages, combined)) {
         text += delta;
+        onDelta?.(delta);
+    }
     return text;
 }
 function sourceBlock(chunks, documentName) {
@@ -201,8 +203,11 @@ export async function gradeOpenAnswer(input) {
         const raw = await askModel([
             {
                 role: 'system',
-                content: 'Eres Hermes corrigiendo un examen. Evalúa SOLO con el fragmento del documento. ' +
-                    'Acepta paráfrasis que conserven el significado; rechaza respuestas que no expresen el concepto evaluado. ' +
+                content: 'Eres Hermes corrigiendo un examen de Derecho. Evalúa el SIGNIFICADO de la respuesta, no las palabras exactas. ' +
+                    'Acepta paráfrasis, sinónimos, ejemplos y explicaciones con palabras propias que conserven el concepto del fragmento. ' +
+                    'No des por correcta una respuesta que solo repite la pregunta, acumula términos sueltos o contradice el documento. ' +
+                    'Distingue: correct = expresa la idea principal y sus elementos esenciales; partial = acierta una parte pero omite o confunde un elemento relevante; incorrect = no expresa el concepto o lo contradice. ' +
+                    'En "missing" escribe solo los conceptos concretos que faltan. En "feedback" explica en dos frases qué estuvo bien y qué corregir, sin revelar toda la respuesta de golpe. ' +
                     'Devuelve exclusivamente JSON válido.',
             },
             {
@@ -214,7 +219,8 @@ export async function gradeOpenAnswer(input) {
                     `RESPUESTA DEL ESTUDIANTE: «${quote(answer, 2500)}»`,
                     '',
                     'Devuelve: {"verdict":"correct|partial|incorrect","score":0|0.5|1,"feedback":"explicación breve, en español, basada en el fragmento","missing":["conceptos que faltan"]}',
-                    'Reglas: correct = expresa el concepto con sus propias palabras; partial = una parte correcta y falta información relevante; incorrect = no expresa el concepto o contradice el documento.',
+                    'Compara la respuesta con el SIGNIFICADO del fragmento, no con su redacción literal. Una respuesta con otras palabras puede ser correcta; una que solo repite términos sin explicar no lo es.',
+                    'Si el fragmento no alcanza para decidir, sé prudente y marca partial explicando qué falta comprobar.',
                 ].join('\n'),
             },
         ], input.signal);
@@ -225,7 +231,9 @@ export async function gradeOpenAnswer(input) {
         const expectedTerms = new Set(contentTerms(input.question.expected));
         const answerTerms = contentTerms(answer);
         const overlap = answerTerms.filter((t) => expectedTerms.has(t)).length;
-        const tooVague = answer.split(/\s+/).filter(Boolean).length < 4 && overlap === 0;
+        // Solo se descarta una respuesta de una o dos palabras: el resto se evalúa
+        // por significado, aunque no comparta ni una palabra con el texto.
+        const tooVague = answer.split(/\s+/).filter(Boolean).length < 3 && overlap === 0;
         const effective = tooVague && (verdict === 'correct' || verdict === 'partial') ? 'incorrect' : verdict;
         const score = effective === 'correct' ? 1 : effective === 'partial' ? 0.5 : 0;
         const missing = Array.isArray(parsed?.missing)
@@ -292,6 +300,11 @@ export async function answerWithSources(input) {
         const extracted = extractiveAnswer(input.question, input.sources);
         return { ...extracted, fallback: true };
     }
+    let streamed = '';
+    const emit = (delta) => {
+        streamed += delta;
+        input.onDelta?.(delta);
+    };
     const sourcesText = input.sources
         .map((s) => `[${s.ref}] ${input.documentName} — ${s.citation.page ? `página ${s.citation.page}` : 'página no delimitada'}${s.citation.section ? `, sección ${s.citation.section}` : ''}\n${quote(s.text, 1600)}`)
         .join('\n\n');
@@ -319,7 +332,7 @@ export async function answerWithSources(input) {
                     .filter(Boolean)
                     .join('\n'),
             },
-        ], input.signal);
+        ], input.signal, emit);
         const answer = text.trim();
         if (!answer)
             return { answer: NO_INFO_ANSWER, citations: [], fallback: false };
@@ -336,6 +349,14 @@ export async function answerWithSources(input) {
     }
     catch (err) {
         console.warn('[hermes] chat con IA no disponible:', err.message);
+        if (streamed.trim()) {
+            const used = new Set([...streamed.matchAll(/\[(F\d+)\]/gi)].map((m) => m[1].toUpperCase()));
+            return {
+                answer: `${streamed.trim()}\n\n> La respuesta se interrumpió antes de terminar. Vuelve a preguntar si falta alguna idea.`,
+                citations: citations.filter((c) => used.has(c.ref.toUpperCase())),
+                fallback: true,
+            };
+        }
         const extracted = extractiveAnswer(input.question, input.sources);
         return { ...extracted, fallback: true };
     }
@@ -378,9 +399,9 @@ export async function buildLesson(input) {
                     'Devuelve SOLO un objeto JSON válido, sin texto antes ni después:\n' +
                     '{"simple":"...","legal":"...","questions":["...","..."],"keywords":["..."],"memory":"..."}\n' +
                     'Reglas obligatorias:\n' +
-                    '- simple: 70 a 120 palabras. Cero tecnicismos innecesarios. Empieza con una idea cotidiana o un ejemplo de la vida real y explica qué significa. No uses la palabra «artículo» salvo que el texto lo exija.\n' +
+                    '- simple: 70 a 120 palabras. Cero tecnicismos innecesarios. Empieza con una idea cotidiana o un ejemplo de la vida real, explica qué significa y por qué importa. No uses la palabra «artículo» salvo que el texto lo exija.\n' +
                     '- legal: 70 a 120 palabras. Usa terminología jurídica correcta, definiciones y, si el texto lo permite, diferencias entre instituciones. Cita artículos SOLO si aparecen literalmente en el texto. Conecta cada término con la idea sencilla anterior.\n' +
-                    '- questions: exactamente 2 preguntas cortas, una sola idea cada una, de menor a mayor dificultad. La primera con palabras cotidianas; la segunda puede usar el término jurídico. Prohibido pedir varias cosas en una misma pregunta.\n' +
+                    '- questions: exactamente 2 preguntas cortas, una sola idea cada una, de menor a mayor dificultad. Alterna comprensión («explícame con tus palabras») y aplicación a un caso cotidiano o comparación; no pidas listas ni varias tareas en una pregunta. La primera con palabras cotidianas; la segunda puede usar el término jurídico.\n' +
                     '- keywords: entre 4 y 6 palabras o frases clave para memorizar.\n' +
                     '- memory: 50 a 90 palabras con una definición breve para recordar, los elementos que no debe olvidar y una frase modelo para un examen oral o escrito.\n' +
                     'Si el texto no contiene información suficiente para alguna parte, escribe una frase honesta que lo diga; no la rellenes con conocimiento externo.',

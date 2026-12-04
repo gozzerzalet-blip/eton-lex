@@ -59,9 +59,18 @@ saltar preguntas.
 - [x] Micrófono con respaldo escrito.
 - [x] Una sola voz para todos los modos: `lib/hermesVoice.ts` elige y recuerda la
   voz natural del dispositivo; chat, tutoría, exámenes y grupos la comparten.
-- [x] `/api/hermes/tts/status` informa `exactVoice`, `reason` y la muestra
-  disponible; `/api/hermes/tts/sample` permite escuchar el MP3 original.
+- [x] Muestra oficial actualizada con la grabación exacta del usuario
+  (`hermes-voice-sample.mp3`, 267 054 bytes, SHA-256 `d183a6dd…8baa8`).
+- [x] La identidad vocal se guarda en el backend junto a la huella SHA-256 de la
+  muestra; si el audio cambia, el clon anterior se invalida y se recrea.
+- [x] `/api/hermes/tts/status` informa `exactVoice`, `cloned`, `referenceHash`,
+  `referenceBytes`, `reason` y la muestra disponible;
+  `/api/hermes/tts/sample` permite escuchar el MP3 original.
 - [x] La interfaz ya no afirma que la muestra está activa si no hay clonación.
+- [x] Si hay una voz oficial clonada y el proveedor falla, se muestra el error:
+  no se sustituye en silencio por la voz del navegador.
+- [x] Pruebas automáticas de integridad de la muestra, estado honesto y uso del
+  mismo hook de voz en todas las pantallas de Hermes.
 - [ ] Clonación exacta de la muestra: requiere proveedor autorizado con clave
   (`ELEVENLABS_API_KEY`); sin ella se usa la mejor voz del dispositivo.
 - [ ] Pulir pronunciación jurídica y sincronía fina con el avatar.
@@ -139,19 +148,26 @@ Falta también verificar la instalación PWA en iPhone/Android/escritorio.
 
 ### Archivos tocados en esta iteración
 
-- `apps/web/src/lib/hermesVoice.ts` (nuevo: voz única y recordada en el equipo)
-- `apps/web/src/lib/useHermesVoice.ts` (usa la voz compartida en todos los modos)
+- `apps/api/src/data/hermes-voice-sample.mp3` (grabación oficial del usuario)
+- `apps/web/src/lib/hermesVoice.ts` (voz única y recordada en el equipo)
+- `apps/web/src/lib/useHermesVoice.ts` (espera el estado antes de decidir motor;
+  nunca sustituye una voz clonada)
+- `apps/web/src/pages/HermesChat.tsx` (respuesta por streaming, sin esperar el
+  texto completo)
 - `apps/web/src/pages/HermesTutor.tsx` (tutoría por cuatro etapas)
 - `apps/web/src/pages/HermesCustomize.tsx` (estado honesto de la muestra)
 - `apps/web/src/lib/hermes.ts` (tipos de etapas y estado de voz)
 - `apps/api/src/modules/hermes/tutor.ts` (máquina de etapas y corrección robusta)
 - `apps/api/src/modules/hermes/tutor.routes.ts` (`step`, `complete`)
-- `apps/api/src/modules/hermes/questions.ts` (`buildLesson`, reexplicación)
-- `apps/api/src/modules/hermes/tts.ts` (estado exacto y muestra)
-- `apps/api/src/modules/hermes/hermes.routes.ts` (`/tts/sample`)
+- `apps/api/src/modules/hermes/questions.ts` (evaluación semántica, preguntas
+  variadas y respuesta por partes)
+- `apps/api/src/modules/hermes/tts.ts` (huella de la muestra, clon invalidable,
+  estado exacto y caché ligada a la identidad vocal)
+- `apps/api/src/modules/hermes/hermes.routes.ts` (`/chat/stream`, `/tts/sample`)
+- `apps/api/src/tests/voice-identity.test.ts` (integridad y honestidad de la voz)
 - `apps/api/src/db/schema.sql` y `db/index.ts` (columnas de etapa y migración)
 - `docs/HERMES.md`, `HERMES_PROGRESS.md`
-- `apps/web/public/sw.js` (caché v18)
+- `apps/web/public/sw.js` (caché v19)
 
 ### Archivos de la iteración anterior
 
