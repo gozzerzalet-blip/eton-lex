@@ -121,6 +121,25 @@ los campos siguen en la base de datos para no perder datos.
   entiende, el intento no se registra y se pide repetir.
 - Navegadores sin estas APIs muestran un aviso y permiten escribir la respuesta.
 
+### Activar la voz exacta del usuario
+
+El servidor ya está preparado, pero la clonación necesita una cuenta externa:
+
+1. Crear una cuenta en ElevenLabs con un plan que incluya *Instant Voice
+   Cloning* (el plan Starter cuesta aproximadamente **US$ 5 al mes**; el plan
+   gratuito normalmente no incluye clonación).
+2. Generar una API key y guardarla solo en el servidor de producción:
+   `ELEVENLABS_API_KEY=…` y `HERMES_TTS_PROVIDER=elevenlabs`.
+3. Reiniciar el servicio. La primera reproducción envía
+   `hermes-voice-sample.mp3` a ElevenLabs, crea la voz y guarda su `voice_id`
+   junto a la huella del audio.
+4. Comprobar `GET /api/hermes/tts/status`: debe devolver `exactVoice: true`.
+   La interfaz dejará de mostrar el aviso de voz del dispositivo.
+
+Sin los pasos 1–2 no es posible reproducir la voz exacta en el servidor: el
+contenedor de producción (0.1 vCPU, 256 MiB) no puede ejecutar modelos locales
+de clonación. La aplicación nunca finge que la muestra está activa.
+
 ## Variables relevantes
 
 - `HERMES_TTS_PROVIDER` — `elevenlabs`, `openai` o vacío (detección automática).

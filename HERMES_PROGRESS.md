@@ -132,8 +132,14 @@ saltar preguntas.
 - [x] Una respuesta correcta con sinónimos ya no se marca como parcial: si el
   modelo exige palabras literales, se mide el respaldo léxico en el texto y el
   ajuste de la respuesta a la pregunta.
-- [x] CI `47243901483` en verde; `main` y producción actualizados
-  (`assets/index-DaY-iPaa.js`, service worker `eton-lex-v18`).
+- [x] Chat por streaming verificado en el navegador: la respuesta aparece por
+  partes (35 fragmentos SSE en la prueba de API) y las citas llegan al final,
+  sin errores de consola.
+- [x] Estado de voz verificado en `/hermes/personalizar`: muestra la huella y el
+  tamaño reales, permite escuchar el MP3 oficial y explica que la clonación
+  sigue pendiente de una clave.
+- [x] CI `47403202472` en verde; `main` y producción actualizados
+  (`assets/index-DbvRQHy1.js`, service worker `eton-lex-v19`).
 
 ## Siguiente tarea
 
