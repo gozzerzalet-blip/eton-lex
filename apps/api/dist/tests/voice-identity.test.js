@@ -93,4 +93,11 @@ test('la selección de voz vive en un único módulo central', () => {
     });
     assert.deepEqual(owners, ['hermesVoice.ts'], 'pickSpanishMaleVoice debe existir solo en hermesVoice.ts');
 });
+test('por defecto Hermes no sustituye la voz oficial por otra', () => {
+    const settings = fs.readFileSync(path.join(webSrc, 'lib', 'hermesVoice.ts'), 'utf8');
+    assert.match(settings, /allowDeviceVoice:\s*false/, 'la voz del dispositivo debe estar desactivada por defecto');
+    const hook = fs.readFileSync(path.join(webSrc, 'lib', 'useHermesVoice.ts'), 'utf8');
+    assert.match(hook, /OFFICIAL_VOICE_PENDING/, 'debe existir un aviso de voz oficial pendiente');
+    assert.match(hook, /!allowDevice/, 'el hook debe respetar la decisión de no usar otra voz');
+});
 //# sourceMappingURL=voice-identity.test.js.map

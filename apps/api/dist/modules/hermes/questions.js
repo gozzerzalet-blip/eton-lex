@@ -12,6 +12,7 @@
  * con conocimiento externo ni se simula una respuesta.
  */
 import { config } from '../../config.js';
+import crypto from 'node:crypto';
 import { streamChat } from '../ai/providers.js';
 import { buildExtractiveQuestions, contentTerms, gradeWithDocument, normalizeModelQuestion, parseJsonArray, parseJsonObject, queryTerms, quote, splitSentences, } from './grounding.js';
 const ALL_KINDS = ['multiple', 'truefalse', 'cloze', 'open', 'definition', 'reasoning', 'match'];
@@ -290,6 +291,10 @@ function extractiveAnswer(question, sources) {
         citations: sources.map((s) => s.citation).filter((c) => usedRefs.has(c.ref)),
     };
 }
+/** Respuestas ya verificadas, para preguntas repetidas (máx. 10 minutos). */
+const ANSWER_CACHE_TTL = 10 * 60_000;
+const ANSWER_CACHE_LIMIT = 80;
+const answerCache = new Map();
 /** Responde una duda usando solo los fragmentos recuperados del documento. */
 export async function answerWithSources(input) {
     if (input.sources.length === 0) {
@@ -300,24 +305,60 @@ export async function answerWithSources(input) {
         const extracted = extractiveAnswer(input.question, input.sources);
         return { ...extracted, fallback: true };
     }
+    // Una pregunta idéntica sobre el mismo material no necesita otra llamada al
+    // modelo: se responde al instante con lo ya verificado. Las preguntas muy
+    // cortas (p. ej. «¿y eso?») dependen del hilo y no se cachean. La clave
+    // incluye el texto de las fuentes, así que un documento modificado invalida
+    // la entrada.
+    const cacheable = input.question.trim().split(/\s+/).filter(Boolean).length >= 4;
+    const cacheKey = input.cacheKey && cacheable
+        ? crypto
+            .createHash('sha1')
+            .update(JSON.stringify({
+            scope: input.cacheKey,
+            question: input.question.trim().toLowerCase(),
+            sources: input.sources.map((s) => [
+                s.ref,
+                s.citation.page,
+                s.citation.section,
+                s.text.slice(0, 1200),
+            ]),
+        }))
+            .digest('hex')
+        : null;
+    if (cacheKey) {
+        const hit = answerCache.get(cacheKey);
+        if (hit && Date.now() - hit.at < ANSWER_CACHE_TTL) {
+            input.onDelta?.(hit.answer);
+            return { answer: hit.answer, citations: hit.citations, fallback: false };
+        }
+        if (hit)
+            answerCache.delete(cacheKey);
+    }
     let streamed = '';
     const emit = (delta) => {
         streamed += delta;
         input.onDelta?.(delta);
     };
     const sourcesText = input.sources
-        .map((s) => `[${s.ref}] ${input.documentName} — ${s.citation.page ? `página ${s.citation.page}` : 'página no delimitada'}${s.citation.section ? `, sección ${s.citation.section}` : ''}\n${quote(s.text, 1600)}`)
+        .map((s) => `[${s.ref}] ${input.documentName} — ${s.citation.page ? `página ${s.citation.page}` : 'página no delimitada'}${s.citation.section ? `, sección ${s.citation.section}` : ''}\n${quote(s.text, 1200)}`)
         .join('\n\n');
-    const history = input.history.slice(-6).map((m) => `${m.role === 'user' ? 'Estudiante' : 'Hermes'}: ${m.content}`).join('\n');
+    // Un historial corto reduce el tiempo hasta la primera palabra. Las
+    // respuestas anteriores se recortan porque solo hacen falta para el hilo.
+    const history = input.history
+        .slice(-4)
+        .map((m) => `${m.role === 'user' ? 'Estudiante' : 'Hermes'}: ${m.content.slice(0, 500)}`)
+        .join('\n');
     try {
         const text = await askModel([
             {
                 role: 'system',
-                content: 'Eres Hermes, tutor académico cálido y riguroso. Respondes EXCLUSIVAMENTE con los fragmentos [F#] recibidos. ' +
+                content: 'Eres Hermes, tutor académico cálido, cercano y optimista. Respondes EXCLUSIVAMENTE con los fragmentos [F#] recibidos. ' +
                     'Nunca uses conocimiento externo, no inventes datos, páginas ni citas. ' +
                     'Si la respuesta no está en los fragmentos, di exactamente: "' + NO_INFO_ANSWER + '". ' +
                     'Cada afirmación debe llevar su marcador [F#]. Si dos fragmentos se contradicen, señálalo en lugar de elegir uno. ' +
-                    'Explica con palabras sencillas y, si corriges al estudiante, indica qué está bien, qué está mal y qué dice el documento.',
+                    'Explica con palabras sencillas y, si corriges al estudiante, indica qué está bien, qué está mal y qué dice el documento. ' +
+                    'Suenas alegre y humano, con energía amable, sin exagerar ni usar muletillas de asistente automático.',
             },
             {
                 role: 'user',
@@ -345,7 +386,16 @@ export async function answerWithSources(input) {
                 fallback: false,
             };
         }
-        return { answer, citations: usedCitations, fallback: false };
+        const result = { answer, citations: usedCitations, fallback: false };
+        if (cacheKey) {
+            if (answerCache.size >= ANSWER_CACHE_LIMIT) {
+                const oldest = answerCache.keys().next().value;
+                if (oldest)
+                    answerCache.delete(oldest);
+            }
+            answerCache.set(cacheKey, { ...result, at: Date.now() });
+        }
+        return result;
     }
     catch (err) {
         console.warn('[hermes] chat con IA no disponible:', err.message);
@@ -394,7 +444,7 @@ export async function buildLesson(input) {
                 role: 'system',
                 content: 'Eres Hermes, un tutor humano de Derecho peruano. Enseñas SOLO con el texto literal del apartado. ' +
                     'No inventes artículos, leyes, definiciones, cifras, requisitos ni ejemplos jurídicos que el texto no respalde. ' +
-                    'Hablas en español latinoamericano natural, como una persona conversando con calma, no como un asistente automático. ' +
+                    'Hablas en español latinoamericano natural, como una persona alegre y cercana conversando con calma, no como un asistente automático. ' +
                     'No uses muletillas repetidas ni frases de relleno como «¡Muy bien!», «Excelente», «Por supuesto» o «A continuación». ' +
                     'Devuelve SOLO un objeto JSON válido, sin texto antes ni después:\n' +
                     '{"simple":"...","legal":"...","questions":["...","..."],"keywords":["..."],"memory":"..."}\n' +

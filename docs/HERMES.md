@@ -41,8 +41,9 @@ Todas las rutas requieren sesión (`Authorization: Bearer …`).
   y `referenceBytes` para comprobar que la identidad vocal corresponde al audio
   oficial.
 - `GET /tts/sample` — devuelve la muestra original para compararla.
-- `POST /tts` — audio natural del texto; responde 503 si no hay proveedor y el
-  navegador toma el relevo.
+- `POST /tts` — audio natural del texto; responde 503 si no hay proveedor. Por
+  defecto el frontend no cambia a otra voz; la voz del dispositivo solo se usa
+  si el estudiante la habilita expresamente.
 - `GET /tutor/:documentId` — estado de la tutoría (secciones, etapa actual,
   preguntas, progreso y lo que falta).
 - `POST /tutor/:documentId/explain` — `{ sectionId?, step }`, con `step` en
@@ -103,15 +104,24 @@ los campos siguen en la base de datos para no perder datos.
   (nueva grabación), el clon anterior se descarta y se vuelve a crear desde el
   audio vigente. El modelo de IA no interviene en esta decisión: la voz es
   independiente del proveedor conversacional.
-- **Respaldo real sin claves**: `SpeechSynthesis` del navegador. La voz se elige
-  una sola vez en `lib/hermesVoice.ts` y se recuerda en el dispositivo, de modo
-  que el chat, la tutoría, los exámenes y los grupos usan **exactamente la misma
-  voz y los mismos ajustes**. Se priorizan voces neuronales/online masculinas en
-  español; el texto se divide en fragmentos con pausas naturales.
+- **Voz del dispositivo (opcional)**: `SpeechSynthesis` del navegador queda como
+  respaldo, pero **no se usa por defecto**. Si el estudiante activa la casilla
+  en Personalizar → Voz, la voz se elige una sola vez en `lib/hermesVoice.ts` y
+  se recuerda en el dispositivo, de modo que el chat, la tutoría, los exámenes y
+  los grupos usan exactamente la misma voz y los mismos ajustes. Se priorizan
+  voces neuronales/online masculinas en español; el texto se divide en
+  fragmentos con pausas naturales.
 - **Sin sustitución silenciosa**: si hay una voz oficial clonada configurada y
   el proveedor falla, la interfaz muestra el error y conserva la identidad; no
   cambia a la voz del dispositivo. La voz del navegador solo se usa cuando
   `GET /tts/status` indica que no hay proveedor de clonación.
+- **Solo tu voz oficial (por defecto)**: si aún no hay clon, Hermes no pone otra
+  voz: las respuestas se leen en pantalla y se puede escuchar la muestra. En
+  Personalizar → Voz existe una casilla para permitir expresamente la voz del
+  dispositivo mientras se activa la clonación.
+- **Tono alegre**: la síntesis usa un estilo expresivo (`style: 0.5`,
+  `stability: 0.35`) y los prompts piden un tono cálido, cercano y optimista,
+  sin exagerar ni sonar infantil.
 - **Honestidad sobre la muestra**: `GET /tts/status` devuelve `exactVoice: false`
   mientras no haya un clon real de la muestra vigente. La interfaz explica
   entonces que se usa la mejor voz disponible del dispositivo y permite
@@ -126,8 +136,8 @@ los campos siguen en la base de datos para no perder datos.
 El servidor ya está preparado, pero la clonación necesita una cuenta externa:
 
 1. Crear una cuenta en ElevenLabs con un plan que incluya *Instant Voice
-   Cloning* (el plan Starter cuesta aproximadamente **US$ 5 al mes**; el plan
-   gratuito normalmente no incluye clonación).
+   Cloning* (el plan Starter cuesta aproximadamente **US$ 5–6 al mes**; el plan
+   gratuito no incluye clonación).
 2. Generar una API key y guardarla solo en el servidor de producción:
    `ELEVENLABS_API_KEY=…` y `HERMES_TTS_PROVIDER=elevenlabs`.
 3. Reiniciar el servicio. La primera reproducción envía

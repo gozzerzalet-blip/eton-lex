@@ -140,6 +140,9 @@ export type SpeakOptions = {
 
 const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
+const OFFICIAL_VOICE_PENDING =
+  'Tu voz oficial todavía no está activada. No se usará otra voz. Añade ELEVENLABS_API_KEY en el servidor o permite la voz del dispositivo en Personalizar → Voz.';
+
 export function useHermesVoice() {
   const [supported] = useState(isSpeechSynthesisSupported);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -292,16 +295,28 @@ export function useHermesVoice() {
       cleanupAudio();
       setError(null);
 
-      const useBrowser = serverBlockedRef.current || engine === 'browser';
+      const allowDevice = stored.allowDeviceVoice;
+      const useBrowser = allowDevice && (serverBlockedRef.current || engine === 'browser');
       if (useBrowser) {
         setEngine((current) => (current === 'checking' ? 'browser' : current));
         speakBrowser(text, settings, generation);
+        return;
+      }
+      // Sin voz oficial y sin permiso explícito, Hermes prefiere el silencio a
+      // poner otra voz. El usuario puede habilitar la voz del dispositivo en
+      // Personalizar → Voz.
+      if (!allowDevice && engine === 'browser') {
+        setSpeaking(false);
+        setPaused(false);
+        settings.onEnd?.();
+        setError(OFFICIAL_VOICE_PENDING);
         return;
       }
 
       setSpeaking(true);
       setPaused(false);
       let started = false;
+      let providerConfigured = engine === 'neural';
 
       void (async () => {
         try {
@@ -312,9 +327,17 @@ export function useHermesVoice() {
             try {
               const status = await api<{ configured: boolean; exactVoice?: boolean }>('/hermes/tts/status');
               exactVoiceRef.current = Boolean(status.exactVoice);
+              providerConfigured = Boolean(status.configured);
               if (!status.configured) {
                 setEngine('browser');
-                speakBrowser(text, settings, generation);
+                if (allowDevice) {
+                  speakBrowser(text, settings, generation);
+                } else {
+                  setSpeaking(false);
+                  setPaused(false);
+                  settings.onEnd?.();
+                  setError(OFFICIAL_VOICE_PENDING);
+                }
                 return;
               }
               setEngine('neural');
@@ -361,18 +384,21 @@ export function useHermesVoice() {
         } catch {
           if (generation !== generationRef.current) return;
           cleanupAudio();
-          // Con una voz oficial clonada NO se sustituye por otra voz: se
-          // informa del fallo y se conserva la identidad vocal configurada.
-          if (exactVoiceRef.current) {
+          // Si hay una voz oficial configurada, o el usuario pidió no usar
+          // otras voces, no se sustituye por la del dispositivo: se informa.
+          if (providerConfigured || exactVoiceRef.current || !allowDevice) {
             setSpeaking(false);
             setPaused(false);
+            settings.onEnd?.();
             setError(
-              'La voz oficial de Hermes no está disponible en este momento. No se cambia a otra voz. Revisa la conexión o la clave del proveedor y vuelve a intentarlo.',
+              providerConfigured || exactVoiceRef.current
+                ? 'La voz oficial de Hermes no está disponible en este momento. No se cambia a otra voz. Revisa la conexión o la clave del proveedor y vuelve a intentarlo.'
+                : OFFICIAL_VOICE_PENDING,
             );
             return;
           }
-          // Sin proveedor de clonación, la voz del dispositivo es el motor
-          // declarado por la interfaz; se usa para no dejar la respuesta muda.
+          // El usuario permitió explícitamente la voz del dispositivo y no hay
+          // proveedor de clonación: se usa para no dejar la respuesta muda.
           serverBlockedRef.current = true;
           setEngine('browser');
           if (started) {

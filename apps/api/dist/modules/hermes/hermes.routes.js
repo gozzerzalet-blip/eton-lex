@@ -828,6 +828,7 @@ hermesRouter.post('/chat', asyncHandler(async (req, res) => {
         sources,
         history,
         documentName,
+        cacheKey: `${userId}:${documentId ?? 'todos'}`,
     });
     saveChatExchange(userId, documentId, data.message, response);
     res.json({
@@ -868,6 +869,7 @@ hermesRouter.post('/chat/stream', asyncHandler(async (req, res) => {
             sources,
             history,
             documentName,
+            cacheKey: `${userId}:${documentId ?? 'todos'}`,
             signal: controller.signal,
             onDelta: (delta) => {
                 streamed = true;

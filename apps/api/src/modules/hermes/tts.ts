@@ -103,7 +103,7 @@ export function ttsStatus() {
         : provider === 'elevenlabs'
           ? 'El proveedor de clonación está configurado. La voz se creará desde la muestra oficial en la primera reproducción.'
           : 'Hay una voz neuronal activa, pero no es un clon de la muestra oficial.'
-      : 'No hay proveedor de clonación configurado. La muestra oficial no se está usando; el audio se reproduce con la voz del dispositivo y la interfaz lo indica.',
+      : 'No hay proveedor de clonación configurado. La muestra oficial no se está usando. Por defecto Hermes no reproduce otra voz; el estudiante puede habilitar la voz del dispositivo en Personalizar → Voz.',
   };
 }
 
@@ -191,9 +191,11 @@ async function elevenLabs(text: string): Promise<TtsAudio> {
         text,
         model_id: config.voice.model,
         voice_settings: {
-          stability: 0.42,
-          similarity_boost: 0.82,
-          style: 0.28,
+          // Estilo alto y estabilidad baja: la voz suena más animada y alegre,
+          // manteniendo el timbre exacto de la muestra clonada.
+          stability: 0.35,
+          similarity_boost: 0.85,
+          style: 0.5,
           use_speaker_boost: true,
         },
       }),
@@ -219,7 +221,7 @@ async function openai(text: string): Promise<TtsAudio> {
       voice: config.voice.openaiVoice,
       input: text,
       instructions:
-        'Habla en español neutro con tono cálido, juvenil y natural, como un tutor que conversa. Usa pausas breves y entonación humana.',
+        'Habla en español latinoamericano con tono cálido, juvenil, alegre y natural, como un tutor que conversa y disfruta enseñar. Usa pausas breves, entonación humana y una sonrisa en la voz, sin exagerar ni sonar infantil.',
     }),
   });
   if (!response.ok) {

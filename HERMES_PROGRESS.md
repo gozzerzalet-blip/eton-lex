@@ -69,6 +69,11 @@ saltar preguntas.
 - [x] La interfaz ya no afirma que la muestra está activa si no hay clonación.
 - [x] Si hay una voz oficial clonada y el proveedor falla, se muestra el error:
   no se sustituye en silencio por la voz del navegador.
+- [x] Modo estricto por defecto: sin clon, Hermes no usa ninguna otra voz; lee
+  en pantalla y permite escuchar la muestra. La voz del dispositivo solo se
+  habilita con una casilla expresa en Personalizar → Voz.
+- [x] Tono alegre y cercano: estilo expresivo en ElevenLabs y prompts cálidos,
+  sin muletillas de asistente automático.
 - [x] Pruebas automáticas de integridad de la muestra, estado honesto y uso del
   mismo hook de voz en todas las pantallas de Hermes.
 - [ ] Clonación exacta de la muestra: requiere proveedor autorizado con clave
@@ -135,11 +140,14 @@ saltar preguntas.
 - [x] Chat por streaming verificado en el navegador: la respuesta aparece por
   partes (35 fragmentos SSE en la prueba de API) y las citas llegan al final,
   sin errores de consola.
+- [x] Respuestas repetidas aceleradas con caché de 10 minutos y contexto más
+  corto: la misma pregunta pasó de 3,34 s a 0,33 s en la prueba local.
 - [x] Estado de voz verificado en `/hermes/personalizar`: muestra la huella y el
   tamaño reales, permite escuchar el MP3 oficial y explica que la clonación
-  sigue pendiente de una clave.
+  sigue pendiente de una clave. Por defecto no se usa otra voz; la voz del
+  dispositivo solo se habilita con una casilla expresa.
 - [x] CI `47403202472` en verde; `main` y producción actualizados
-  (`assets/index-DbvRQHy1.js`, service worker `eton-lex-v19`).
+  (`assets/index-BAKwiEDo.js`, service worker `eton-lex-v20`).
 
 ## Siguiente tarea
 
@@ -173,7 +181,7 @@ Falta también verificar la instalación PWA en iPhone/Android/escritorio.
 - `apps/api/src/tests/voice-identity.test.ts` (integridad y honestidad de la voz)
 - `apps/api/src/db/schema.sql` y `db/index.ts` (columnas de etapa y migración)
 - `docs/HERMES.md`, `HERMES_PROGRESS.md`
-- `apps/web/public/sw.js` (caché v19)
+- `apps/web/public/sw.js` (caché v20)
 
 ### Archivos de la iteración anterior
 

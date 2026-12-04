@@ -21,6 +21,11 @@ export type HermesVoiceSettings = {
   rate: number;
   pitch: number;
   lang: string;
+  /**
+   * Si es falso (valor por defecto), Hermes no usa ninguna voz distinta de la
+   * oficial clonada. Si aún no hay clon, las respuestas se leen en pantalla.
+   */
+  allowDeviceVoice: boolean;
 };
 
 const STORAGE_KEY = 'hermes.voice.settings';
@@ -31,6 +36,7 @@ const DEFAULTS: HermesVoiceSettings = {
   rate: 1,
   pitch: 1,
   lang: 'es-PE',
+  allowDeviceVoice: false,
 };
 
 const MALE_HINTS = [
@@ -99,6 +105,7 @@ export function readVoiceSettings(): HermesVoiceSettings {
       rate: clamp(parsed.rate, DEFAULTS.rate, 0.6, 1.4),
       pitch: clamp(parsed.pitch, DEFAULTS.pitch, 0.6, 1.4),
       lang: typeof parsed.lang === 'string' && parsed.lang ? parsed.lang : DEFAULTS.lang,
+      allowDeviceVoice: parsed.allowDeviceVoice === true,
     };
   } catch {
     return { ...DEFAULTS };
@@ -131,7 +138,7 @@ export function subscribeVoiceSettings(listener: () => void): () => void {
 
 export function voiceSettingsSnapshot(): string {
   const settings = readVoiceSettings();
-  return `${settings.voiceUri ?? ''}|${settings.rate}|${settings.pitch}|${settings.lang}`;
+  return `${settings.voiceUri ?? ''}|${settings.rate}|${settings.pitch}|${settings.lang}|${settings.allowDeviceVoice}`;
 }
 
 /**

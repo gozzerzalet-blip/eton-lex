@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { hermes, type HermesAccessory, type HermesProfile } from '../lib/hermes';
 import { HermesAvatar, type HermesState } from '../components/HermesAvatar';
 import { useHermesVoice, pickSpanishMaleVoice } from '../lib/useHermesVoice';
+import { readVoiceSettings, writeVoiceSettings } from '../lib/hermesVoice';
 import { Badge, SectionHeader, Skeleton } from '../components/ui';
 import { cn } from '../lib/utils';
 
@@ -36,6 +37,7 @@ export default function HermesCustomize() {
   const [draft, setDraft] = useState<HermesProfile>(DEFAULTS);
   const [previewState, setPreviewState] = useState<HermesState>('idle');
   const [samplePlaying, setSamplePlaying] = useState(false);
+  const [allowDeviceVoice, setAllowDeviceVoice] = useState(() => readVoiceSettings().allowDeviceVoice);
   const sampleAudio = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -76,6 +78,11 @@ export default function HermesCustomize() {
   );
   const recommendedVoice = useMemo(() => pickSpanishMaleVoice(voice.voices), [voice.voices]);
   const exactVoice = voiceStatus.data?.exactVoice ?? false;
+
+  const toggleDeviceVoice = (checked: boolean) => {
+    setAllowDeviceVoice(checked);
+    writeVoiceSettings({ allowDeviceVoice: checked });
+  };
 
   const preview = () => {
     voice.speak(
@@ -237,17 +244,19 @@ export default function HermesCustomize() {
                 ? 'La muestra de voz que enviaste está clonada en el servidor: Hermes la usa en el chat, la tutoría, los exámenes y los grupos.'
                 : voice.engine === 'neural'
                   ? 'Hay una voz neuronal activa en el servidor, pero no es un clon de tu muestra. Todos los modos usan esa misma voz.'
-                  : 'Hermes usa una sola voz en todos los modos: la voz natural más adecuada de tu navegador o sistema. Si eliges otra, se guarda para toda la aplicación.'}
+                  : 'Hermes no usará otra voz. Mientras tu voz oficial no esté clonada, las respuestas se leen en pantalla y puedes escuchar tu muestra original.'}
             </p>
             <div className="mt-2 flex flex-wrap gap-1.5">
               <Badge tone={exactVoice ? 'success' : voice.engine === 'neural' ? 'neutral' : 'neutral'}>
                 {exactVoice
-                  ? 'Muestra clonada activa'
+                  ? 'Tu voz oficial activa'
                   : voice.engine === 'neural'
                     ? 'Voz neuronal (sin clonar)'
                     : voice.engine === 'checking'
                       ? 'Comprobando voz…'
-                      : 'Voz del dispositivo'}
+                      : allowDeviceVoice
+                        ? 'Voz del dispositivo (permitida)'
+                        : 'Solo tu voz oficial (pendiente)'}
               </Badge>
               {voice.engine !== 'neural' && recommendedVoice && (
                 <Badge tone="neutral">Recomendada: {recommendedVoice.name}</Badge>
@@ -305,6 +314,23 @@ export default function HermesCustomize() {
                 </select>
               </label>
             </div>
+            <label className="mt-4 flex items-start gap-2 rounded-xl border border-fg/10 bg-fg/[.02] px-3 py-2.5 text-[11.5px] leading-relaxed text-fg/55">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 accent-[#0a0a0b]"
+                checked={allowDeviceVoice}
+                onChange={(event) => toggleDeviceVoice(event.target.checked)}
+              />
+              <span>
+                Permitir la voz del dispositivo mientras activo mi voz oficial. Si está desactivado,
+                Hermes no usa ninguna otra voz: prefiere leer en pantalla antes que cambiar tu identidad vocal.
+              </span>
+            </label>
+            {voice.error && (
+              <p className="mt-2 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-amber-700 dark:text-amber-300">
+                {voice.error}
+              </p>
+            )}
             <div className="mt-4 flex flex-wrap items-center gap-2">
               <button className="btn btn-sm" onClick={preview} disabled={voice.engine === 'checking'}>
                 <Volume2 size={13} /> Escuchar prueba
@@ -326,7 +352,8 @@ export default function HermesCustomize() {
                   Para que Hermes suene exactamente como tu MP3 hace falta un proveedor autorizado de
                   clonación. El servidor ya está preparado con{' '}
                   <code className="rounded bg-fg/[.06] px-1 py-0.5">ELEVENLABS_API_KEY</code>; sin esa clave
-                  no se simula la voz ni se dice que la muestra está activa.
+                  no se simula la voz ni se dice que la muestra está activa. Hermes no pondrá otra voz:
+                  si la necesitas mientras tanto, activa la casilla de voz del dispositivo.
                 </p>
               </div>
             )}
