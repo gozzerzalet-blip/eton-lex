@@ -116,14 +116,20 @@ saltar preguntas.
 
 ## ETAPA 10 — Pruebas
 
-- [ ] Regresión completa antes de cada publicación.
+- [x] `npm run typecheck`, pruebas de la API y compilaciones de producción.
+- [x] Regresión de documentos, biblioteca, exámenes, grupos, progreso y voz.
+- [x] Tutoría verificada en el navegador: entender → jurídico → comprobar (2
+  preguntas) → memorizar → completar, con avance real de progreso (33 % → 50 %).
+- [x] Una respuesta correcta con sinónimos ya no se marca como parcial: si el
+  modelo exige palabras literales, se mide el respaldo léxico en el texto y el
+  ajuste de la respuesta a la pregunta.
+- [x] CI `47243901483` en verde; `main` y producción actualizados
+  (`assets/index-DaY-iPaa.js`, service worker `eton-lex-v18`).
 
 ## Siguiente tarea
 
-Verificar en el navegador la nueva secuencia de tutoría en escritorio y ancho
-móvil: entender → jurídico → comprobar → memorizar, con la misma voz en chat y
-tutoría. Confirmar que una respuesta correcta avanza, que una parcial vuelve a
-explicar y que el apartado solo se cierra después de la fijación.
+Verificar visualmente la nueva secuencia de tutoría en un teléfono real y con
+una voz instalada: la voz debe ser la misma en chat, tutoría, exámenes y grupos.
 
 La clonación exacta del MP3 sigue pendiente de un proveedor autorizado con clave
 (`ELEVENLABS_API_KEY`). Mientras no exista, la interfaz lo dice con claridad y
