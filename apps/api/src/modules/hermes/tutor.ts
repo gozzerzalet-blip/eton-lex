@@ -332,6 +332,20 @@ function questionOverlap(question: string, answer: string): number {
   return count;
 }
 
+/** Ideas propias de la respuesta que no venían ya en la pregunta. */
+function novelTerms(question: string, answer: string): number {
+  const questionKeys = new Set(contentTerms(question).map(termKey));
+  const seen = new Set<string>();
+  let count = 0;
+  for (const term of contentTerms(answer)) {
+    const key = termKey(term);
+    if (questionKeys.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    count += 1;
+  }
+  return count;
+}
+
 function citationFor(doc: DocRow, section: SectionRow): HermesCitation {
   return {
     ref: `S${section.position + 1}`,
@@ -715,7 +729,12 @@ export async function answerFor(userId: string, documentId: string, answerText: 
   if (effective.verdict !== 'correct' && words >= 5) {
     const support = lexicalSupport(source, answerText);
     const focus = questionOverlap(question, answerText);
-    const precise = support >= 0.7 || (focus >= 3 && support >= 0.3);
+    const answerTerms = contentTerms(answerText).length;
+    const novel = novelTerms(question, answerText);
+    const novelRatio = novel / Math.max(answerTerms, 1);
+    // Correcta si el texto la respalda, o si responde a la pregunta con ideas
+    // propias (no solo repite la pregunta con relleno) y se apoya en el texto.
+    const precise = support >= 0.7 || (focus >= 2 && novel >= 2 && novelRatio >= 0.4 && support >= 0.35);
     if (precise) {
       effective = {
         ...effective,
