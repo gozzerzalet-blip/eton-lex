@@ -10,29 +10,9 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
+import { readVoiceSettings, resolveVoice } from './hermesVoice';
 
-const MALE_HINTS = [
-  'jorge', 'diego', 'carlos', 'pablo', 'juan', 'enrique', 'alonso', 'gonzalo',
-  'manuel', 'andres', 'andrés', 'miguel', 'raul', 'raúl', 'pedro', 'javier',
-  'male', 'hombre', 'masculino', 'ricardo', 'sergio', 'arturo', 'gerardo',
-  'alvaro', 'álvaro', 'arnau', 'dario', 'darío', 'elias', 'elías', 'esteban',
-  'julio', 'lorenzo', 'nil', 'pelayo', 'saul', 'saúl', 'teo', 'tomas', 'tomás',
-  'bruno', 'emiliano', 'liberto', 'luciano', 'nestor', 'néstor', 'octavio',
-  'valentin', 'valentín', 'liberato', 'aidan', 'carlo', 'cesar', 'césar',
-];
-const FEMALE_HINTS = [
-  'monica', 'mónica', 'paulina', 'helena', 'laura', 'sabina', 'lucia', 'lucía',
-  'carmen', 'esperanza', 'isabela', 'maria', 'maría', 'lupe', 'penelope',
-  'penélope', 'sofia', 'sofía', 'ximena', 'camila', 'salome', 'salomé',
-  'elvira', 'triana', 'vera', 'dalia', 'renata', 'valeria', 'female', 'mujer',
-  'catalina', 'elena', 'irene', 'lidia', 'nuria', 'paloma', 'susana', 'teresa',
-];
-
-const NATURAL_HINTS = [
-  'natural', 'neural', 'premium', 'enhanced', 'wavenet', 'studio', 'siri',
-  'google', 'online', 'en línea', 'multilingual', 'multilingüe',
-];
-const ROBOTIC_HINTS = ['compact', 'espeak', 'eloquence', 'pico', 'festival', 'robot', 'básica', 'basica'];
+export { pickSpanishMaleVoice } from './hermesVoice';
 
 export type VoiceEngine = 'checking' | 'neural' | 'browser';
 
@@ -43,33 +23,6 @@ export function isSpeechSynthesisSupported() {
 export function isSpeechRecognitionSupported() {
   if (typeof window === 'undefined') return false;
   return Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
-}
-
-/**
- * Elige la voz más natural disponible en español, con preferencia masculina.
- * Prioriza voces neuronales (Google, Microsoft Natural/Online) sobre las
- * voces compactas del sistema, que suenan metálicas.
- */
-export function pickSpanishMaleVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
-  const spanish = voices.filter((v) => v.lang?.toLowerCase().startsWith('es'));
-  if (spanish.length === 0) return voices[0] ?? null;
-  const score = (voice: SpeechSynthesisVoice) => {
-    const name = `${voice.name} ${voice.voiceURI}`.toLowerCase();
-    const lang = voice.lang.toLowerCase();
-    let value = 0;
-    if (lang === 'es-pe') value += 10;
-    else if (lang === 'es-mx' || lang === 'es-419' || lang === 'es-us') value += 8;
-    else if (lang === 'es-es') value += 6;
-    else value += 2;
-    if (NATURAL_HINTS.some((hint) => name.includes(hint))) value += 20;
-    if (name.includes('microsoft') && name.includes('online')) value += 4;
-    if (ROBOTIC_HINTS.some((hint) => name.includes(hint))) value -= 20;
-    if (MALE_HINTS.some((hint) => name.includes(hint))) value += 12;
-    if (FEMALE_HINTS.some((hint) => name.includes(hint))) value -= 25;
-    if (voice.localService) value += 1;
-    return value;
-  };
-  return [...spanish].sort((a, b) => score(b) - score(a))[0] ?? null;
 }
 
 /**
@@ -270,10 +223,12 @@ export function useHermesVoice() {
       setSpeaking(true);
       setPaused(false);
 
+      const available = window.speechSynthesis.getVoices();
+      // Todos los modos comparten la misma resolución de voz: si el perfil no
+      // fija una, se usa (y se recuerda) la mejor voz natural del dispositivo.
       const chosen =
-        (options.voiceUri &&
-          window.speechSynthesis.getVoices().find((v) => v.voiceURI === options.voiceUri)) ||
-        pickSpanishMaleVoice(window.speechSynthesis.getVoices());
+        (options.voiceUri && available.find((v) => v.voiceURI === options.voiceUri)) ||
+        resolveVoice(available);
 
       let index = 0;
       const speakNext = () => {
@@ -317,8 +272,16 @@ export function useHermesVoice() {
     (text: string, options: SpeakOptions = {}) => {
       const clean = text.trim();
       if (!clean) return;
+      const stored = readVoiceSettings();
+      const settings: SpeakOptions = {
+        ...options,
+        voiceUri: options.voiceUri ?? stored.voiceUri,
+        rate: options.rate ?? stored.rate,
+        pitch: options.pitch ?? stored.pitch,
+        lang: options.lang ?? stored.lang,
+      };
       lastTextRef.current = text;
-      lastOptionsRef.current = options;
+      lastOptionsRef.current = settings;
       generationRef.current += 1;
       const generation = generationRef.current;
 
@@ -329,7 +292,7 @@ export function useHermesVoice() {
       const useBrowser = serverBlockedRef.current || engine === 'browser' || !engine;
       if (useBrowser) {
         setEngine((current) => (current === 'checking' ? 'browser' : current));
-        speakBrowser(text, options, generation);
+        speakBrowser(text, settings, generation);
         return;
       }
 
@@ -354,7 +317,7 @@ export function useHermesVoice() {
             objectUrlRef.current = url;
             const audio = new Audio(url);
             audioRef.current = audio;
-            audio.playbackRate = Math.min(1.4, Math.max(0.6, options.rate ?? 1));
+            audio.playbackRate = Math.min(1.4, Math.max(0.6, settings.rate ?? 1));
             await new Promise<void>((resolve, reject) => {
               audio.onended = () => resolve();
               audio.onerror = () => reject(new Error('tts-audio'));
@@ -372,7 +335,7 @@ export function useHermesVoice() {
           if (generation !== generationRef.current) return;
           setSpeaking(false);
           setPaused(false);
-          options.onEnd?.();
+          settings.onEnd?.();
         } catch {
           if (generation !== generationRef.current) return;
           cleanupAudio();
@@ -383,11 +346,11 @@ export function useHermesVoice() {
           if (started) {
             setSpeaking(false);
             setPaused(false);
-            options.onEnd?.();
+            settings.onEnd?.();
             setError('La voz neuronal se interrumpió. Puedes repetir la respuesta con la voz del navegador.');
             return;
           }
-          speakBrowser(text, options, generation);
+          speakBrowser(text, settings, generation);
         }
       })();
     },

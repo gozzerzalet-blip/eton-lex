@@ -24,7 +24,7 @@ import {
   type HermesQuestionKind,
 } from './grounding.js';
 import { answerWithSources, generateQuestions, gradeOpenAnswer, NO_INFO_ANSWER } from './questions.js';
-import { synthesize, ttsStatus } from './tts.js';
+import { synthesize, ttsStatus, voiceSample } from './tts.js';
 import { tutorRouter } from './tutor.routes.js';
 
 export const hermesRouter = Router();
@@ -36,6 +36,24 @@ hermesRouter.get(
   '/tts/status',
   asyncHandler(async (_req, res) => {
     res.json(ttsStatus());
+  }),
+);
+
+/**
+ * Muestra de voz original enviada por el estudiante. Sirve para compararla
+ * con la voz que Hermes puede reproducir hoy, sin fingir que ya está clonada.
+ */
+hermesRouter.get(
+  '/tts/sample',
+  asyncHandler(async (_req, res) => {
+    const sample = voiceSample();
+    if (!sample) {
+      res.status(404).json({ error: 'VOICE_SAMPLE_NOT_FOUND' });
+      return;
+    }
+    res.setHeader('content-type', sample.mime);
+    res.setHeader('cache-control', 'private, max-age=3600');
+    res.send(sample.audio);
   }),
 );
 

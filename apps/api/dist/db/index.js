@@ -140,6 +140,38 @@ export function migrate() {
         db.exec('ALTER TABLE messages ADD COLUMN one_time INTEGER NOT NULL DEFAULT 0');
     if (!messageColumns.has('viewed_at'))
         db.exec('ALTER TABLE messages ADD COLUMN viewed_at TEXT');
+    // Tutoría por etapas: entender → lenguaje jurídico → comprobar → recordar.
+    // Las columnas nuevas conservan el material ya generado para reanudar la
+    // clase exactamente donde se quedó, sin volver a llamar al modelo.
+    const tutorColumns = new Set(db.prepare('PRAGMA table_info(hermes_tutor_sections)').all().map((c) => c.name));
+    const tutorAdditions = [
+        ['stage', "TEXT NOT NULL DEFAULT 'simple'"],
+        ['simple_explanation', 'TEXT'],
+        ['legal_explanation', 'TEXT'],
+        ['check_questions_json', "TEXT NOT NULL DEFAULT '[]'"],
+        ['check_index', 'INTEGER NOT NULL DEFAULT 0'],
+        ['check_attempts', 'INTEGER NOT NULL DEFAULT 0'],
+        ['keywords_json', "TEXT NOT NULL DEFAULT '[]'"],
+        ['memory_tip', 'TEXT'],
+    ];
+    for (const [name, ddl] of tutorAdditions) {
+        if (!tutorColumns.has(name))
+            db.exec(`ALTER TABLE hermes_tutor_sections ADD COLUMN ${name} ${ddl}`);
+    }
+    // Las secciones creadas antes de esta etapa guardaban una sola explicación y
+    // una sola pregunta. Se reutilizan como primera etapa para no perder avance.
+    db.exec(`
+    UPDATE hermes_tutor_sections
+    SET simple_explanation = COALESCE(simple_explanation, last_explanation)
+    WHERE simple_explanation IS NULL AND last_explanation IS NOT NULL
+  `);
+    const legacyTutor = db
+        .prepare(`SELECT id, last_question, check_questions_json FROM hermes_tutor_sections
+       WHERE check_questions_json = '[]' AND last_question IS NOT NULL AND last_question != ''`)
+        .all();
+    const setTutorQuestion = db.prepare('UPDATE hermes_tutor_sections SET check_questions_json = ? WHERE id = ?');
+    for (const row of legacyTutor)
+        setTutorQuestion.run(JSON.stringify([row.last_question]), row.id);
     const sourceColumns = new Set(db.prepare('PRAGMA table_info(sources)').all().map((c) => c.name));
     if (!sourceColumns.has('last_error'))
         db.exec('ALTER TABLE sources ADD COLUMN last_error TEXT');

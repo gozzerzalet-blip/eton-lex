@@ -28,13 +28,38 @@ const cache = new Map<string, TtsAudio>();
 const CACHE_LIMIT = 60;
 
 export function ttsStatus() {
+  const configured = config.voice.configured;
+  const provider = config.voice.provider;
+  const cloned = Boolean(configured && (config.voice.voiceId || storedVoiceId()));
+  const exactVoice = Boolean(configured && provider === 'elevenlabs');
   return {
-    configured: config.voice.configured,
-    provider: config.voice.provider,
-    engine: config.voice.configured ? 'neural' : 'browser',
+    configured,
+    provider,
+    engine: configured ? 'neural' : 'browser',
     maxChars: MAX_CHARS,
-    cloned: Boolean(config.voice.voiceId || storedVoiceId()),
+    cloned,
+    // `exactVoice` solo es verdadero cuando el servidor puede clonar la
+    // muestra con un proveedor autorizado. Nunca se afirma que la muestra se
+    // está usando si en realidad se recurre a la voz del dispositivo.
+    exactVoice,
+    sampleAvailable: fs.existsSync(SAMPLE_PATH),
+    sampleUrl: '/api/hermes/tts/sample',
+    reason: configured
+      ? exactVoice
+        ? 'La muestra de voz está clonada en el proveedor configurado.'
+        : 'Hay una voz neuronal activa, pero no es un clon de la muestra.'
+      : 'No hay proveedor de clonación configurado. Hermes usa la mejor voz natural del dispositivo; la muestra MP3 no se está usando.',
   };
+}
+
+/** Devuelve la muestra original para que el estudiante pueda compararla. */
+export function voiceSample(): TtsAudio | null {
+  try {
+    if (!fs.existsSync(SAMPLE_PATH)) return null;
+    return { audio: fs.readFileSync(SAMPLE_PATH), mime: 'audio/mpeg' };
+  } catch {
+    return null;
+  }
 }
 
 function storedVoiceId(): string | null {

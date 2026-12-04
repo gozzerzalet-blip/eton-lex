@@ -11,7 +11,8 @@ cambian. Cada etapa se publica solo después de compilar, probar y verificar.
 - URL fija: https://a7yp4cd07ujg-production-zay69hs2.us-central1.suga.run/hermes
 - Repo: `gozzerzalet-blip/eton-lex` (flujo `develop` → CI → `main` → Suga)
 - IA: proveedor configurado en el servidor (pollinations/ollama); sin claves nuevas
-- Voz: navegador (Web Speech) con respaldo neuronal opcional ya existente
+- Voz: una sola configuración compartida por chat, tutoría, exámenes y grupos;
+  respaldo neuronal opcional y aviso honesto cuando la muestra no está clonada
 
 ## ETAPA 1 — Diagnóstico (completada)
 
@@ -56,18 +57,31 @@ saltar preguntas.
 
 - [x] Motor con pausas, normalización de siglas/números, pausa/reanudar/repetir.
 - [x] Micrófono con respaldo escrito.
-- [ ] Ajustes de pronunciación jurídica y sincronía fina con el avatar.
+- [x] Una sola voz para todos los modos: `lib/hermesVoice.ts` elige y recuerda la
+  voz natural del dispositivo; chat, tutoría, exámenes y grupos la comparten.
+- [x] `/api/hermes/tts/status` informa `exactVoice`, `reason` y la muestra
+  disponible; `/api/hermes/tts/sample` permite escuchar el MP3 original.
+- [x] La interfaz ya no afirma que la muestra está activa si no hay clonación.
+- [ ] Clonación exacta de la muestra: requiere proveedor autorizado con clave
+  (`ELEVENLABS_API_KEY`); sin ella se usa la mejor voz del dispositivo.
+- [ ] Pulir pronunciación jurídica y sincronía fina con el avatar.
 
-## ETAPA 4 — Tutoría de estudio (funcional)
+## ETAPA 4 — Tutoría de estudio por etapas (funcional)
 
 - [x] Secciones persistentes a partir de `document_chunks` (sin resumir).
-- [x] Explicación sencilla + ejemplo + definición + comprobación.
-- [x] Estados por sección y avance solo con comprensión.
-- [x] Saltar pregunta y “recordarme lo que me falta”.
-- [x] Rutas `/api/hermes/tutor/:documentId` (estado, explicar, responder,
-  saltar) y página `/hermes/tutoria`.
-- [x] La corrección con IA tiene límite de 22 s; si tarda, se evalúa contra el
-  texto para no dejar la clase colgada.
+- [x] Orden obligatorio por apartado: entender → lenguaje jurídico → comprobar →
+  memorizar, guardado en `hermes_tutor_sections.stage`.
+- [x] Explicación desde cero con ejemplo cotidiano y explicación jurídica
+  separadas, sin mezclar niveles.
+- [x] Preguntas de comprensión una por una (2 por apartado), con avance solo si
+  se expresa la idea principal; respuesta parcial o errónea vuelve a explicar
+  con otro ejemplo y repite la misma pregunta.
+- [x] Fijación final: definición breve, palabras clave y frase modelo de examen.
+- [x] Saltar apartado y “recordarme lo que falta”.
+- [x] Rutas `/api/hermes/tutor/:documentId` (estado, explicar por `step`,
+  responder, completar, saltar) y página `/hermes/tutoria`.
+- [x] La corrección con IA tiene límite de 22 s; si falla o se corta, se mide el
+  respaldo real de la respuesta en el texto del apartado antes de castigarla.
 
 ## ETAPA 5 — Biblioteca y memoria (funcional)
 
@@ -106,28 +120,39 @@ saltar preguntas.
 
 ## Siguiente tarea
 
-Páginas nuevas verificadas en el navegador (escritorio y ancho móvil):
-`/hermes/grupos` (crear, unirse, responder), `/hermes/mensajes` y
-`/hermes/perfil` (IQ, portada, privacidad). Las respuestas ajenas de la tutoría
-en grupo solo se revelan cuando la persona ya respondió su pregunta o cuando la
-sesión se cerró; el botón «Cerrar» aparece solo para el anfitrión.
+Verificar en el navegador la nueva secuencia de tutoría en escritorio y ancho
+móvil: entender → jurídico → comprobar → memorizar, con la misma voz en chat y
+tutoría. Confirmar que una respuesta correcta avanza, que una parcial vuelve a
+explicar y que el apartado solo se cierra después de la fijación.
 
-Falta pulir la pronunciación jurídica de la voz (artículos, acrónimos, cifras y
-fechas) y verificar la instalación PWA en iPhone/Android/escritorio.
+La clonación exacta del MP3 sigue pendiente de un proveedor autorizado con clave
+(`ELEVENLABS_API_KEY`). Mientras no exista, la interfaz lo dice con claridad y
+permite escuchar la muestra original; no se simula la voz.
+
+Falta también verificar la instalación PWA en iPhone/Android/escritorio.
 
 ### Archivos tocados en esta iteración
 
+- `apps/web/src/lib/hermesVoice.ts` (nuevo: voz única y recordada en el equipo)
+- `apps/web/src/lib/useHermesVoice.ts` (usa la voz compartida en todos los modos)
+- `apps/web/src/pages/HermesTutor.tsx` (tutoría por cuatro etapas)
+- `apps/web/src/pages/HermesCustomize.tsx` (estado honesto de la muestra)
+- `apps/web/src/lib/hermes.ts` (tipos de etapas y estado de voz)
+- `apps/api/src/modules/hermes/tutor.ts` (máquina de etapas y corrección robusta)
+- `apps/api/src/modules/hermes/tutor.routes.ts` (`step`, `complete`)
+- `apps/api/src/modules/hermes/questions.ts` (`buildLesson`, reexplicación)
+- `apps/api/src/modules/hermes/tts.ts` (estado exacto y muestra)
+- `apps/api/src/modules/hermes/hermes.routes.ts` (`/tts/sample`)
+- `apps/api/src/db/schema.sql` y `db/index.ts` (columnas de etapa y migración)
+- `docs/HERMES.md`, `HERMES_PROGRESS.md`
+- `apps/web/public/sw.js` (caché v18)
+
+### Archivos de la iteración anterior
+
 - `apps/web/src/components/HermesAvatar.tsx` (ojos, párpados, expresiones)
-- `apps/web/src/pages/HermesTutor.tsx` (nueva tutoría)
-- `apps/web/src/pages/HermesCustomize.tsx` (vista previa de reacciones)
 - `apps/web/src/pages/HermesExams.tsx` (avatar oral centrado, 1–20, saltar)
 - `apps/web/src/pages/HermesChat.tsx` (estado “sorprendido”)
-- `apps/web/src/lib/hermes.ts` (tipos y llamadas de tutoría/saltar)
 - `apps/web/src/App.tsx`, `HermesLayout.tsx` (ruta y navegación)
-- `apps/api/src/modules/hermes/tutor.ts`, `tutor.routes.ts` (nuevo)
-- `apps/api/src/modules/hermes/questions.ts` (`explainSection`)
-- `apps/api/src/modules/hermes/hermes.routes.ts` (skip, mínimo 1)
-- `apps/api/src/db/schema.sql` (tablas de tutoría y de grupo)
 - `apps/api/src/lib/auth.ts`, `modules/auth/auth.routes.ts` (IQ y privacidad)
 - `apps/api/src/modules/users/users.routes.ts` (IQ en búsquedas y contactos)
 - `apps/api/src/lib/http.ts` (validación Zod → 400, sin caídas del servidor)
@@ -135,4 +160,3 @@ fechas) y verificar la instalación PWA en iPhone/Android/escritorio.
 - `apps/web/src/pages/Community.tsx`, `Messages.tsx`, `Profile.tsx`
   (rutas y marca dentro de Hermes, IQ, portada y privacidad)
 - `apps/web/src/components/HermesLayout.tsx` (Mensajes, Mi perfil, Grupos)
-- `apps/web/public/sw.js` (caché v17)

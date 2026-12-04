@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Headphones, Lock, RotateCcw, Save, Sparkles, Volume2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -31,9 +31,12 @@ export default function HermesCustomize() {
   const queryClient = useQueryClient();
   const profile = useQuery({ queryKey: ['hermes', 'profile'], queryFn: hermes.profile });
   const progress = useQuery({ queryKey: ['hermes', 'progress'], queryFn: hermes.progress });
+  const voiceStatus = useQuery({ queryKey: ['hermes', 'voice-status'], queryFn: hermes.voiceStatus });
   const voice = useHermesVoice();
   const [draft, setDraft] = useState<HermesProfile>(DEFAULTS);
   const [previewState, setPreviewState] = useState<HermesState>('idle');
+  const [samplePlaying, setSamplePlaying] = useState(false);
+  const sampleAudio = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
     if (previewState === 'idle' || previewState === 'speaking') return;
@@ -72,6 +75,7 @@ export default function HermesCustomize() {
     [voice.voices],
   );
   const recommendedVoice = useMemo(() => pickSpanishMaleVoice(voice.voices), [voice.voices]);
+  const exactVoice = voiceStatus.data?.exactVoice ?? false;
 
   const preview = () => {
     voice.speak(
@@ -83,6 +87,31 @@ export default function HermesCustomize() {
         lang: draft.voiceLang,
       },
     );
+  };
+
+  const playSample = async () => {
+    try {
+      if (samplePlaying) {
+        sampleAudio.current?.pause();
+        setSamplePlaying(false);
+        return;
+      }
+      const response = await hermes.voiceSample();
+      if (!response.ok) throw new Error('La muestra de voz no está disponible en el servidor.');
+      const url = URL.createObjectURL(await response.blob());
+      sampleAudio.current?.pause();
+      const audio = new Audio(url);
+      sampleAudio.current = audio;
+      audio.onended = () => {
+        setSamplePlaying(false);
+        URL.revokeObjectURL(url);
+      };
+      await audio.play();
+      setSamplePlaying(true);
+    } catch (error) {
+      toast.error((error as Error).message);
+      setSamplePlaying(false);
+    }
   };
 
   if (profile.isLoading) {
@@ -204,17 +233,21 @@ export default function HermesCustomize() {
           <section className="card p-5">
             <h2 className="flex items-center gap-2 font-display text-lg text-fg"><Volume2 size={17} /> Voz</h2>
             <p className="mt-1 text-[12px] leading-relaxed text-fg/45">
-              {voice.engine === 'neural'
-                ? 'La voz neuronal está activa: Hermes usa la muestra de voz que enviaste, con pausas y entonación natural. Las opciones de abajo ajustan la velocidad.'
-                : 'Hermes elige automáticamente la voz más natural en español de tu navegador o sistema, con preferencia masculina. Si tu equipo no tiene una voz adecuada, puedes elegir otra.'}
+              {exactVoice
+                ? 'La muestra de voz que enviaste está clonada en el servidor: Hermes la usa en el chat, la tutoría, los exámenes y los grupos.'
+                : voice.engine === 'neural'
+                  ? 'Hay una voz neuronal activa en el servidor, pero no es un clon de tu muestra. Todos los modos usan esa misma voz.'
+                  : 'Hermes usa una sola voz en todos los modos: la voz natural más adecuada de tu navegador o sistema. Si eliges otra, se guarda para toda la aplicación.'}
             </p>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              <Badge tone={voice.engine === 'neural' ? 'success' : 'neutral'}>
-                {voice.engine === 'neural'
-                  ? 'Voz neuronal activa'
-                  : voice.engine === 'checking'
-                    ? 'Comprobando voz…'
-                    : 'Voz del navegador'}
+              <Badge tone={exactVoice ? 'success' : voice.engine === 'neural' ? 'neutral' : 'neutral'}>
+                {exactVoice
+                  ? 'Muestra clonada activa'
+                  : voice.engine === 'neural'
+                    ? 'Voz neuronal (sin clonar)'
+                    : voice.engine === 'checking'
+                      ? 'Comprobando voz…'
+                      : 'Voz del dispositivo'}
               </Badge>
               {voice.engine !== 'neural' && recommendedVoice && (
                 <Badge tone="neutral">Recomendada: {recommendedVoice.name}</Badge>
@@ -277,17 +310,25 @@ export default function HermesCustomize() {
                 <Volume2 size={13} /> Escuchar prueba
               </button>
               <button className="btn btn-ghost btn-sm" onClick={voice.stop} disabled={!voice.speaking}>Detener</button>
+              {voiceStatus.data?.sampleAvailable && (
+                <button className="btn btn-ghost btn-sm" onClick={playSample}>
+                  <Headphones size={13} /> {samplePlaying ? 'Detener mi muestra' : 'Escuchar mi muestra original'}
+                </button>
+              )}
               <Badge tone="neutral">
-                {voice.engine === 'neural' ? 'Audio generado en el servidor, sin claves en el navegador' : 'Voces del navegador o sistema'}
+                {voice.engine === 'neural' ? 'Audio generado en el servidor, sin claves en el navegador' : 'Misma voz en chat, tutoría, exámenes y grupos'}
               </Badge>
             </div>
-            {voice.engine !== 'neural' && (
-              <p className="mt-3 rounded-xl border border-line/70 bg-fg/[.03] px-3 py-2 text-[11px] leading-relaxed text-fg/50">
-                Para que Hermes suene exactamente como tu MP3, el servidor necesita la variable
-                {' '}<code className="rounded bg-fg/[.06] px-1 py-0.5">ELEVENLABS_API_KEY</code>{' '}
-                con un plan que permita clonar voces. Mientras no esté configurada, se usa la voz más
-                natural en español de este dispositivo.
-              </p>
+            {!exactVoice && (
+              <div className="mt-3 rounded-xl border border-amber-500/25 bg-amber-500/[.05] px-3 py-2 text-[11px] leading-relaxed text-fg/60">
+                <p>{voiceStatus.data?.reason ?? 'Comprobando si la muestra puede clonarse en el servidor…'}</p>
+                <p className="mt-1.5">
+                  Para que Hermes suene exactamente como tu MP3 hace falta un proveedor autorizado de
+                  clonación. El servidor ya está preparado con{' '}
+                  <code className="rounded bg-fg/[.06] px-1 py-0.5">ELEVENLABS_API_KEY</code>; sin esa clave
+                  no se simula la voz ni se dice que la muestra está activa.
+                </p>
+              </div>
             )}
           </section>
 

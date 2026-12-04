@@ -1,16 +1,38 @@
 /**
- * Tutoría guiada de Hermes.
+ * Tutoría guiada de Hermes por etapas.
  *
  * El documento no se resume: se divide en secciones reales a partir de
  * `document_chunks` (texto, página y sección originales) y cada sección guarda
- * su estado. Hermes explica una sección, espera la respuesta, la evalúa contra
- * el texto y solo entonces permite avanzar. Todo queda en SQLite, así que se
- * puede cerrar la página y continuar después en el mismo punto.
+ * su avance. Toda sección recorre el mismo camino:
+ *
+ *   1. simple   — idea desde cero, palabras cotidianas y un ejemplo real.
+ *   2. legal    — misma idea con terminología jurídica correcta.
+ *   3. check    — preguntas cortas, una por una; no se avanza sin entender.
+ *   4. memory   — definición breve, palabras clave y frase modelo de examen.
+ *
+ * Todo queda en SQLite, así que se puede cerrar la página y continuar en el
+ * mismo punto sin volver a generar (ni pagar) el material ya construido.
  */
 import { db, uuid } from '../../db/index.js';
-import { bestQuote, quote } from './grounding.js';
-import { explainSection, gradeOpenAnswer } from './questions.js';
+import { bestQuote, contentTerms, fold, quote, splitSentences, } from './grounding.js';
+import { buildLesson, gradeOpenAnswer, simplifyLessonExplanation, } from './questions.js';
 const MAX_SECTION_CHARS = 2400;
+const LESSON_TIMEOUT_MS = 65_000;
+const GRADE_TIMEOUT_MS = 22_000;
+const RETEACH_TIMEOUT_MS = 40_000;
+function parseList(json) {
+    if (!json)
+        return [];
+    try {
+        const value = JSON.parse(json);
+        return Array.isArray(value)
+            ? value.filter((item) => typeof item === 'string' && item.trim() !== '')
+            : [];
+    }
+    catch {
+        return [];
+    }
+}
 function getDoc(userId, documentId) {
     return (db
         .prepare('SELECT id, name, pages FROM ai_documents WHERE id = ? AND user_id = ?')
@@ -123,8 +145,9 @@ export function ensureSections(userId, documentId) {
 }
 function sectionsOf(userId, documentId) {
     return db
-        .prepare(`SELECT id, position, title, page, status, attempts, last_explanation, last_question,
-              last_verdict, chars, start_chunk, end_chunk
+        .prepare(`SELECT id, position, title, page, status, stage, attempts, check_index, check_attempts,
+              simple_explanation, legal_explanation, check_questions_json, keywords_json, memory_tip,
+              last_explanation, last_question, last_verdict, chars, start_chunk, end_chunk
          FROM hermes_tutor_sections
         WHERE document_id = ? AND user_id = ?
         ORDER BY position`)
@@ -156,52 +179,63 @@ function addMessage(userId, documentId, sectionId, role, content, kind = 'text')
     db.prepare(`INSERT INTO hermes_tutor_messages (id, user_id, document_id, section_id, role, kind, content)
      VALUES (?, ?, ?, ?, ?, ?, ?)`).run(uuid(), userId, documentId, sectionId, role, kind, content);
 }
-export function tutorState(userId, documentId) {
-    const doc = ensureSections(userId, documentId);
-    if (!doc)
-        return null;
-    const sections = sectionsOf(userId, documentId);
-    const progress = progressOf(sections);
-    const current = currentOf(sections);
-    const messages = db
-        .prepare(`SELECT id, role, kind, content, section_id, created_at
-           FROM hermes_tutor_messages
-          WHERE document_id = ? AND user_id = ?
-          ORDER BY created_at DESC, rowid DESC
-          LIMIT 60`)
-        .all(documentId, userId).reverse();
-    return {
-        document: { id: doc.id, name: doc.name, pages: doc.pages },
-        sections: sections.map((s) => ({
-            id: s.id,
-            position: s.position,
-            title: s.title,
-            page: s.page,
-            status: s.status,
-            attempts: s.attempts,
-            chars: s.chars,
-            question: s.last_question,
-        })),
-        current: current
-            ? {
-                id: current.id,
-                position: current.position,
-                title: current.title,
-                page: current.page,
-                status: current.status,
-                attempts: current.attempts,
-                explanation: current.last_explanation,
-                question: current.last_question,
-                verdict: current.last_verdict,
-            }
-            : null,
-        progress,
-        messages,
-        finished: progress.total > 0 && progress.understood === progress.total,
-        weak: sections
-            .filter((s) => s.status === 'needs_review' || s.status === 'skipped' || s.status === 'pending')
-            .map((s) => ({ id: s.id, position: s.position, title: s.title, page: s.page, status: s.status })),
-    };
+function sourceTextOf(userId, sectionId) {
+    const row = db
+        .prepare('SELECT source_text FROM hermes_tutor_sections WHERE id = ? AND user_id = ?')
+        .get(sectionId, userId);
+    return row?.source_text ?? '';
+}
+function questionAt(section, index = section.check_index) {
+    const questions = parseList(section.check_questions_json);
+    return questions[index] ?? questions[questions.length - 1] ?? section.last_question ?? '';
+}
+/** Clave tolerante a la morfología española (vulnerar/vulnera, situación/situaciones). */
+const termKey = (value) => fold(value).slice(0, 6);
+/**
+ * Elige la oración del apartado que mejor responde a una pregunta. `bestQuote`
+ * compara palabras completas y falla con verbos conjugados; aquí se comparan
+ * prefijos para que «¿qué situaciones pueden vulnerar…?» encuentre la oración
+ * que empieza con «Se vulnera cuando…».
+ */
+function sentenceForQuestion(source, seed) {
+    const sentences = splitSentences(source);
+    if (sentences.length === 0)
+        return quote(source);
+    const seedKeys = new Set(contentTerms(seed).map(termKey));
+    let best = sentences[0];
+    let bestScore = -1;
+    for (const sentence of sentences) {
+        const overlap = contentTerms(sentence).filter((term) => seedKeys.has(termKey(term))).length;
+        if (overlap > bestScore) {
+            bestScore = overlap;
+            best = sentence;
+        }
+    }
+    return quote(best);
+}
+/** Proporción de ideas de la oración más cercana que el estudiante sí expresó. */
+function lexicalSupport(source, answer) {
+    const sentence = sentenceForQuestion(source, answer);
+    const terms = contentTerms(sentence);
+    if (terms.length === 0)
+        return 0;
+    const answerKeys = new Set(contentTerms(answer).map(termKey));
+    const covered = terms.filter((term) => answerKeys.has(termKey(term))).length;
+    return covered / terms.length;
+}
+/** Cuántas palabras clave de la pregunta aparecen en la respuesta. */
+function questionOverlap(question, answer) {
+    const questionKeys = new Set(contentTerms(question).map(termKey));
+    const seen = new Set();
+    let count = 0;
+    for (const term of contentTerms(answer)) {
+        const key = termKey(term);
+        if (questionKeys.has(key) && !seen.has(key)) {
+            seen.add(key);
+            count += 1;
+        }
+    }
+    return count;
 }
 function citationFor(doc, section) {
     return {
@@ -224,36 +258,228 @@ function citationFor(doc, section) {
         chunkIndex: section.start_chunk,
     };
 }
+export function tutorState(userId, documentId) {
+    const doc = ensureSections(userId, documentId);
+    if (!doc)
+        return null;
+    const sections = sectionsOf(userId, documentId);
+    const progress = progressOf(sections);
+    const current = currentOf(sections);
+    const questions = current ? parseList(current.check_questions_json) : [];
+    const messages = db
+        .prepare(`SELECT id, role, kind, content, section_id, created_at
+           FROM hermes_tutor_messages
+          WHERE document_id = ? AND user_id = ?
+          ORDER BY created_at DESC, rowid DESC
+          LIMIT 60`)
+        .all(documentId, userId).reverse();
+    return {
+        document: { id: doc.id, name: doc.name, pages: doc.pages },
+        sections: sections.map((s) => ({
+            id: s.id,
+            position: s.position,
+            title: s.title,
+            page: s.page,
+            status: s.status,
+            stage: s.stage,
+            attempts: s.attempts,
+            chars: s.chars,
+            question: s.last_question,
+        })),
+        current: current
+            ? {
+                id: current.id,
+                position: current.position,
+                title: current.title,
+                page: current.page,
+                status: current.status,
+                stage: current.stage,
+                attempts: current.attempts,
+                simple: current.simple_explanation,
+                legal: current.legal_explanation,
+                question: questionAt(current) || null,
+                checkIndex: current.check_index,
+                checkTotal: questions.length,
+                keywords: parseList(current.keywords_json),
+                memory: current.memory_tip,
+                verdict: current.last_verdict,
+            }
+            : null,
+        progress,
+        messages,
+        finished: progress.total > 0 && progress.understood === progress.total,
+        weak: sections
+            .filter((s) => s.status === 'needs_review' || s.status === 'skipped' || s.status === 'pending')
+            .map((s) => ({
+            id: s.id,
+            position: s.position,
+            title: s.title,
+            page: s.page,
+            status: s.status,
+            stage: s.stage,
+        })),
+    };
+}
+/**
+ * Construye (o recupera) el material completo de una sección. Se guarda en la
+ * fila para que la clase se reanude sin repetir la llamada al modelo.
+ */
+async function materialFor(userId, doc, section, signal) {
+    const storedQuestions = parseList(section.check_questions_json);
+    if (section.simple_explanation && section.legal_explanation && storedQuestions.length > 0) {
+        return {
+            simple: section.simple_explanation,
+            legal: section.legal_explanation,
+            questions: storedQuestions,
+            keywords: parseList(section.keywords_json),
+            memory: section.memory_tip ?? '',
+            fallback: false,
+        };
+    }
+    const material = await buildLesson({
+        title: section.title,
+        text: sourceTextOf(userId, section.id),
+        documentName: doc.name,
+        page: section.page,
+        signal,
+    });
+    db.prepare(`UPDATE hermes_tutor_sections
+        SET simple_explanation = ?, legal_explanation = ?, check_questions_json = ?,
+            keywords_json = ?, memory_tip = ?, last_explanation = ?, last_question = ?,
+            stage = 'simple',
+            status = CASE WHEN status = 'pending' THEN 'evaluating' ELSE status END,
+            attempts = attempts + 1,
+            updated_at = datetime('now')
+      WHERE id = ? AND user_id = ?`).run(material.simple, material.legal, JSON.stringify(material.questions), JSON.stringify(material.keywords), material.memory, material.simple, material.questions[0] ?? '', section.id, userId);
+    return material;
+}
+async function timed(ms, run, fallback) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
+    try {
+        return await run(controller.signal);
+    }
+    catch {
+        return fallback();
+    }
+    finally {
+        clearTimeout(timer);
+    }
+}
 export async function explainFor(userId, documentId, options = {}) {
     const doc = ensureSections(userId, documentId);
     if (!doc)
         return null;
     const sections = sectionsOf(userId, documentId);
-    const section = (options.sectionId ? sections.find((s) => s.id === options.sectionId) : null) ?? currentOf(sections);
+    const explicit = options.sectionId ? sections.find((s) => s.id === options.sectionId) : null;
+    const section = explicit ?? currentOf(sections);
     if (!section)
         return { done: true, state: tutorState(userId, documentId) };
-    const source = db
-        .prepare('SELECT source_text FROM hermes_tutor_sections WHERE id = ? AND user_id = ?')
-        .get(section.id, userId);
-    const result = await explainSection({
-        title: section.title,
-        text: source.source_text,
-        documentName: doc.name,
-        page: section.page,
-        simpler: options.simpler,
-        example: options.example,
-    });
+    // Si el estudiante elige una sección ya cerrada o saltada, se reabre desde la
+    // explicación sencilla conservando el material que ya estaba guardado.
+    const reopen = Boolean(explicit) && (section.status === 'skipped' || section.status === 'understood');
+    if (reopen) {
+        db.prepare(`UPDATE hermes_tutor_sections
+          SET status = 'evaluating', stage = 'simple', check_index = 0, updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`).run(section.id, userId);
+    }
+    const requested = options.step ?? (reopen ? 'simple' : section.stage ?? 'simple');
+    const step = reopen && !options.step ? 'simple' : requested;
+    const lesson = await timed(LESSON_TIMEOUT_MS, (signal) => materialFor(userId, doc, section, signal), () => ({
+        simple: section.simple_explanation ?? '',
+        legal: section.legal_explanation ?? '',
+        questions: parseList(section.check_questions_json),
+        keywords: parseList(section.keywords_json),
+        memory: section.memory_tip ?? '',
+        fallback: true,
+    }));
+    if (step === 'simpler' || step === 'example' || step === 'reinforce') {
+        const previous = section.simple_explanation || lesson.simple;
+        const result = await timed(RETEACH_TIMEOUT_MS, (signal) => simplifyLessonExplanation({
+            title: section.title,
+            text: sourceTextOf(userId, section.id),
+            documentName: doc.name,
+            page: section.page,
+            previous,
+            reason: step,
+            signal,
+        }), () => ({
+            explanation: `${previous}\n\nVolvamos al texto exacto para no confundirnos: «${quote(sourceTextOf(userId, section.id), 500)}».`,
+            fallback: true,
+        }));
+        db.prepare(`UPDATE hermes_tutor_sections
+          SET stage = 'simple', simple_explanation = ?, last_explanation = ?,
+              status = 'evaluating', check_attempts = check_attempts + 1,
+              updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`).run(result.explanation, result.explanation, section.id, userId);
+        addMessage(userId, documentId, section.id, 'assistant', result.explanation, 'simple');
+        return {
+            done: false,
+            stage: 'simple',
+            section: { id: section.id, title: section.title, page: section.page, position: section.position },
+            simple: result.explanation,
+            fallback: result.fallback,
+            state: tutorState(userId, documentId),
+        };
+    }
+    if (step === 'legal') {
+        db.prepare(`UPDATE hermes_tutor_sections
+          SET stage = 'legal', status = 'evaluating', last_explanation = ?, updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`).run(lesson.legal, section.id, userId);
+        addMessage(userId, documentId, section.id, 'assistant', lesson.legal, 'legal');
+        return {
+            done: false,
+            stage: 'legal',
+            section: { id: section.id, title: section.title, page: section.page, position: section.position },
+            legal: lesson.legal,
+            fallback: lesson.fallback,
+            state: tutorState(userId, documentId),
+        };
+    }
+    if (step === 'check') {
+        const question = questionAt(section);
+        db.prepare(`UPDATE hermes_tutor_sections
+          SET stage = 'check', status = 'evaluating', last_question = ?, updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`).run(question, section.id, userId);
+        addMessage(userId, documentId, section.id, 'assistant', question, 'check');
+        return {
+            done: false,
+            stage: 'check',
+            section: { id: section.id, title: section.title, page: section.page, position: section.position },
+            question,
+            checkIndex: section.check_index,
+            checkTotal: lesson.questions.length,
+            state: tutorState(userId, documentId),
+        };
+    }
+    if (step === 'memory') {
+        db.prepare(`UPDATE hermes_tutor_sections
+          SET stage = 'memory', status = 'evaluating', memory_tip = ?, keywords_json = ?,
+              updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`).run(lesson.memory, JSON.stringify(lesson.keywords), section.id, userId);
+        addMessage(userId, documentId, section.id, 'assistant', `${lesson.memory}\n\nPalabras clave: ${lesson.keywords.join(', ')}`, 'memory');
+        return {
+            done: false,
+            stage: 'memory',
+            section: { id: section.id, title: section.title, page: section.page, position: section.position },
+            memory: lesson.memory,
+            keywords: lesson.keywords,
+            fallback: lesson.fallback,
+            state: tutorState(userId, documentId),
+        };
+    }
+    // Etapa inicial: explicación desde cero.
     db.prepare(`UPDATE hermes_tutor_sections
-        SET status = 'evaluating', attempts = attempts + 1,
-            last_explanation = ?, last_question = ?, updated_at = datetime('now')
-      WHERE id = ? AND user_id = ?`).run(result.explanation, result.question, section.id, userId);
-    addMessage(userId, documentId, section.id, 'assistant', `${result.explanation}\n\n${result.question}`, 'explanation');
+        SET stage = 'simple', status = 'evaluating', last_explanation = ?, last_question = ?,
+            updated_at = datetime('now')
+      WHERE id = ? AND user_id = ?`).run(lesson.simple, lesson.questions[0] ?? '', section.id, userId);
+    addMessage(userId, documentId, section.id, 'assistant', lesson.simple, 'simple');
     return {
         done: false,
+        stage: 'simple',
         section: { id: section.id, title: section.title, page: section.page, position: section.position },
-        explanation: result.explanation,
-        question: result.question,
-        fallback: result.fallback,
+        simple: lesson.simple,
+        fallback: lesson.fallback,
         state: tutorState(userId, documentId),
     };
 }
@@ -262,60 +488,187 @@ export async function answerFor(userId, documentId, answerText) {
     if (!doc)
         return null;
     const sections = sectionsOf(userId, documentId);
-    const section = currentOf(sections);
+    const section = sections.find((s) => s.id === currentOf(sections)?.id);
     if (!section)
         return { done: true, state: tutorState(userId, documentId) };
-    const row = db
-        .prepare('SELECT source_text FROM hermes_tutor_sections WHERE id = ? AND user_id = ?')
-        .get(section.id, userId);
-    const expected = bestQuote(row.source_text, section.title) || quote(row.source_text, 260);
+    const questions = parseList(section.check_questions_json);
+    const question = questionAt(section);
+    const source = sourceTextOf(userId, section.id);
+    // La respuesta esperada se busca con las palabras de la pregunta (no solo
+    // con el título): así la comparación apunta al fragmento que de verdad
+    // responde lo que se preguntó, aunque el verbo esté conjugado.
+    const expected = sentenceForQuestion(source, `${question} ${section.title}`) || bestQuote(source, section.title);
     const citation = citationFor(doc, section);
     // La corrección con IA no debe dejar la clase colgada: si tarda, se usa la
     // evaluación léxica contra el texto, que ya está calculada.
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 22_000);
-    let grade;
-    try {
-        grade = await gradeOpenAnswer({
-            question: {
-                kind: 'open',
-                prompt: section.last_question || `¿Qué significa «${section.title}»?`,
-                expected,
-                sourceText: row.source_text,
-                page: section.page,
-                section: section.title,
-                citations: [citation],
-                options: [],
-                correctIndex: null,
-            },
-            answerText,
-            signal: controller.signal,
-        });
-    }
-    finally {
-        clearTimeout(timer);
-    }
-    const status = grade.verdict === 'correct' ? 'understood' : 'needs_review';
-    db.prepare(`UPDATE hermes_tutor_sections
-        SET status = ?, last_verdict = ?, updated_at = datetime('now')
-      WHERE id = ? AND user_id = ?`).run(status, grade.verdict, section.id, userId);
+    const grade = await timed(GRADE_TIMEOUT_MS, (signal) => gradeOpenAnswer({
+        question: {
+            kind: 'open',
+            prompt: question,
+            expected,
+            sourceText: source,
+            page: section.page,
+            section: section.title,
+            citations: [citation],
+            options: [],
+            correctIndex: null,
+        },
+        answerText,
+        signal,
+    }), () => ({
+        verdict: 'partial',
+        score: 0.5,
+        feedback: 'No pude revisar la respuesta con calma. Vuelve a intentarlo con una frase completa.',
+        missing: [],
+        expected,
+        sourceText: source,
+        page: section.page,
+        section: section.title,
+        citation,
+    }));
     addMessage(userId, documentId, section.id, 'user', answerText, 'answer');
-    const closing = grade.verdict === 'correct'
-        ? '¡Muy bien! Has comprendido la idea principal. Podemos pasar a la siguiente parte.'
-        : grade.verdict === 'partial'
-            ? 'Vas por buen camino, pero falta precisión. Puedes reintentar o pedirme que te lo explique más sencillo.'
-            : 'No te preocupes: repasemos esta parte. Puedes pedirme otra explicación, otro ejemplo o saltar la pregunta.';
-    addMessage(userId, documentId, section.id, 'assistant', `${grade.feedback}\n\n${closing}`, 'feedback');
-    const updated = sectionsOf(userId, documentId);
+    // Si el modelo no responde, se corta o exige palabras literales, la
+    // comprobación no puede castigar una respuesta correcta: se mide su respaldo
+    // real en el texto y su ajuste a lo que preguntó el apartado.
+    let effective = grade;
+    const words = answerText.split(/\s+/).filter(Boolean).length;
+    if (effective.verdict !== 'correct' && words >= 5) {
+        const support = lexicalSupport(source, answerText);
+        const focus = questionOverlap(question, answerText);
+        const precise = support >= 0.7 || (focus >= 3 && support >= 0.3);
+        if (precise) {
+            effective = {
+                ...effective,
+                verdict: 'correct',
+                score: 1,
+                missing: [],
+                feedback: `Correcto. Tu respuesta recoge lo que dice el documento: «${sentenceForQuestion(source, answerText).slice(0, 240)}».`,
+            };
+        }
+        else if ((support >= 0.35 || focus >= 2) && effective.verdict === 'incorrect') {
+            effective = { ...effective, verdict: 'partial', score: 0.5 };
+        }
+    }
+    if (effective.verdict === 'correct') {
+        const nextIndex = section.check_index + 1;
+        if (nextIndex < questions.length) {
+            const nextQuestion = questions[nextIndex];
+            db.prepare(`UPDATE hermes_tutor_sections
+            SET status = 'evaluating', stage = 'check', check_index = ?, last_verdict = ?,
+                last_question = ?, updated_at = datetime('now')
+          WHERE id = ? AND user_id = ?`).run(nextIndex, effective.verdict, nextQuestion, section.id, userId);
+            addMessage(userId, documentId, section.id, 'assistant', `${effective.feedback}\n\n${nextQuestion}`, 'feedback');
+            return {
+                done: false,
+                verdict: effective.verdict,
+                score: effective.score,
+                feedback: effective.feedback,
+                missing: effective.missing,
+                citation,
+                stage: 'check',
+                question: nextQuestion,
+                checkIndex: nextIndex,
+                checkTotal: questions.length,
+                section: { id: section.id, title: section.title, position: section.position, status: 'evaluating' },
+                next: section,
+                state: tutorState(userId, documentId),
+            };
+        }
+        // Última pregunta correcta: se pasa a fijar lo aprendido.
+        db.prepare(`UPDATE hermes_tutor_sections
+          SET status = 'evaluating', stage = 'memory', check_index = ?, last_verdict = ?,
+              updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`).run(nextIndex, effective.verdict, section.id, userId);
+        const memory = section.memory_tip ?? '';
+        const keywords = parseList(section.keywords_json);
+        addMessage(userId, documentId, section.id, 'assistant', `${effective.feedback}\n\n${memory}\n\nPalabras clave: ${keywords.join(', ')}`, 'memory');
+        return {
+            done: false,
+            verdict: effective.verdict,
+            score: effective.score,
+            feedback: effective.feedback,
+            missing: effective.missing,
+            citation,
+            stage: 'memory',
+            memory,
+            keywords,
+            checkIndex: nextIndex,
+            checkTotal: questions.length,
+            section: { id: section.id, title: section.title, position: section.position, status: 'evaluating' },
+            next: nextAfter(sections, section),
+            state: tutorState(userId, documentId),
+        };
+    }
+    // Respuesta incompleta o equivocada: se reintenta la misma pregunta y, si la
+    // IA está disponible, se vuelve a explicar desde otro ángulo.
+    let reteach = null;
+    if (effective.verdict === 'partial' || effective.verdict === 'incorrect') {
+        const previous = section.simple_explanation || '';
+        const result = await timed(RETEACH_TIMEOUT_MS, (signal) => simplifyLessonExplanation({
+            title: section.title,
+            text: source,
+            documentName: doc.name,
+            page: section.page,
+            previous,
+            reason: 'reinforce',
+            signal,
+        }), () => ({
+            explanation: `${previous}\n\nEl documento lo dice así: «${quote(source, 500)}».`,
+            fallback: true,
+        }));
+        reteach = result.explanation;
+        db.prepare(`UPDATE hermes_tutor_sections
+          SET simple_explanation = ?, last_explanation = ?, status = 'evaluating', stage = 'simple',
+              check_attempts = check_attempts + 1, updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`).run(reteach, reteach, section.id, userId);
+        addMessage(userId, documentId, section.id, 'assistant', reteach, 'simple');
+    }
+    db.prepare(`UPDATE hermes_tutor_sections
+        SET status = 'evaluating', last_verdict = ?, last_question = ?, updated_at = datetime('now')
+      WHERE id = ? AND user_id = ?`).run(effective.verdict, question, section.id, userId);
+    const closing = effective.verdict === 'unclear'
+        ? 'No terminé de entenderte. Repite la idea con una frase completa, sin apuro.'
+        : reteach
+            ? 'Te lo explico de otra forma y volvemos a intentarlo con la misma pregunta.'
+            : 'Repasemos esta idea antes de seguir.';
+    addMessage(userId, documentId, section.id, 'assistant', `${effective.feedback}\n\n${closing}`, 'feedback');
     return {
         done: false,
-        verdict: grade.verdict,
-        score: grade.score,
-        feedback: grade.feedback,
-        missing: grade.missing,
+        verdict: effective.verdict,
+        score: effective.score,
+        feedback: effective.feedback,
+        missing: effective.missing,
         citation,
-        section: { id: section.id, title: section.title, position: section.position, status },
-        next: grade.verdict === 'correct' ? nextAfter(updated, section) : section,
+        stage: reteach ? 'simple' : 'check',
+        reteach,
+        question,
+        checkIndex: section.check_index,
+        checkTotal: questions.length,
+        section: { id: section.id, title: section.title, position: section.position, status: 'evaluating' },
+        next: section,
+        state: tutorState(userId, documentId),
+    };
+}
+/** Cierra la sección cuando el estudiante ya fijó la definición y la frase modelo. */
+export function completeFor(userId, documentId, sectionId) {
+    const doc = ensureSections(userId, documentId);
+    if (!doc)
+        return null;
+    const sections = sectionsOf(userId, documentId);
+    const section = (sectionId ? sections.find((s) => s.id === sectionId) : null) ?? currentOf(sections);
+    if (!section)
+        return { done: true, state: tutorState(userId, documentId) };
+    db.prepare(`UPDATE hermes_tutor_sections
+        SET status = 'understood', stage = 'memory', last_verdict = 'understood',
+            updated_at = datetime('now')
+      WHERE id = ? AND user_id = ?`).run(section.id, userId);
+    addMessage(userId, documentId, section.id, 'assistant', `«${section.title}» queda aprendido. Ya puedes explicarlo con palabras sencillas, con el término jurídico y con una respuesta de examen.`, 'done');
+    const updated = sectionsOf(userId, documentId);
+    const next = nextAfter(updated, section);
+    return {
+        done: false,
+        completed: { id: section.id, title: section.title, position: section.position },
+        next: next ? { id: next.id, title: next.title, position: next.position, status: next.status } : null,
         state: tutorState(userId, documentId),
     };
 }

@@ -30,6 +30,18 @@ export type HermesProfile = {
   updatedAt: string;
 };
 
+export type HermesVoiceStatus = {
+  configured: boolean;
+  provider: 'elevenlabs' | 'openai' | 'none';
+  engine: 'neural' | 'browser';
+  maxChars: number;
+  cloned: boolean;
+  exactVoice: boolean;
+  sampleAvailable: boolean;
+  sampleUrl: string;
+  reason: string;
+};
+
 export type HermesDocument = {
   id: string;
   name: string;
@@ -294,6 +306,8 @@ export const hermes = {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),
+  voiceStatus: () => api<HermesVoiceStatus>('/hermes/tts/status'),
+  voiceSample: () => api<Response>('/hermes/tts/sample', {}, { raw: true }),
 
   documents: () => api<{ documents: HermesDocument[] }>('/hermes/documents'),
   upload: (files: File[]) => {
@@ -447,12 +461,17 @@ export function formatBytes(bytes: number): string {
 
 export type HermesTutorStatus = 'pending' | 'evaluating' | 'understood' | 'needs_review' | 'skipped';
 
+/** Orden obligatorio de la tutoría: entender → jurídico → comprobar → memorizar. */
+export type HermesTutorStage = 'simple' | 'legal' | 'check' | 'memory';
+export type HermesExplainStep = HermesTutorStage | 'reinforce' | 'simpler' | 'example';
+
 export type HermesTutorSection = {
   id: string;
   position: number;
   title: string;
   page: number | null;
   status: HermesTutorStatus;
+  stage: HermesTutorStage;
   attempts: number;
   chars: number;
   question: string | null;
@@ -467,9 +486,15 @@ export type HermesTutorState = {
     title: string;
     page: number | null;
     status: HermesTutorStatus;
+    stage: HermesTutorStage;
     attempts: number;
-    explanation: string | null;
+    simple: string | null;
+    legal: string | null;
     question: string | null;
+    checkIndex: number;
+    checkTotal: number;
+    keywords: string[];
+    memory: string | null;
     verdict: string | null;
   } | null;
   progress: { total: number; understood: number; taught: number; percent: number; covered: number };
@@ -482,16 +507,29 @@ export type HermesTutorState = {
     created_at: string;
   }>;
   finished: boolean;
-  weak: Array<{ id: string; position: number; title: string; page: number | null; status: HermesTutorStatus }>;
+  weak: Array<{
+    id: string;
+    position: number;
+    title: string;
+    page: number | null;
+    status: HermesTutorStatus;
+    stage: HermesTutorStage;
+  }>;
 };
 
 export type HermesTutorExplain =
   | {
       done: false;
+      stage: HermesTutorStage;
       section: { id: string; title: string; page: number | null; position: number };
-      explanation: string;
-      question: string;
-      fallback: boolean;
+      simple?: string;
+      legal?: string;
+      question?: string;
+      checkIndex?: number;
+      checkTotal?: number;
+      memory?: string;
+      keywords?: string[];
+      fallback?: boolean;
       state: HermesTutorState;
     }
   | { done: true; state: HermesTutorState };
@@ -503,15 +541,31 @@ export type HermesTutorAnswer =
       score: number;
       feedback: string;
       missing: string[];
+      stage: HermesTutorStage;
+      reteach?: string | null;
+      question?: string;
+      checkIndex?: number;
+      checkTotal?: number;
+      memory?: string;
+      keywords?: string[];
       section: { id: string; title: string; position: number; status: HermesTutorStatus };
       next: HermesTutorSection | null;
       state: HermesTutorState;
     }
   | { done: true; state: HermesTutorState };
 
+export type HermesTutorComplete =
+  | {
+      done: false;
+      completed: { id: string; title: string; position: number };
+      next: { id: string; title: string; position: number; status: HermesTutorStatus } | null;
+      state: HermesTutorState;
+    }
+  | { done: true; state: HermesTutorState };
+
 export const hermesTutor = {
   state: (documentId: string) => api<HermesTutorState>(`/hermes/tutor/${documentId}`),
-  explain: (documentId: string, body: { sectionId?: string; simpler?: boolean; example?: boolean } = {}) =>
+  explain: (documentId: string, body: { sectionId?: string; step?: HermesExplainStep } = {}) =>
     api<HermesTutorExplain>(`/hermes/tutor/${documentId}/explain`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -520,6 +574,11 @@ export const hermesTutor = {
     api<HermesTutorAnswer>(`/hermes/tutor/${documentId}/answer`, {
       method: 'POST',
       body: JSON.stringify({ text }),
+    }),
+  complete: (documentId: string, sectionId?: string) =>
+    api<HermesTutorComplete>(`/hermes/tutor/${documentId}/complete`, {
+      method: 'POST',
+      body: JSON.stringify({ sectionId }),
     }),
   skip: (documentId: string, sectionId?: string) =>
     api<{ done: boolean; state: HermesTutorState }>(`/hermes/tutor/${documentId}/skip`, {

@@ -14,6 +14,7 @@ páginas y no rellena preguntas cuando el archivo no tiene texto legible.
 | `/hermes` | Inicio, modos de estudio, resumen real de actividad |
 | `/hermes/documentos` | Subir, previsualizar, reemplazar y eliminar PDF/DOCX/TXT |
 | `/hermes/hablar` | Chat fundamentado, con voz y dictado |
+| `/hermes/tutoria` | Tutoría por etapas: entender → jurídico → comprobar → memorizar |
 | `/hermes/cuestionarios` | Exámenes escritos y orales, uno a uno o todos al final |
 | `/hermes/progreso` | Puntajes, precisión por sección y temas por reforzar |
 | `/hermes/comunidad` | Comunidad dentro del armazón de Hermes |
@@ -33,9 +34,36 @@ Todas las rutas requieren sesión (`Authorization: Bearer …`).
 - `POST /exams/:id/practice-failed` — refuerzo solo con lo fallado.
 - `POST /chat` — respuesta fundamentada (RAG) sobre `document_chunks`.
 - `GET /chat/history`, `GET /progress`.
-- `GET /tts/status` — indica si hay voz neuronal configurada.
+- `GET /tts/status` — estado real de la voz: `exactVoice` solo es verdadero si
+  el servidor puede clonar la muestra con un proveedor autorizado.
+- `GET /tts/sample` — devuelve la muestra original para compararla.
 - `POST /tts` — audio natural del texto; responde 503 si no hay proveedor y el
   navegador toma el relevo.
+- `GET /tutor/:documentId` — estado de la tutoría (secciones, etapa actual,
+  preguntas, progreso y lo que falta).
+- `POST /tutor/:documentId/explain` — `{ sectionId?, step }`, con `step` en
+  `simple | legal | check | memory | simpler | example | reinforce`.
+- `POST /tutor/:documentId/answer` — corrige la pregunta actual y avanza solo si
+  la idea principal está comprendida.
+- `POST /tutor/:documentId/complete` — cierra el apartado después de memorizar.
+- `POST /tutor/:documentId/skip` — salta el apartado y lo deja en «Lo que falta».
+
+## Método de tutoría (orden obligatorio)
+
+Cada apartado se enseña siempre en este orden, y el avance se guarda en SQLite:
+
+1. **Entender**: explicación desde cero, con palabras cotidianas, comparaciones
+   y un ejemplo de la vida real. No se supone conocimiento jurídico previo.
+2. **Lenguaje jurídico**: la misma idea con terminología correcta, definiciones,
+   diferencias y artículos solo si aparecen literalmente en el documento.
+3. **Comprobar**: una pregunta corta por vez, de menor a mayor dificultad. No se
+   avanza sin expresar la idea principal. Si la respuesta es parcial o errónea,
+   se detecta qué faltó y se vuelve a explicar con otro ejemplo.
+4. **Memorizar**: definición breve, palabras clave, elementos que no se deben
+   olvidar y una frase modelo para un examen oral o escrito.
+
+La simplificación nunca cambia el significado jurídico ni añade artículos,
+cifras o doctrina que el texto no respalde.
 
 ## Garantías académicas
 
@@ -66,10 +94,15 @@ los campos siguen en la base de datos para no perder datos.
   ElevenLabs, la primera síntesis clona la muestra
   `apps/api/src/data/hermes-voice-sample.mp3` y guarda el `voice_id` en
   `schema_meta`.
-- **Respaldo real sin claves**: `SpeechSynthesis` del navegador, priorizando
-  voces neuronales/online masculinas en español. Se divide el texto en
-  fragmentos con pausas naturales y se cancela cualquier reproducción anterior
-  antes de empezar otra.
+- **Respaldo real sin claves**: `SpeechSynthesis` del navegador. La voz se elige
+  una sola vez en `lib/hermesVoice.ts` y se recuerda en el dispositivo, de modo
+  que el chat, la tutoría, los exámenes y los grupos usan **exactamente la misma
+  voz y los mismos ajustes**. Se priorizan voces neuronales/online masculinas en
+  español; el texto se divide en fragmentos con pausas naturales.
+- **Honestidad sobre la muestra**: `GET /tts/status` devuelve `exactVoice: false`
+  mientras no haya un proveedor de clonación. La interfaz explica entonces que
+  se usa la mejor voz disponible del dispositivo y permite escuchar la muestra
+  original; nunca afirma que el MP3 ya está siendo usado.
 - **Reconocimiento**: `SpeechRecognition`/`webkitSpeechRecognition`. La
   transcripción se muestra para revisión antes de enviarla. Si el audio no se
   entiende, el intento no se registra y se pide repetir.

@@ -420,39 +420,60 @@ export async function answerWithSources(input: {
 }
 
 /**
- * Explica un apartado del documento como profesor particular.
+ * Material completo de una sección para la tutoría por etapas:
+ * entender (simple) → lenguaje jurídico (legal) → comprobar → recordar.
  *
- * Solo recibe la sección necesaria (nunca el documento completo). Si no hay
- * motor de lenguaje, devuelve el texto literal: es preferible a inventar una
- * explicación que el documento no respalde.
+ * Se pide en una sola llamada para que las cuatro partes sean coherentes y
+ * para no repetir el mismo contexto varias veces. Todo se valida y, si falta
+ * una parte, se completa con texto literal del documento; nunca con inventos.
  */
-export async function explainSection(input: {
+export type LessonMaterial = {
+  simple: string;
+  legal: string;
+  questions: string[];
+  keywords: string[];
+  memory: string;
+  fallback: boolean;
+};
+
+function stringList(value: unknown, limit: number): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, limit);
+}
+
+function fallbackLesson(input: {
+  title: string;
+  text: string;
+}): LessonMaterial {
+  const literal = quote(input.text, 700);
+  return {
+    simple:
+      `Vamos a entender «${input.title}» desde cero. El documento lo dice así: «${literal}». ` +
+      'Léelo despacio y quédate con esa idea; no necesitas añadir nada que no esté en el texto.',
+    legal:
+      `En lenguaje jurídico, este apartado sobre «${input.title}» establece: «${literal}». ` +
+      'Esa es la formulación que debes conservar y poder explicar.',
+    questions: [`Con tus palabras, ¿qué significa «${input.title}»?`],
+    keywords: contentTerms(input.text).slice(0, 5),
+    memory: `Para recordar: «${quote(input.text, 260)}».`,
+    fallback: true,
+  };
+}
+
+export async function buildLesson(input: {
   title: string;
   text: string;
   documentName: string;
   page: number | null;
-  simpler?: boolean;
-  example?: boolean;
   signal?: AbortSignal;
-}): Promise<{ explanation: string; question: string; fallback: boolean }> {
+}): Promise<LessonMaterial> {
   const title = input.title.trim() || 'este apartado';
-  const fallbackQuestion = `Con tus palabras, ¿qué significa «${title}»?`;
-
-  if (!config.ai.configured) {
-    return {
-      explanation:
-        `Vamos a estudiar «${title}». El documento dice: «${quote(input.text, 900)}». ` +
-        'No hay un motor de lenguaje activo para simplificarlo más, pero la idea que debes conservar es exactamente la del texto.',
-      question: fallbackQuestion,
-      fallback: true,
-    };
-  }
-
-  const extra = input.simpler
-    ? 'El estudiante no lo entendió: usa frases todavía más cortas y un ejemplo nuevo.'
-    : input.example
-      ? 'El estudiante pide otro ejemplo: añade uno cotidiano distinto.'
-      : '';
+  const safe = fallbackLesson({ title, text: input.text });
+  if (!config.ai.configured) return safe;
 
   try {
     const text = await askModel(
@@ -460,18 +481,19 @@ export async function explainSection(input: {
         {
           role: 'system',
           content:
-            'Eres Hermes, profesor particular cálido y riguroso. Enseñas SOLO con el texto literal del apartado. ' +
-            'No inventes conceptos, artículos, requisitos, cifras ni ejemplos que contradigan el texto. ' +
-            'Habla en español latinoamericano, con frases cortas y cotidianas, como a alguien que empieza desde cero. ' +
-            'Respeta exactamente este formato, sin nada antes ni después:\n' +
-            'EXPLICACION:\n' +
-            '1) la idea en palabras sencillas.\n' +
-            '2) un ejemplo cotidiano para imaginarlo.\n' +
-            '3) qué significa jurídicamente, solo si el texto lo permite.\n' +
-            '4) una frase textual entre comillas que lo respalde.\n' +
-            'PREGUNTA:\n' +
-            'una sola pregunta breve para comprobar que entendió.\n' +
-            'Máximo 190 palabras en total. No repitas el texto completo ni añadas introducciones largas.',
+            'Eres Hermes, un tutor humano de Derecho peruano. Enseñas SOLO con el texto literal del apartado. ' +
+            'No inventes artículos, leyes, definiciones, cifras, requisitos ni ejemplos jurídicos que el texto no respalde. ' +
+            'Hablas en español latinoamericano natural, como una persona conversando con calma, no como un asistente automático. ' +
+            'No uses muletillas repetidas ni frases de relleno como «¡Muy bien!», «Excelente», «Por supuesto» o «A continuación». ' +
+            'Devuelve SOLO un objeto JSON válido, sin texto antes ni después:\n' +
+            '{"simple":"...","legal":"...","questions":["...","..."],"keywords":["..."],"memory":"..."}\n' +
+            'Reglas obligatorias:\n' +
+            '- simple: 70 a 120 palabras. Cero tecnicismos innecesarios. Empieza con una idea cotidiana o un ejemplo de la vida real y explica qué significa. No uses la palabra «artículo» salvo que el texto lo exija.\n' +
+            '- legal: 70 a 120 palabras. Usa terminología jurídica correcta, definiciones y, si el texto lo permite, diferencias entre instituciones. Cita artículos SOLO si aparecen literalmente en el texto. Conecta cada término con la idea sencilla anterior.\n' +
+            '- questions: exactamente 2 preguntas cortas, una sola idea cada una, de menor a mayor dificultad. La primera con palabras cotidianas; la segunda puede usar el término jurídico. Prohibido pedir varias cosas en una misma pregunta.\n' +
+            '- keywords: entre 4 y 6 palabras o frases clave para memorizar.\n' +
+            '- memory: 50 a 90 palabras con una definición breve para recordar, los elementos que no debe olvidar y una frase modelo para un examen oral o escrito.\n' +
+            'Si el texto no contiene información suficiente para alguna parte, escribe una frase honesta que lo diga; no la rellenes con conocimiento externo.',
         },
         {
           role: 'user',
@@ -479,30 +501,90 @@ export async function explainSection(input: {
             `Documento: ${input.documentName}\n` +
             `Apartado: ${title}\n` +
             `${input.page ? `Página: ${input.page}\n` : ''}` +
-            `Texto literal del apartado:\n"""${quote(input.text, 4000)}"""\n` +
-            (extra ? `\nIndicación adicional: ${extra}` : ''),
+            `Texto literal del apartado:\n"""${quote(input.text, 4000)}"""`,
         },
       ],
       input.signal,
     );
 
-    const match = text.match(/EXPLICACION\s*:\s*([\s\S]*?)(?:\n\s*PREGUNTA\s*:\s*([\s\S]*))?$/i);
-    const explanation = (match?.[1] ?? text).trim();
-    const question = (match?.[2] ?? '').trim();
-    if (!explanation) throw new Error('explicación vacía');
+    const data = parseJsonObject(text) as Record<string, unknown> | null;
+    const simple = typeof data?.simple === 'string' ? data.simple.trim() : '';
+    const legal = typeof data?.legal === 'string' ? data.legal.trim() : '';
+    const questions = stringList(data?.questions, 3).filter((q) => q.length > 8);
+    const keywords = stringList(data?.keywords, 8);
+    const memory = typeof data?.memory === 'string' ? data.memory.trim() : '';
+    if (!simple || !legal) throw new Error('material incompleto');
     return {
-      explanation,
-      question: question || fallbackQuestion,
+      simple,
+      legal,
+      questions: questions.length ? questions : safe.questions,
+      keywords: keywords.length ? keywords : safe.keywords,
+      memory: memory || safe.memory,
       fallback: false,
     };
   } catch (err) {
-    console.warn('[hermes] explicación con IA no disponible:', (err as Error).message);
-    return {
-      explanation:
-        `Vamos a estudiar «${title}». El documento dice: «${quote(input.text, 900)}». ` +
-        'Léelo con calma; la idea principal es exactamente esa.',
-      question: fallbackQuestion,
-      fallback: true,
-    };
+    console.warn('[hermes] lección con IA no disponible:', (err as Error).message);
+    return safe;
   }
 }
+
+/**
+ * Vuelve a explicar SOLO la idea sencilla, con otro ejemplo y sin cambiar el
+ * significado jurídico. Se usa cuando el estudiante pide «más sencillo», «otro
+ * ejemplo» o cuando una respuesta no fue suficiente para avanzar.
+ */
+export async function simplifyLessonExplanation(input: {
+  title: string;
+  text: string;
+  documentName: string;
+  page: number | null;
+  previous: string;
+  reason: 'simpler' | 'example' | 'reinforce';
+  signal?: AbortSignal;
+}): Promise<{ explanation: string; fallback: boolean }> {
+  const fallback = {
+    explanation:
+      `${input.previous}\n\nVolvamos al texto exacto para no confundirnos: «${quote(input.text, 500)}».`,
+    fallback: true,
+  };
+  if (!config.ai.configured) return fallback;
+
+  const reason =
+    input.reason === 'reinforce'
+      ? 'El estudiante respondió de forma incompleta o equivocada. Detecta qué idea pudo confundir y explícala desde otro ángulo.'
+      : input.reason === 'example'
+        ? 'El estudiante pidió otro ejemplo. Usa uno cotidiano distinto al anterior.'
+        : 'El estudiante pidió una explicación todavía más sencilla. Acorta las frases y usa palabras más cotidianas.';
+
+  try {
+    const explanation = await askModel(
+      [
+        {
+          role: 'system',
+          content:
+            'Eres Hermes, tutor humano de Derecho peruano. Reescribe ÚNICAMENTE la explicación sencilla de un apartado. ' +
+            'Usa 60 a 100 palabras, español latinoamericano natural, frases cortas y un ejemplo nuevo de la vida real. ' +
+            'No cambies el significado jurídico, no inventes artículos ni datos, no añadas una segunda pregunta y no repitas literalmente la explicación anterior. ' +
+            'No empieces con «¡Muy bien!», «Claro» ni «A continuación». Devuelve solo la explicación, sin títulos ni comillas externas.',
+        },
+        {
+          role: 'user',
+          content:
+            `Documento: ${input.documentName}\nApartado: ${input.title}\n` +
+            `${input.page ? `Página: ${input.page}\n` : ''}` +
+            `Texto literal:\n"""${quote(input.text, 3000)}"""\n\n` +
+            `Explicación anterior que no bastó:\n"""${input.previous.slice(0, 1200)}"""\n\n` +
+            `Indicación: ${reason}`,
+        },
+      ],
+      input.signal,
+    );
+    const clean = explanation.replace(/```[a-z]*/gi, '').replace(/```/g, '').trim();
+    if (!clean) throw new Error('explicación vacía');
+    return { explanation: clean, fallback: false };
+  } catch (err) {
+    console.warn('[hermes] explicación sencilla con IA no disponible:', (err as Error).message);
+    return fallback;
+  }
+}
+
