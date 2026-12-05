@@ -394,6 +394,11 @@ export default function HermesGroups() {
                 </button>
               </div>
               <p className="mt-2 text-[15px] leading-relaxed text-fg/90">{current.prompt}</p>
+              {voice.error && (
+                <p className="mt-2 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-amber-700 dark:text-amber-300">
+                  {voice.error}
+                </p>
+              )}
 
               {current.mine ? (
                 <div className="mt-4 rounded-xl border border-line bg-fg/[.02] p-3">

@@ -104,6 +104,10 @@ los campos siguen en la base de datos para no perder datos.
   (nueva grabación), el clon anterior se descarta y se vuelve a crear desde el
   audio vigente. El modelo de IA no interviene en esta decisión: la voz es
   independiente del proveedor conversacional.
+- **Duración de la muestra**: el MP3 oficial dura unos **15,6 s** (597 tramas,
+  ~137 kbps, 44,1 kHz). Alcanza para *Instant Voice Cloning*, aunque el proveedor
+  recomienda 1–2 minutos para un parecido más estable. Si se reemplaza por una
+  grabación más larga, la huella cambia y el clon se regenera solo.
 - **Voz del dispositivo (opcional)**: `SpeechSynthesis` del navegador queda como
   respaldo, pero **no se usa por defecto**. Si el estudiante activa la casilla
   en Personalizar → Voz, la voz se elige una sola vez en `lib/hermesVoice.ts` y
@@ -122,10 +126,13 @@ los campos siguen en la base de datos para no perder datos.
 - **Tono alegre**: la síntesis usa un estilo expresivo (`style: 0.5`,
   `stability: 0.35`) y los prompts piden un tono cálido, cercano y optimista,
   sin exagerar ni sonar infantil.
+- **Sin silencios entre frases**: mientras suena un fragmento, el navegador ya
+  está sintetizando el siguiente. Si se detiene o repite la respuesta, el audio
+  pendiente se descarta para no dejar blobs huérfanos en memoria.
 - **Honestidad sobre la muestra**: `GET /tts/status` devuelve `exactVoice: false`
   mientras no haya un clon real de la muestra vigente. La interfaz explica
-  entonces que se usa la mejor voz disponible del dispositivo y permite
-  escuchar la muestra original; nunca afirma que el MP3 ya está siendo usado.
+  entonces que la voz oficial sigue pendiente y permite escuchar la muestra
+  original; nunca afirma que el MP3 ya está siendo usado.
 - **Reconocimiento**: `SpeechRecognition`/`webkitSpeechRecognition`. La
   transcripción se muestra para revisión antes de enviarla. Si el audio no se
   entiende, el intento no se registra y se pide repetir.
@@ -135,9 +142,9 @@ los campos siguen en la base de datos para no perder datos.
 
 El servidor ya está preparado, pero la clonación necesita una cuenta externa:
 
-1. Crear una cuenta en ElevenLabs con un plan que incluya *Instant Voice
-   Cloning* (el plan Starter cuesta aproximadamente **US$ 5–6 al mes**; el plan
-   gratuito no incluye clonación).
+1. Crear una cuenta en ElevenLabs. El plan gratuito suele incluir *Instant Voice
+   Cloning* con un límite mensual y sin uso comercial; el plan Starter
+   (aproximadamente **US$ 5–6 al mes**) permite uso comercial y más caracteres.
 2. Generar una API key y guardarla solo en el servidor de producción:
    `ELEVENLABS_API_KEY=…` y `HERMES_TTS_PROVIDER=elevenlabs`.
 3. Reiniciar el servicio. La primera reproducción envía

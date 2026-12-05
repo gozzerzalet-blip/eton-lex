@@ -566,6 +566,11 @@ export default function HermesTutor() {
                   </div>
 
                   {notice && <p className="mt-2 text-[11.5px] text-fg/45">{notice}</p>}
+                  {voice.error && (
+                    <p className="mt-2 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-amber-700 dark:text-amber-300">
+                      {voice.error}
+                    </p>
+                  )}
                 </>
               )}
             </section>

@@ -100,4 +100,10 @@ test('por defecto Hermes no sustituye la voz oficial por otra', () => {
     assert.match(hook, /OFFICIAL_VOICE_PENDING/, 'debe existir un aviso de voz oficial pendiente');
     assert.match(hook, /!allowDevice/, 'el hook debe respetar la decisión de no usar otra voz');
 });
+test('cada pantalla con voz explica por qué no suena', () => {
+    for (const page of ['HermesChat.tsx', 'HermesTutor.tsx', 'HermesExams.tsx', 'HermesGroups.tsx']) {
+        const source = fs.readFileSync(path.join(webSrc, 'pages', page), 'utf8');
+        assert.match(source, /voice\.error/, `${page} debe mostrar voice.error para no dejar una respuesta muda sin explicación`);
+    }
+});
 //# sourceMappingURL=voice-identity.test.js.map

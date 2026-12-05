@@ -440,6 +440,11 @@ export default function HermesExams() {
                     </button>
                   </div>
                 )}
+                {voice.error && (
+                  <p className="mt-3 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-amber-700 dark:text-amber-300">
+                    {voice.error}
+                  </p>
+                )}
               </div>
             </div>
 

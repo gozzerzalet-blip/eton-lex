@@ -146,19 +146,34 @@ saltar preguntas.
   tamaño reales, permite escuchar el MP3 oficial y explica que la clonación
   sigue pendiente de una clave. Por defecto no se usa otra voz; la voz del
   dispositivo solo se habilita con una casilla expresa.
-- [x] CI `47403202472` en verde; `main` y producción actualizados
-  (`assets/index-BAKwiEDo.js`, service worker `eton-lex-v20`).
+- [x] Chat, tutoría, exámenes y grupos muestran el aviso `voice.error`: si la voz
+  oficial no está activa, el estudiante ve por qué no suena en vez de quedarse
+  con una respuesta muda.
+- [x] Muestra medida: 15,6 s, 597 tramas, ~137 kbps, 44,1 kHz. Suficiente para
+  clonación instantánea; se documenta que 1–2 minutos dan más estabilidad.
+- [x] CI `47412784165` en verde; `main` y producción actualizados
+  (`assets/index-D6fzVgGG.js`, service worker `eton-lex-v21`).
 
 ## Siguiente tarea
 
-Verificar visualmente la nueva secuencia de tutoría en un teléfono real y con
-una voz instalada: la voz debe ser la misma en chat, tutoría, exámenes y grupos.
+**Única acción pendiente para oír tu voz exacta**: crear una clave de ElevenLabs
+y cargarla en Suga → servicio `eton-lex` → **Env Vars**:
 
-La clonación exacta del MP3 sigue pendiente de un proveedor autorizado con clave
-(`ELEVENLABS_API_KEY`). Mientras no exista, la interfaz lo dice con claridad y
-permite escuchar la muestra original; no se simula la voz.
+```bash
+HERMES_TTS_PROVIDER=elevenlabs
+ELEVENLABS_API_KEY=<clave>
+```
 
-Falta también verificar la instalación PWA en iPhone/Android/escritorio.
+Al reiniciar, la primera síntesis clona la muestra y `GET /api/hermes/tts/status`
+debe devolver `exactVoice: true`. Después hay que probar el mismo texto en chat,
+tutoría, exámenes y grupos.
+
+La clonación exacta del MP3 sigue pendiente de esa clave. Mientras no exista, la
+interfaz lo dice con claridad, permite escuchar la muestra original y no pone
+otra voz (la del dispositivo requiere permiso expreso); no se simula la voz.
+
+Falta también verificar la instalación PWA en iPhone/Android/escritorio y probar
+la reproducción en un teléfono real.
 
 ### Archivos tocados en esta iteración
 
@@ -181,7 +196,7 @@ Falta también verificar la instalación PWA en iPhone/Android/escritorio.
 - `apps/api/src/tests/voice-identity.test.ts` (integridad y honestidad de la voz)
 - `apps/api/src/db/schema.sql` y `db/index.ts` (columnas de etapa y migración)
 - `docs/HERMES.md`, `HERMES_PROGRESS.md`
-- `apps/web/public/sw.js` (caché v20)
+- `apps/web/public/sw.js` (caché v21)
 
 ### Archivos de la iteración anterior
 

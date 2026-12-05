@@ -155,6 +155,7 @@ export function useHermesVoice() {
   const lastOptionsRef = useRef<SpeakOptions>({});
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
+  const pendingUrlRef = useRef<Promise<string> | null>(null);
   const serverBlockedRef = useRef(false);
   const exactVoiceRef = useRef(false);
 
@@ -206,13 +207,25 @@ export function useHermesVoice() {
     }
   }, []);
 
+  /**
+   * Libera el audio que se estaba sintetizando por adelantado. Sin esto, al
+   * detener o repetir una respuesta quedaría un blob huérfano en memoria.
+   */
+  const revokePending = useCallback(() => {
+    const pending = pendingUrlRef.current;
+    pendingUrlRef.current = null;
+    if (!pending) return;
+    void pending.then((url) => URL.revokeObjectURL(url)).catch(() => {});
+  }, []);
+
   const stop = useCallback(() => {
     generationRef.current += 1;
+    revokePending();
     if (supported) window.speechSynthesis.cancel();
     cleanupAudio();
     setSpeaking(false);
     setPaused(false);
-  }, [cleanupAudio, supported]);
+  }, [cleanupAudio, revokePending, supported]);
 
   const speakBrowser = useCallback(
     (text: string, options: SpeakOptions, generation: number) => {
@@ -291,6 +304,7 @@ export function useHermesVoice() {
       generationRef.current += 1;
       const generation = generationRef.current;
 
+      revokePending();
       if (supported) window.speechSynthesis.cancel();
       cleanupAudio();
       setError(null);
@@ -348,17 +362,46 @@ export function useHermesVoice() {
           if (generation !== generationRef.current) return;
 
           const parts = splitForSpeech(text, 360);
+          // Se sintetiza el siguiente fragmento mientras suena el actual. Así
+          // no hay silencios entre frases por esperar a la red.
+          const fetchPart = (part: SpeechChunk): Promise<string> => {
+            const promise = (async () => {
+              const response = await api<Response>(
+                '/hermes/tts',
+                { method: 'POST', body: JSON.stringify({ text: part.text }) },
+                { raw: true },
+              );
+              if (!response.ok) throw new Error(`tts-${response.status}`);
+              const blob = await response.blob();
+              if (blob.size === 0) throw new Error('tts-empty');
+              return URL.createObjectURL(blob);
+            })();
+            // El error se maneja al reproducir el fragmento; esta marca evita
+            // que el navegador lo reporte como rechazo no controlado mientras
+            // todavía suena el fragmento anterior.
+            void promise.catch(() => {});
+            return promise;
+          };
+
+          let pending: Promise<string> | null = parts.length > 0 ? fetchPart(parts[0]) : null;
+          pendingUrlRef.current = pending;
+
           for (let index = 0; index < parts.length; index += 1) {
             if (generation !== generationRef.current) return;
-            const response = await api<Response>(
-              '/hermes/tts',
-              { method: 'POST', body: JSON.stringify({ text: parts[index].text }) },
-              { raw: true },
-            );
-            if (!response.ok) throw new Error(`tts-${response.status}`);
-            const blob = await response.blob();
-            if (blob.size === 0) throw new Error('tts-empty');
-            const url = URL.createObjectURL(blob);
+            if (!pending) break;
+            const url = await pending;
+            pendingUrlRef.current = null;
+            if (generation !== generationRef.current) {
+              URL.revokeObjectURL(url);
+              return;
+            }
+            // Mientras se reproduce este fragmento, ya se pide el siguiente.
+            if (index + 1 < parts.length) {
+              pending = fetchPart(parts[index + 1]);
+              pendingUrlRef.current = pending;
+            } else {
+              pending = null;
+            }
             objectUrlRef.current = url;
             const audio = new Audio(url);
             audioRef.current = audio;
@@ -383,6 +426,7 @@ export function useHermesVoice() {
           settings.onEnd?.();
         } catch {
           if (generation !== generationRef.current) return;
+          revokePending();
           cleanupAudio();
           // Si hay una voz oficial configurada, o el usuario pidió no usar
           // otras voces, no se sustituye por la del dispositivo: se informa.
@@ -412,7 +456,7 @@ export function useHermesVoice() {
         }
       })();
     },
-    [cleanupAudio, engine, speakBrowser, supported],
+    [cleanupAudio, engine, revokePending, speakBrowser, supported],
   );
 
   const pause = useCallback(() => {
