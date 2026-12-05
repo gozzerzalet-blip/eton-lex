@@ -65,6 +65,10 @@ export async function extractText(filePath, mime) {
     return null;
 }
 const SECTION_RE = /^(?:CAP[IÍ]TULO|T[IÍ]TULO|SECCI[OÓ]N|SUBSECCI[OÓ]N|ART[IÍ]CULO|ANEXO|AP[IÉ]NDICE|PARTE|LIBRO)\b.{0,120}$/i;
+// Los apuntes del estudiante suelen numerar sus apartados ("1. Concepto",
+// "2.1 Consentimiento"). También se reconocen para que la tutoría avance
+// sección por sección en documentos cortos, no solo en códigos y libros.
+const NUMBERED_HEADING_RE = /^\d{1,2}(?:\.\d{1,2})*[.)]?\s+[A-ZÁÉÍÓÚÜÑ]/;
 async function rawExtract(filePath, mime) {
     if (mime === 'application/pdf') {
         const pdfParse = (await import('pdf-parse/lib/pdf-parse.js')).default;
@@ -89,7 +93,9 @@ function detectSections(text) {
     let offset = 0;
     for (const line of text.split('\n')) {
         const title = line.trim();
-        if (title.length >= 4 && title.length <= 140 && SECTION_RE.test(title)) {
+        const words = title.split(/\s+/).filter(Boolean).length;
+        const numbered = NUMBERED_HEADING_RE.test(title) && words <= 14 && !/[,;]$/.test(title);
+        if (title.length >= 4 && title.length <= 140 && (SECTION_RE.test(title) || numbered)) {
             sections.push({ offset, title });
             if (sections.length >= 300)
                 break;

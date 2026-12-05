@@ -166,3 +166,30 @@ test('cada pantalla con voz explica por qué no suena', () => {
     );
   }
 });
+
+test('la tutoría en vivo separa Comenzar y Continuar, y ambas hablan con la voz compartida', () => {
+  const source = fs.readFileSync(path.join(webSrc, 'pages', 'HermesTutor.tsx'), 'utf8');
+
+  assert.match(source, /Comenzar clase/, 'falta el botón «Comenzar clase»');
+  assert.match(source, /Continuar clase/, 'falta el botón «Continuar clase»');
+  assert.match(source, /startLive\('start'\)/, '«Comenzar clase» debe llamar al modo start');
+  assert.match(source, /startLive\('continue'\)/, '«Continuar clase» debe llamar al modo continue');
+
+  // Cada botón dice algo distinto: comenzar reinicia la explicación sencilla;
+  // continuar retoma la etapa guardada sin reiniciarla.
+  assert.match(
+    source,
+    /mode === 'start' \? 'Empecemos la clase\.' : 'Continuamos donde lo dejamos\.'/,
+    'cada botón debe hablar con un mensaje propio',
+  );
+  assert.match(source, /if \(mode === 'start'\)[\s\S]{0,900}explainLive\('simple'/, 'Comenzar debe volver a la explicación sencilla');
+  assert.match(source, /const runLive = async/, 'Continuar debe retomar el bucle de la etapa guardada');
+
+  // La voz de la clase sale del mismo perfil que la de las preguntas.
+  assert.match(
+    source,
+    /voiceUri: settings\?\.voiceUri \?\? null[\s\S]{0,120}rate: settings\?\.voiceRate \?\? 1/,
+    'la tutoría debe usar los mismos ajustes vocales del perfil que los exámenes',
+  );
+  assert.doesNotMatch(source, /window\.speechSynthesis/, 'la tutoría no debe elegir otra voz por su cuenta');
+});

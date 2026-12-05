@@ -71,6 +71,24 @@ Cada apartado se enseña siempre en este orden, y el avance se guarda en SQLite:
 La simplificación nunca cambia el significado jurídico ni añade artículos,
 cifras o doctrina que el texto no respalde.
 
+### Clase en vivo
+
+La tutoría puede seguirse sin tocar botones entre pregunta y respuesta:
+
+- **Comenzar clase**: vuelve a la explicación sencilla del apartado actual y
+  recorre desde ahí entender → jurídico → comprobar → memorizar.
+- **Continuar clase**: retoma exactamente la etapa guardada, sin repetir lo que
+  ya se explicó, y habla desde ese punto.
+- **Detener**: único control necesario durante la clase; corta la voz y cierra
+  el micrófono sin error.
+
+Después de cada explicación, Hermes abre el micrófono solo, envía la respuesta
+escrita por voz, la corrige y decide si repite, explica de otra forma o avanza.
+Las órdenes habladas («más sencillo», «otro ejemplo», «repite», «siguiente»,
+«detente») se interpretan solo en frases cortas para no confundirlas con una
+respuesta. La voz es siempre la misma que la de las preguntas de examen: sale
+del mismo `useHermesVoice` y de los mismos ajustes del perfil.
+
 ## Garantías académicas
 
 1. La extracción reutiliza `extractDocument`/`chunkDocument`, que conservan

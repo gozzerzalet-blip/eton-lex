@@ -427,16 +427,27 @@ export default function HermesExams() {
                 </div>
                 <p className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed text-fg/90">{question.prompt}</p>
 
+                {/* Voz de la pregunta: un botón estable para que Hermes la lea y
+                    otro para detenerla. Funciona igual en exámenes escritos y
+                    orales; nunca cambia la voz configurada. */}
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl border border-line/70 bg-fg/[.02] p-2.5">
+                  <button className="btn btn-sm" onClick={speakQuestion} disabled={listening}>
+                    <Volume2 size={13} /> Hermes lee la pregunta
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    onClick={voice.stop}
+                    disabled={!voice.speaking && !voice.preparing}
+                  >
+                    <Square size={12} /> Detener voz
+                  </button>
+                  {voice.preparing && <span className="text-[11px] text-fg/45">Preparando voz…</span>}
+                </div>
+
                 {exam.exam.format === 'oral' && (
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <button className="btn btn-sm" onClick={speakQuestion} disabled={listening}>
-                      <Volume2 size={13} /> Escuchar de nuevo
-                    </button>
                     <button className="btn btn-ghost btn-sm" onClick={() => void submitAnswer(true)} disabled={listening || submitting}>
                       <MicOff size={13} /> No se entendió
-                    </button>
-                    <button className="btn btn-ghost btn-sm" onClick={voice.stop} disabled={!voice.speaking}>
-                      <Square size={12} /> Detener voz
                     </button>
                   </div>
                 )}

@@ -140,6 +140,45 @@ export type SpeakOptions = {
 
 const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
+/**
+ * WAV mudo de 0,15 s. Se reproduce dentro del mismo toque que inicia la voz
+ * para desbloquear el elemento de audio; así el MP3 real puede sonar después
+ * de esperar a la red sin que el navegador lo bloquee por falta de gesto.
+ */
+const SILENT_WAV_URL = (() => {
+  const sampleRate = 8000;
+  const samples = Math.floor(sampleRate * 0.15);
+  const buffer = new ArrayBuffer(44 + samples);
+  const view = new DataView(buffer);
+  const write = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i += 1) view.setUint8(offset + i, value.charCodeAt(i));
+  };
+  write(0, 'RIFF');
+  view.setUint32(4, 36 + samples, true);
+  write(8, 'WAVE');
+  write(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate, true);
+  view.setUint16(32, 1, true);
+  view.setUint16(34, 8, true);
+  write(36, 'data');
+  view.setUint32(40, samples, true);
+  for (let i = 0; i < samples; i += 1) view.setUint8(44 + i, 128);
+  return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+})();
+
+function primeAudio(audio: HTMLAudioElement) {
+  try {
+    audio.src = SILENT_WAV_URL;
+    void audio.play().catch(() => {});
+  } catch {
+    /* sin audio disponible: se intentará igualmente al llegar el MP3 */
+  }
+}
+
 const OFFICIAL_VOICE_PENDING =
   'Tu voz oficial todavía no está activada y no se usará otra voz. El servidor no tiene un motor de clonación disponible; revisa la conexión o habilita la voz del dispositivo en Personalizar → Voz.';
 
@@ -147,17 +186,30 @@ export function useHermesVoice() {
   const [supported] = useState(isSpeechSynthesisSupported);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [speaking, setSpeaking] = useState(false);
+  // `preparing` cubre el tiempo entre pulsar «Hablar» y el primer sonido. Sin
+  // este estado, el botón parecía no responder y el estudiante lo pulsaba otra
+  // vez, cancelando la síntesis que ya estaba en camino.
+  const [preparing, setPreparing] = useState(false);
   const [paused, setPaused] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [engine, setEngine] = useState<VoiceEngine>('checking');
   const generationRef = useRef(0);
   const lastTextRef = useRef('');
   const lastOptionsRef = useRef<SpeakOptions>({});
+  const lastSpokenRef = useRef('');
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const pendingUrlRef = useRef<Promise<string> | null>(null);
+  const preparingRef = useRef(false);
+  const speakingRef = useRef(false);
+  const recognitionRef = useRef<any>(null);
+  const listenCancelRef = useRef<(() => void) | null>(null);
   const serverBlockedRef = useRef(false);
   const exactVoiceRef = useRef(false);
+  // El mismo texto se reutiliza al repetir o al volver a una explicación: no
+  // hace falta pedirlo otra vez al servidor ni esperar la red.
+  const ttsCacheRef = useRef<Map<string, string>>(new Map());
+  const TTS_CACHE_LIMIT = 32;
 
   useEffect(() => {
     if (!supported) return;
@@ -173,6 +225,15 @@ export function useHermesVoice() {
       window.speechSynthesis.removeEventListener('voiceschanged', load);
       generationRef.current += 1;
       window.speechSynthesis.cancel();
+      const recognition = recognitionRef.current;
+      recognitionRef.current = null;
+      if (recognition) {
+        try {
+          recognition.abort();
+        } catch {
+          /* ya detenido */
+        }
+      }
     };
   }, [supported]);
 
@@ -197,13 +258,16 @@ export function useHermesVoice() {
     if (audio) {
       audio.onended = null;
       audio.onerror = null;
+      audio.onplay = null;
       audio.pause();
       audio.src = '';
-      audioRef.current = null;
     }
     if (objectUrlRef.current) {
-      URL.revokeObjectURL(objectUrlRef.current);
+      const url = objectUrlRef.current;
       objectUrlRef.current = null;
+      // Los audios ya sintetizados se conservan para «Repetir». Solo se libera
+      // lo que no está en la caché (por ejemplo, un fragmento a medias).
+      if (![...ttsCacheRef.current.values()].includes(url)) URL.revokeObjectURL(url);
     }
   }, []);
 
@@ -215,14 +279,33 @@ export function useHermesVoice() {
     const pending = pendingUrlRef.current;
     pendingUrlRef.current = null;
     if (!pending) return;
-    void pending.then((url) => URL.revokeObjectURL(url)).catch(() => {});
+    void pending
+      .then((url) => {
+        if (![...ttsCacheRef.current.values()].includes(url)) URL.revokeObjectURL(url);
+      })
+      .catch(() => {});
   }, []);
 
   const stop = useCallback(() => {
     generationRef.current += 1;
     revokePending();
     if (supported) window.speechSynthesis.cancel();
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+    listenCancelRef.current?.();
+    listenCancelRef.current = null;
+    if (recognition) {
+      try {
+        recognition.abort();
+      } catch {
+        /* ya detenido */
+      }
+    }
     cleanupAudio();
+    audioRef.current = null;
+    preparingRef.current = false;
+    speakingRef.current = false;
+    setPreparing(false);
     setSpeaking(false);
     setPaused(false);
   }, [cleanupAudio, revokePending, supported]);
@@ -240,6 +323,9 @@ export function useHermesVoice() {
         return;
       }
       setSpeaking(true);
+      speakingRef.current = true;
+      preparingRef.current = false;
+      setPreparing(false);
       setPaused(false);
 
       const available = window.speechSynthesis.getVoices();
@@ -254,6 +340,7 @@ export function useHermesVoice() {
         if (generation !== generationRef.current) return;
         if (index >= chunks.length) {
           setSpeaking(false);
+          speakingRef.current = false;
           setPaused(false);
           options.onEnd?.();
           return;
@@ -278,6 +365,7 @@ export function useHermesVoice() {
           if (generation !== generationRef.current) return;
           if ((event as SpeechSynthesisErrorEvent).error === 'canceled') return;
           setSpeaking(false);
+          speakingRef.current = false;
           setError('No se pudo reproducir la voz en este equipo. Intenta con otro navegador o elige otra voz.');
         };
         window.speechSynthesis.speak(utterance);
@@ -288,9 +376,14 @@ export function useHermesVoice() {
   );
 
   const speak = useCallback(
-    (text: string, options: SpeakOptions = {}) => {
+    (text: string, options: SpeakOptions = {}, force = false) => {
       const clean = text.trim();
       if (!clean) return;
+      // Si el mismo texto ya se está preparando o sonando, no se cancela: esa
+      // era la causa de tener que pulsar «Repetir» varias veces.
+      if (!force && clean === lastSpokenRef.current && (preparingRef.current || speakingRef.current)) {
+        return;
+      }
       const stored = readVoiceSettings();
       const settings: SpeakOptions = {
         ...options,
@@ -300,6 +393,7 @@ export function useHermesVoice() {
         lang: options.lang ?? stored.lang,
       };
       lastTextRef.current = text;
+      lastSpokenRef.current = clean;
       lastOptionsRef.current = settings;
       generationRef.current += 1;
       const generation = generationRef.current;
@@ -309,9 +403,17 @@ export function useHermesVoice() {
       cleanupAudio();
       setError(null);
 
+      // El elemento de audio se crea y se activa en el mismo toque del botón.
+      // Después de esperar a la red, el navegador ya permite reproducir el MP3.
+      const sessionAudio = new Audio();
+      sessionAudio.preload = 'auto';
+      audioRef.current = sessionAudio;
+      primeAudio(sessionAudio);
+
       const allowDevice = stored.allowDeviceVoice;
       const useBrowser = allowDevice && (serverBlockedRef.current || engine === 'browser');
       if (useBrowser) {
+        audioRef.current = null;
         setEngine((current) => (current === 'checking' ? 'browser' : current));
         speakBrowser(text, settings, generation);
         return;
@@ -320,6 +422,10 @@ export function useHermesVoice() {
       // poner otra voz. El usuario puede habilitar la voz del dispositivo en
       // Personalizar → Voz.
       if (!allowDevice && engine === 'browser') {
+        audioRef.current = null;
+        preparingRef.current = false;
+        speakingRef.current = false;
+        setPreparing(false);
         setSpeaking(false);
         setPaused(false);
         settings.onEnd?.();
@@ -327,10 +433,14 @@ export function useHermesVoice() {
         return;
       }
 
-      setSpeaking(true);
+      preparingRef.current = true;
+      speakingRef.current = false;
+      setPreparing(true);
+      setSpeaking(false);
       setPaused(false);
       let started = false;
       let providerConfigured = engine === 'neural';
+      let autoplayBlocked = false;
 
       void (async () => {
         try {
@@ -344,9 +454,13 @@ export function useHermesVoice() {
               providerConfigured = Boolean(status.configured);
               if (!status.configured) {
                 setEngine('browser');
+                audioRef.current = null;
+                preparingRef.current = false;
+                setPreparing(false);
                 if (allowDevice) {
                   speakBrowser(text, settings, generation);
                 } else {
+                  speakingRef.current = false;
                   setSpeaking(false);
                   setPaused(false);
                   settings.onEnd?.();
@@ -365,19 +479,49 @@ export function useHermesVoice() {
           // lo suficiente para que la síntesis del siguiente no deje silencios,
           // incluso con el respaldo de CPU del clon gratuito.
           const parts = splitForSpeech(text, 240);
-          // Se sintetiza el siguiente fragmento mientras suena el actual. Así
-          // no hay silencios entre frases por esperar a la red.
+          if (parts.length === 0) {
+            preparingRef.current = false;
+            speakingRef.current = false;
+            setPreparing(false);
+            setSpeaking(false);
+            settings.onEnd?.();
+            return;
+          }
+
+          // Cada fragmento se pide con un reintento. Si aun así falla, se
+          // conserva el resto de la explicación en vez de cortar todo el audio.
           const fetchPart = (part: SpeechChunk): Promise<string> => {
+            const cached = ttsCacheRef.current.get(part.text);
+            if (cached) return Promise.resolve(cached);
             const promise = (async () => {
-              const response = await api<Response>(
-                '/hermes/tts',
-                { method: 'POST', body: JSON.stringify({ text: part.text }) },
-                { raw: true },
-              );
-              if (!response.ok) throw new Error(`tts-${response.status}`);
-              const blob = await response.blob();
-              if (blob.size === 0) throw new Error('tts-empty');
-              return URL.createObjectURL(blob);
+              let lastError: unknown = null;
+              for (let attempt = 0; attempt < 2; attempt += 1) {
+                try {
+                  const response = await api<Response>(
+                    '/hermes/tts',
+                    { method: 'POST', body: JSON.stringify({ text: part.text }) },
+                    { raw: true },
+                  );
+                  if (!response.ok) throw new Error(`tts-${response.status}`);
+                  const blob = await response.blob();
+                  if (blob.size === 0) throw new Error('tts-empty');
+                  const url = URL.createObjectURL(blob);
+                  ttsCacheRef.current.set(part.text, url);
+                  if (ttsCacheRef.current.size > TTS_CACHE_LIMIT) {
+                    const oldestKey = ttsCacheRef.current.keys().next().value;
+                    if (oldestKey && oldestKey !== part.text) {
+                      const oldestUrl = ttsCacheRef.current.get(oldestKey);
+                      ttsCacheRef.current.delete(oldestKey);
+                      if (oldestUrl && oldestUrl !== objectUrlRef.current) URL.revokeObjectURL(oldestUrl);
+                    }
+                  }
+                  return url;
+                } catch (err) {
+                  lastError = err;
+                  if (attempt === 0) await sleep(500);
+                }
+              }
+              throw lastError instanceof Error ? lastError : new Error('tts');
             })();
             // El error se maneja al reproducir el fragmento; esta marca evita
             // que el navegador lo reporte como rechazo no controlado mientras
@@ -386,18 +530,21 @@ export function useHermesVoice() {
             return promise;
           };
 
-          let pending: Promise<string> | null = parts.length > 0 ? fetchPart(parts[0]) : null;
+          let pending: Promise<string> | null = fetchPart(parts[0]);
           pendingUrlRef.current = pending;
+          let played = 0;
+          let failed = 0;
 
           for (let index = 0; index < parts.length; index += 1) {
             if (generation !== generationRef.current) return;
             if (!pending) break;
-            const url = await pending;
-            pendingUrlRef.current = null;
-            if (generation !== generationRef.current) {
-              URL.revokeObjectURL(url);
-              return;
+            let url: string | null = null;
+            try {
+              url = await pending;
+            } catch {
+              failed += 1;
             }
+            pendingUrlRef.current = null;
             // Mientras se reproduce este fragmento, ya se pide el siguiente.
             if (index + 1 < parts.length) {
               pending = fetchPart(parts[index + 1]);
@@ -405,25 +552,56 @@ export function useHermesVoice() {
             } else {
               pending = null;
             }
+            if (!url) continue;
+            if (generation !== generationRef.current) {
+              if (![...ttsCacheRef.current.values()].includes(url)) URL.revokeObjectURL(url);
+              return;
+            }
             objectUrlRef.current = url;
-            const audio = new Audio(url);
+            const audio = audioRef.current ?? new Audio();
             audioRef.current = audio;
+            // Detiene el WAV mudo de activación antes de cargar el audio real:
+            // si su evento «ended» llegara después, cortaría la explicación.
+            audio.pause();
+            audio.currentTime = 0;
+            audio.src = url;
             audio.playbackRate = Math.min(1.4, Math.max(0.6, settings.rate ?? 1));
-            await new Promise<void>((resolve, reject) => {
-              audio.onended = () => resolve();
-              audio.onerror = () => reject(new Error('tts-audio'));
-              audio.onplay = () => {
-                if (started) return;
-                started = true;
-                options.onStart?.();
-              };
-              audio.play().catch(reject);
-            });
+            try {
+              await new Promise<void>((resolve, reject) => {
+                audio.onended = () => resolve();
+                audio.onerror = () => reject(new Error('tts-audio'));
+                audio.onplay = () => {
+                  if (started) return;
+                  started = true;
+                  preparingRef.current = false;
+                  speakingRef.current = true;
+                  setPreparing(false);
+                  setSpeaking(true);
+                  options.onStart?.();
+                };
+                audio.play().catch((err) => {
+                  if ((err as DOMException)?.name === 'NotAllowedError') autoplayBlocked = true;
+                  reject(err);
+                });
+              });
+            } catch {
+              failed += 1;
+              cleanupAudio();
+              if (autoplayBlocked) break;
+              continue;
+            }
+            played += 1;
             cleanupAudio();
             if (generation !== generationRef.current) return;
             if (index < parts.length - 1) await sleep(parts[index].pause);
           }
+
           if (generation !== generationRef.current) return;
+          if (played === 0 && failed > 0) throw new Error('tts-no-audio');
+          audioRef.current = null;
+          preparingRef.current = false;
+          speakingRef.current = false;
+          setPreparing(false);
           setSpeaking(false);
           setPaused(false);
           settings.onEnd?.();
@@ -431,11 +609,20 @@ export function useHermesVoice() {
           if (generation !== generationRef.current) return;
           revokePending();
           cleanupAudio();
+          audioRef.current = null;
+          preparingRef.current = false;
+          speakingRef.current = false;
+          setPreparing(false);
+          setSpeaking(false);
+          setPaused(false);
+          if (autoplayBlocked) {
+            settings.onEnd?.();
+            setError('El navegador bloqueó el audio. Toca «Repetir» para escucharlo.');
+            return;
+          }
           // Si hay una voz oficial configurada, o el usuario pidió no usar
           // otras voces, no se sustituye por la del dispositivo: se informa.
           if (providerConfigured || exactVoiceRef.current || !allowDevice) {
-            setSpeaking(false);
-            setPaused(false);
             settings.onEnd?.();
             setError(
               providerConfigured || exactVoiceRef.current
@@ -449,8 +636,6 @@ export function useHermesVoice() {
           serverBlockedRef.current = true;
           setEngine('browser');
           if (started) {
-            setSpeaking(false);
-            setPaused(false);
             settings.onEnd?.();
             setError('La voz neuronal se interrumpió. Puedes repetir la respuesta con la voz del navegador.');
             return;
@@ -485,11 +670,11 @@ export function useHermesVoice() {
   }, [supported]);
 
   const repeat = useCallback(() => {
-    if (lastTextRef.current) speak(lastTextRef.current, lastOptionsRef.current);
+    if (lastTextRef.current) speak(lastTextRef.current, lastOptionsRef.current, true);
   }, [speak]);
 
   const listen = useCallback(
-    (options: { lang?: string; timeoutMs?: number } = {}) =>
+    (options: { lang?: string; timeoutMs?: number; onInterim?: (text: string) => void } = {}) =>
       new Promise<{ transcript: string; confidence: number | null }>((resolve, reject) => {
         const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
         if (!SR) {
@@ -501,12 +686,31 @@ export function useHermesVoice() {
         recognition.interimResults = true;
         recognition.continuous = false;
         recognition.maxAlternatives = 1;
+        recognitionRef.current = recognition;
 
         let transcript = '';
         let interim = '';
         let confidence: number | null = null;
         let settled = false;
-        const timer = window.setTimeout(() => {
+        let timer = 0;
+
+        const cleanup = () => {
+          window.clearTimeout(timer);
+          if (recognitionRef.current === recognition) recognitionRef.current = null;
+          if (listenCancelRef.current === finishCanceled) listenCancelRef.current = null;
+        };
+
+        // Cancelar no debe rechazar: la clase en vivo necesita distinguir
+        // «el estudiante pulsó Detener» de un error real del micrófono.
+        const finishCanceled = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve({ transcript: '', confidence: null });
+        };
+        listenCancelRef.current = finishCanceled;
+
+        timer = window.setTimeout(() => {
           try {
             recognition.stop();
           } catch {
@@ -526,11 +730,16 @@ export function useHermesVoice() {
               interim += text;
             }
           }
+          options.onInterim?.(`${transcript}${interim}`.replace(/\s+/g, ' ').trim());
         };
         recognition.onerror = (event: any) => {
           if (settled) return;
+          if (recognitionRef.current !== recognition) {
+            finishCanceled();
+            return;
+          }
           settled = true;
-          window.clearTimeout(timer);
+          cleanup();
           const code = String(event?.error ?? '');
           const message =
             code === 'not-allowed' || code === 'service-not-allowed'
@@ -546,8 +755,12 @@ export function useHermesVoice() {
         };
         recognition.onend = () => {
           if (settled) return;
+          if (recognitionRef.current !== recognition) {
+            finishCanceled();
+            return;
+          }
           settled = true;
-          window.clearTimeout(timer);
+          cleanup();
           const finalText = `${transcript}${interim}`.replace(/\s+/g, ' ').trim();
           if (!finalText) {
             reject(new Error('No se escuchó ninguna respuesta. Inténtalo otra vez o escribe.'));
@@ -559,17 +772,31 @@ export function useHermesVoice() {
           recognition.start();
         } catch {
           settled = true;
-          window.clearTimeout(timer);
+          cleanup();
           reject(new Error('No se pudo iniciar el micrófono. Puedes escribir tu respuesta.'));
         }
       }),
     [],
   );
 
+  const cancelListen = useCallback(() => {
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+    listenCancelRef.current?.();
+    listenCancelRef.current = null;
+    if (!recognition) return;
+    try {
+      recognition.abort();
+    } catch {
+      /* ya detenido */
+    }
+  }, []);
+
   return {
     supported,
     voices,
     speaking,
+    preparing,
     paused,
     error,
     engine,
@@ -579,5 +806,6 @@ export function useHermesVoice() {
     resume,
     repeat,
     listen,
+    cancelListen,
   };
 }
