@@ -80,7 +80,7 @@ test('sin claves, XTTS clona la muestra oficial en vez de usar una voz genérica
   assert.match(out.status.reason, /muestra oficial|timbre/i);
 });
 
-test('la muestra WAV para XTTS existe, es PCM y dura lo mismo que el MP3', () => {
+test('la muestra WAV para XTTS existe, es PCM y está limpia sin perder la voz', () => {
   const wavPath = path.resolve(apiRoot, 'src', 'data', 'hermes-voice-sample.wav');
   assert.ok(fs.existsSync(wavPath), 'falta apps/api/src/data/hermes-voice-sample.wav');
   const bytes = fs.readFileSync(wavPath);
@@ -104,7 +104,9 @@ test('la muestra WAV para XTTS existe, es PCM y dura lo mismo que el MP3', () =>
   const seconds = dataBytes / (sampleRate * channels * (bits / 8));
   assert.equal(channels, 1);
   assert.equal(bits, 16);
-  assert.ok(seconds > 14 && seconds < 17, `duración inesperada: ${seconds.toFixed(1)} s`);
+  // El MP3 original dura 15,6 s; al quitar 3 s de silencio inicial y normalizar
+  // quedan unos 12 s de voz. Menos de 10 s indicaría que se recortó de más.
+  assert.ok(seconds > 10 && seconds < 16, `duración inesperada: ${seconds.toFixed(1)} s`);
 });
 
 test('con proveedor pero sin clon todavía no se declara voz exacta', () => {

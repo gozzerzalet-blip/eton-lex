@@ -147,12 +147,13 @@ saltar preguntas.
   Por defecto no se usa otra voz; la voz del dispositivo solo se habilita con una
   casilla expresa.
 - [x] Clon gratuito activo por defecto: XTTS v2 recibe la muestra WAV oficial
-  (`hermes-voice-sample.wav`, PCM mono 24 kHz), la sube una vez a un espacio
-  público de Hugging Face y sintetiza con el timbre del estudiante. No usa voz
-  genérica ni necesita clave. Si el espacio con GPU agota su cuota anónima,
-  Hermes pasa solo a un respaldo de CPU: verificado de punta a punta en local
-  (18,9 s para una frase corta; con GPU son ~4 s). La interfaz distingue
-  `cloned: true` de `exactVoice: true` y avisa que XTTS es aproximado.
+  (`hermes-voice-sample.wav`, PCM mono 24 kHz), recortada sin los 3 s de silencio
+  inicial y normalizada a −16 LUFS, la sube una vez a un espacio público de
+  Hugging Face y sintetiza con el timbre del estudiante. No usa voz genérica ni
+  necesita clave. Si el espacio con GPU agota su cuota anónima, Hermes pasa solo
+  a un respaldo de CPU: verificado de punta a punta en local (18,9 s para una
+  frase corta; con GPU son ~4 s). La interfaz distingue `cloned: true` de
+  `exactVoice: true` y avisa que XTTS es aproximado.
 - [x] Chat, tutoría, exámenes y grupos muestran el aviso `voice.error`: si la voz
   oficial no está activa, el estudiante ve por qué no suena en vez de quedarse
   con una respuesta muda.

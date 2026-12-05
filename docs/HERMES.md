@@ -101,9 +101,10 @@ los campos siguen en la base de datos para no perder datos.
   Hugging Face, sin cuenta ni pago. **Conserva el timbre, pero no es una copia
   idéntica**; la reproducción exacta es la de ElevenLabs.
 - **Dos versiones de la misma muestra**: `hermes-voice-sample.mp3` es el audio
-  oficial que escucha el estudiante; `hermes-voice-sample.wav` es la conversión
-  PCM (mono, 24 kHz) que necesita XTTS. Ambas se generan del mismo MP3 y se
-  versionan juntas. Si falta el WAV, Hermes no sintetiza: no improvisa otra voz.
+  oficial que escucha el estudiante; `hermes-voice-sample.wav` es la referencia
+  PCM (mono, 24 kHz) que recibe XTTS, recortada sin los 3 s de silencio inicial
+  y normalizada a −16 LUFS. Ambas se versionan juntas. Si falta el WAV, Hermes no
+  sintetiza: no improvisa otra voz.
 - **Identidad vocal ligada a la muestra**: al arrancar se calcula la huella
   SHA-256 del MP3 oficial y se guarda junto al `voice_id` de ElevenLabs. Si el
   archivo cambia (nueva grabación), el clon anterior se descarta y se vuelve a

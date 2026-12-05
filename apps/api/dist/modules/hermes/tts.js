@@ -9,8 +9,10 @@
  *
  * La muestra oficial vive en `src/data/hermes-voice-sample.mp3`; su versión WAV
  * (`hermes-voice-sample.wav`) es la que recibe XTTS, porque ese servicio
- * descarga la referencia como WAV. La identidad vocal siempre se deriva del MP3
- * oficial: si cambia, se invalida el clon y la caché de audio.
+ * descarga la referencia como WAV. El WAV se recorta (sin el silencio inicial)
+ * y se normaliza para que el clon se parezca más a la grabación original. La
+ * identidad vocal siempre se deriva del MP3 oficial: si cambia, se invalida el
+ * clon y la caché de audio.
  *
  * Si ningún motor está disponible, `synthesize` devuelve `null` y el frontend
  * decide entre la voz del dispositivo (solo con permiso expreso) o el silencio.
@@ -36,6 +38,21 @@ function sampleSha() {
         if (!fs.existsSync(SAMPLE_PATH))
             return null;
         return crypto.createHash('sha256').update(fs.readFileSync(SAMPLE_PATH)).digest('hex');
+    }
+    catch {
+        return null;
+    }
+}
+/**
+ * Huella del WAV que recibe XTTS. Se calcula aparte del MP3 porque el WAV se
+ * limpia (sin silencio inicial, volumen normalizado): si cambia el archivo de
+ * referencia, la copia subida al espacio debe renovarse.
+ */
+function wavSha() {
+    try {
+        if (!fs.existsSync(SAMPLE_WAV_PATH))
+            return null;
+        return crypto.createHash('sha256').update(fs.readFileSync(SAMPLE_WAV_PATH)).digest('hex');
     }
     catch {
         return null;
@@ -290,7 +307,7 @@ async function xttsFn(space) {
     return state.fnIndex;
 }
 async function uploadXttsReference(space) {
-    const hash = sampleSha();
+    const hash = wavSha();
     if (!hash)
         throw new Error('No se encontró la muestra oficial de voz.');
     const state = xttsState(space);
