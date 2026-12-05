@@ -1,6 +1,6 @@
 # HERMES — Progreso del proyecto
 
-Actualizado: 2026-12-03
+Actualizado: 2026-12-05
 
 ## Estado general
 
@@ -96,6 +96,15 @@ saltar preguntas.
   responder, completar, saltar) y página `/hermes/tutoria`.
 - [x] La corrección con IA tiene límite de 22 s; si falla o se corta, se mide el
   respaldo real de la respuesta en el texto del apartado antes de castigarla.
+- [x] Clase en vivo sin botones por respuesta: Hermes explica, pregunta, abre el
+  micrófono solo, envía la respuesta dictada, corrige y decide si repite,
+  explica de otra forma o avanza. Solo queda «Detener» durante la clase.
+- [x] «Comenzar clase» reinicia la explicación sencilla del apartado actual y
+  «Continuar clase» retoma la etapa guardada; ambos hablan con la misma voz
+  clonada que las preguntas de examen, sin elegir otra voz.
+- [x] Órdenes habladas en frases cortas: «más sencillo», «otro ejemplo»,
+  «repite», «siguiente» y «detente»; una respuesta larga no se confunde con
+  una orden. Cancelar el micrófono al detener ya no se trata como error.
 
 ## ETAPA 5 — Biblioteca y memoria (funcional)
 
@@ -159,8 +168,8 @@ saltar preguntas.
   con una respuesta muda.
 - [x] Muestra medida: 15,6 s, 597 tramas, ~137 kbps, 44,1 kHz. Suficiente para
   clonación instantánea; se documenta que 1–2 minutos dan más estabilidad.
-- [x] CI `47482803213` en verde; `main` y producción actualizados
-  (`assets/index-xWhkBvfX.js`, service worker `eton-lex-v23`).
+- [x] CI en verde; `main` y producción actualizados
+  (`assets/index-C3renFQt.js`, service worker `eton-lex-v24`).
 - [x] App de Android: contenedor nativo en `android/` y flujo
   `.github/workflows/apk.yml`; el APK queda en la release `apk-latest` y como
   artefacto `hermes-apk`. Documentado en `docs/APP.md`.
