@@ -151,8 +151,11 @@ saltar preguntas.
   con una respuesta muda.
 - [x] Muestra medida: 15,6 s, 597 tramas, ~137 kbps, 44,1 kHz. Suficiente para
   clonación instantánea; se documenta que 1–2 minutos dan más estabilidad.
-- [x] CI `47412784165` en verde; `main` y producción actualizados
+- [x] CI `47480846870` en verde; `main` y producción actualizados
   (`assets/index-D6fzVgGG.js`, service worker `eton-lex-v21`).
+- [x] App de Android: contenedor nativo en `android/` y flujo
+  `.github/workflows/apk.yml`; el APK queda en la release `apk-latest` y como
+  artefacto `hermes-apk`. Documentado en `docs/APP.md`.
 
 ## Siguiente tarea
 
