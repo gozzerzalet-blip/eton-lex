@@ -32,12 +32,15 @@ export type HermesProfile = {
 
 export type HermesVoiceStatus = {
   configured: boolean;
-  provider: 'elevenlabs' | 'openai' | 'none';
+  provider: 'elevenlabs' | 'openai' | 'xtts' | 'none';
   engine: 'neural' | 'browser';
+  technique: 'instant-clone' | 'zero-shot-clone' | 'generic-voice' | 'none';
+  providerLabel: string;
   model: string;
   maxChars: number;
   cloned: boolean;
   exactVoice: boolean;
+  approximate: boolean;
   referenceHash: string | null;
   referenceBytes: number;
   sampleAvailable: boolean;

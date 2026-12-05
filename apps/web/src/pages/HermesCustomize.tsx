@@ -78,6 +78,8 @@ export default function HermesCustomize() {
   );
   const recommendedVoice = useMemo(() => pickSpanishMaleVoice(voice.voices), [voice.voices]);
   const exactVoice = voiceStatus.data?.exactVoice ?? false;
+  const voiceProvider = voiceStatus.data?.provider ?? 'none';
+  const isApproximateClone = voiceProvider === 'xtts' && (voiceStatus.data?.cloned ?? false);
 
   const toggleDeviceVoice = (checked: boolean) => {
     setAllowDeviceVoice(checked);
@@ -242,22 +244,29 @@ export default function HermesCustomize() {
             <p className="mt-1 text-[12px] leading-relaxed text-fg/45">
               {exactVoice
                 ? 'La muestra de voz que enviaste está clonada en el servidor: Hermes la usa en el chat, la tutoría, los exámenes y los grupos.'
-                : voice.engine === 'neural'
-                  ? 'Hay una voz neuronal activa en el servidor, pero no es un clon de tu muestra. Todos los modos usan esa misma voz.'
-                  : 'Hermes no usará otra voz. Mientras tu voz oficial no esté clonada, las respuestas se leen en pantalla y puedes escuchar tu muestra original.'}
+                : isApproximateClone
+                  ? 'Hermes habla con un clon de tu muestra oficial, generado al instante con XTTS. Conserva tu timbre, pero no es una copia idéntica. Lo usa en el chat, la tutoría, los exámenes y los grupos.'
+                  : voice.engine === 'neural'
+                    ? 'Hay una voz neuronal activa en el servidor, pero no es un clon de tu muestra. Todos los modos usan esa misma voz.'
+                    : 'Hermes no usará otra voz. Mientras tu voz oficial no esté clonada, las respuestas se leen en pantalla y puedes escuchar tu muestra original.'}
             </p>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              <Badge tone={exactVoice ? 'success' : voice.engine === 'neural' ? 'neutral' : 'neutral'}>
+              <Badge tone={exactVoice ? 'success' : isApproximateClone || voice.engine === 'neural' ? 'neutral' : 'neutral'}>
                 {exactVoice
                   ? 'Tu voz oficial activa'
-                  : voice.engine === 'neural'
-                    ? 'Voz neuronal (sin clonar)'
-                    : voice.engine === 'checking'
-                      ? 'Comprobando voz…'
-                      : allowDeviceVoice
-                        ? 'Voz del dispositivo (permitida)'
-                        : 'Solo tu voz oficial (pendiente)'}
+                  : isApproximateClone
+                    ? 'Clon de tu muestra (aproximado)'
+                    : voice.engine === 'neural'
+                      ? 'Voz neuronal (sin clonar)'
+                      : voice.engine === 'checking'
+                        ? 'Comprobando voz…'
+                        : allowDeviceVoice
+                          ? 'Voz del dispositivo (permitida)'
+                          : 'Solo tu voz oficial (pendiente)'}
               </Badge>
+              {voiceStatus.data?.providerLabel && (
+                <Badge tone="neutral">{voiceStatus.data.providerLabel}</Badge>
+              )}
               {voice.engine !== 'neural' && recommendedVoice && (
                 <Badge tone="neutral">Recomendada: {recommendedVoice.name}</Badge>
               )}
@@ -347,13 +356,11 @@ export default function HermesCustomize() {
             </div>
             {!exactVoice && (
               <div className="mt-3 rounded-xl border border-amber-500/25 bg-amber-500/[.05] px-3 py-2 text-[11px] leading-relaxed text-fg/60">
-                <p>{voiceStatus.data?.reason ?? 'Comprobando si la muestra puede clonarse en el servidor…'}</p>
+                <p>{voiceStatus.data?.reason ?? 'Comprobando cómo puede hablar Hermes…'}</p>
                 <p className="mt-1.5">
-                  Para que Hermes suene exactamente como tu MP3 hace falta un proveedor autorizado de
-                  clonación. El servidor ya está preparado con{' '}
-                  <code className="rounded bg-fg/[.06] px-1 py-0.5">ELEVENLABS_API_KEY</code>; sin esa clave
-                  no se simula la voz ni se dice que la muestra está activa. Hermes no pondrá otra voz:
-                  si la necesitas mientras tanto, activa la casilla de voz del dispositivo.
+                  {isApproximateClone
+                    ? 'Este clon gratuito conserva tu timbre, pero no reproduce tu voz con exactitud. Para la copia exacta, el servidor ya está preparado con ELEVENLABS_API_KEY; sin esa clave no se simula nada ni se dice que sea idéntica. Hermes nunca pondrá otra voz: si el clon gratuito falla, la respuesta queda en pantalla.'
+                    : 'Para que Hermes suene exactamente como tu MP3 hace falta un proveedor autorizado de clonación. El servidor ya está preparado con ELEVENLABS_API_KEY; sin esa clave no se simula la voz ni se dice que la muestra está activa. Hermes no pondrá otra voz: si la necesitas mientras tanto, activa la casilla de voz del dispositivo.'}
                 </p>
               </div>
             )}

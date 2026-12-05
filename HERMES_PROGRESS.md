@@ -143,27 +143,38 @@ saltar preguntas.
 - [x] Respuestas repetidas aceleradas con caché de 10 minutos y contexto más
   corto: la misma pregunta pasó de 3,34 s a 0,33 s en la prueba local.
 - [x] Estado de voz verificado en `/hermes/personalizar`: muestra la huella y el
-  tamaño reales, permite escuchar el MP3 oficial y explica que la clonación
-  sigue pendiente de una clave. Por defecto no se usa otra voz; la voz del
-  dispositivo solo se habilita con una casilla expresa.
+  tamaño reales, permite escuchar el MP3 oficial y explica qué clon está activo.
+  Por defecto no se usa otra voz; la voz del dispositivo solo se habilita con una
+  casilla expresa.
+- [x] Clon gratuito activo por defecto: XTTS v2 recibe la muestra WAV oficial
+  (`hermes-voice-sample.wav`, PCM mono 24 kHz), la sube una vez a un espacio
+  público de Hugging Face y sintetiza con el timbre del estudiante. No usa voz
+  genérica ni necesita clave. Si el espacio con GPU agota su cuota anónima,
+  Hermes pasa solo a un respaldo de CPU: verificado de punta a punta en local
+  (18,9 s para una frase corta; con GPU son ~4 s). La interfaz distingue
+  `cloned: true` de `exactVoice: true` y avisa que XTTS es aproximado.
 - [x] Chat, tutoría, exámenes y grupos muestran el aviso `voice.error`: si la voz
   oficial no está activa, el estudiante ve por qué no suena en vez de quedarse
   con una respuesta muda.
 - [x] Muestra medida: 15,6 s, 597 tramas, ~137 kbps, 44,1 kHz. Suficiente para
   clonación instantánea; se documenta que 1–2 minutos dan más estabilidad.
-- [x] CI `47480846870` en verde; `main` y producción actualizados
-  (`assets/index-D6fzVgGG.js`, service worker `eton-lex-v22`).
+- [x] CI `47482803213` en verde; `main` y producción actualizados
+  (`assets/index-xWhkBvfX.js`, service worker `eton-lex-v23`).
 - [x] App de Android: contenedor nativo en `android/` y flujo
   `.github/workflows/apk.yml`; el APK queda en la release `apk-latest` y como
   artefacto `hermes-apk`. Documentado en `docs/APP.md`.
 - [x] Errores de consola corregidos: los dos scripts inline de `index.html` se
   movieron a `/boot.js` para cumplir `script-src 'self'`; el botón de la página
-  sin conexión ya no usa `onclick` inline. Service worker `eton-lex-v22`.
+  sin conexión ya no usa `onclick` inline. Service worker `eton-lex-v23`.
 
 ## Siguiente tarea
 
-**Única acción pendiente para oír tu voz exacta**: crear una clave de ElevenLabs
-y cargarla en Suga → servicio `eton-lex` → **Env Vars**:
+**La voz ya suena con tu timbre sin pagar nada**, mediante XTTS. Es un clon
+aproximado: conserva el timbre, no la copia exacta, y la velocidad depende de la
+cuota gratuita (GPU ~4 s por frase; respaldo CPU ~19 s).
+
+Para la reproducción **exacta y rápida**, crear una clave de ElevenLabs y
+cargarla en Suga → servicio `eton-lex` → **Env Vars**:
 
 ```bash
 HERMES_TTS_PROVIDER=elevenlabs
@@ -174,9 +185,9 @@ Al reiniciar, la primera síntesis clona la muestra y `GET /api/hermes/tts/statu
 debe devolver `exactVoice: true`. Después hay que probar el mismo texto en chat,
 tutoría, exámenes y grupos.
 
-La clonación exacta del MP3 sigue pendiente de esa clave. Mientras no exista, la
-interfaz lo dice con claridad, permite escuchar la muestra original y no pone
-otra voz (la del dispositivo requiere permiso expreso); no se simula la voz.
+Para mejorar la velocidad sin pagar, un token gratuito de Hugging Face en
+`HERMES_HF_TOKEN` sube la cuota de GPU de ZeroGPU. Sin token, el respaldo de CPU
+funciona pero es lento; nunca se sustituye por otra voz.
 
 Falta también verificar la instalación PWA en iPhone/Android/escritorio y probar
 la reproducción en un teléfono real.
@@ -184,25 +195,27 @@ la reproducción en un teléfono real.
 ### Archivos tocados en esta iteración
 
 - `apps/api/src/data/hermes-voice-sample.mp3` (grabación oficial del usuario)
+- `apps/api/src/data/hermes-voice-sample.wav` (PCM mono 24 kHz para XTTS)
+- `apps/api/src/modules/hermes/tts.ts` (XTTS con GPU y respaldo CPU, ElevenLabs,
+  identidad ligada a la muestra y caché)
+- `apps/api/src/config.ts` (XTTS por defecto, espacios y token opcional)
 - `apps/web/src/lib/hermesVoice.ts` (voz única y recordada en el equipo)
 - `apps/web/src/lib/useHermesVoice.ts` (espera el estado antes de decidir motor;
   nunca sustituye una voz clonada)
 - `apps/web/src/pages/HermesChat.tsx` (respuesta por streaming, sin esperar el
   texto completo)
 - `apps/web/src/pages/HermesTutor.tsx` (tutoría por cuatro etapas)
-- `apps/web/src/pages/HermesCustomize.tsx` (estado honesto de la muestra)
+- `apps/web/src/pages/HermesCustomize.tsx` (estado honesto del clon)
 - `apps/web/src/lib/hermes.ts` (tipos de etapas y estado de voz)
 - `apps/api/src/modules/hermes/tutor.ts` (máquina de etapas y corrección robusta)
 - `apps/api/src/modules/hermes/tutor.routes.ts` (`step`, `complete`)
 - `apps/api/src/modules/hermes/questions.ts` (evaluación semántica, preguntas
   variadas y respuesta por partes)
-- `apps/api/src/modules/hermes/tts.ts` (huella de la muestra, clon invalidable,
-  estado exacto y caché ligada a la identidad vocal)
 - `apps/api/src/modules/hermes/hermes.routes.ts` (`/chat/stream`, `/tts/sample`)
 - `apps/api/src/tests/voice-identity.test.ts` (integridad y honestidad de la voz)
 - `apps/api/src/db/schema.sql` y `db/index.ts` (columnas de etapa y migración)
-- `docs/HERMES.md`, `HERMES_PROGRESS.md`
-- `apps/web/public/sw.js` (caché v21)
+- `docs/HERMES.md`, `docs/APP.md`, `HERMES_PROGRESS.md`
+- `apps/web/public/sw.js` (caché v23)
 
 ### Archivos de la iteración anterior
 

@@ -141,7 +141,7 @@ export type SpeakOptions = {
 const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
 const OFFICIAL_VOICE_PENDING =
-  'Tu voz oficial todavía no está activada. No se usará otra voz. Añade ELEVENLABS_API_KEY en el servidor o permite la voz del dispositivo en Personalizar → Voz.';
+  'Tu voz oficial todavía no está activada y no se usará otra voz. El servidor no tiene un motor de clonación disponible; revisa la conexión o habilita la voz del dispositivo en Personalizar → Voz.';
 
 export function useHermesVoice() {
   const [supported] = useState(isSpeechSynthesisSupported);
@@ -361,7 +361,10 @@ export function useHermesVoice() {
           }
           if (generation !== generationRef.current) return;
 
-          const parts = splitForSpeech(text, 360);
+          // 240 caracteres: el primer audio llega pronto y cada fragmento dura
+          // lo suficiente para que la síntesis del siguiente no deje silencios,
+          // incluso con el respaldo de CPU del clon gratuito.
+          const parts = splitForSpeech(text, 240);
           // Se sintetiza el siguiente fragmento mientras suena el actual. Así
           // no hay silencios entre frases por esperar a la red.
           const fetchPart = (part: SpeechChunk): Promise<string> => {
@@ -436,7 +439,7 @@ export function useHermesVoice() {
             settings.onEnd?.();
             setError(
               providerConfigured || exactVoiceRef.current
-                ? 'La voz oficial de Hermes no está disponible en este momento. No se cambia a otra voz. Revisa la conexión o la clave del proveedor y vuelve a intentarlo.'
+                ? 'La voz oficial de Hermes no está disponible en este momento. No se cambia a otra voz. Revisa la conexión con el servicio de clonación y vuelve a intentarlo.'
                 : OFFICIAL_VOICE_PENDING,
             );
             return;

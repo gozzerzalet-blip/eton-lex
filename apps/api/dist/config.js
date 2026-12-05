@@ -47,19 +47,28 @@ const activeFallback = useFallbackAsPrimary
     : fallbackSeed;
 /**
  * Voz neuronal: ElevenLabs permite clonar la muestra que envió el usuario;
- * OpenAI ofrece una voz masculina natural sin clonación. Si no hay clave, el
- * navegador sigue siendo el motor de voz (no se simula audio).
+ * OpenAI ofrece una voz masculina natural sin clonación; XTTS clona la muestra
+ * al instante en un espacio público de Hugging Face, sin clave ni pago.
+ *
+ * Si no hay ninguna clave, XTTS es el motor por defecto: Hermes habla con un
+ * clon de la muestra oficial, nunca con una voz genérica. `HERMES_TTS_PROVIDER`
+ * sigue mandando: `none` deja el motor apagado y `elevenlabs`/`openai` usan su
+ * clave cuando existe.
  */
 const requestedTtsProvider = cleanProvider(process.env.HERMES_TTS_PROVIDER);
 const resolvedTtsProvider = requestedTtsProvider === 'elevenlabs'
     ? (process.env.ELEVENLABS_API_KEY ? 'elevenlabs' : 'none')
     : requestedTtsProvider === 'openai'
         ? (process.env.OPENAI_TTS_API_KEY || process.env.OPENAI_API_KEY ? 'openai' : 'none')
-        : process.env.ELEVENLABS_API_KEY
-            ? 'elevenlabs'
-            : process.env.OPENAI_TTS_API_KEY || process.env.OPENAI_API_KEY
-                ? 'openai'
-                : 'none';
+        : requestedTtsProvider === 'xtts'
+            ? 'xtts'
+            : requestedTtsProvider === 'none'
+                ? 'none'
+                : process.env.ELEVENLABS_API_KEY
+                    ? 'elevenlabs'
+                    : process.env.OPENAI_TTS_API_KEY || process.env.OPENAI_API_KEY
+                        ? 'openai'
+                        : 'xtts';
 /**
  * Un rol de modelo puede apuntar a un proveedor distinto del principal. Si no
  * se configura, el rol usa el modelo principal: nunca se anuncia un modelo que
@@ -161,8 +170,8 @@ export const config = {
             vision: roleConfig('AI_VISION'),
         },
     },
-    // Voz neuronal opcional de Hermes. Sin clave se usa la voz del navegador,
-    // que funciona sin costo; con clave, el backend entrega audio natural.
+    // Voz neuronal de Hermes. ElevenLabs y XTTS clonan la muestra oficial;
+    // OpenAI solo aporta una voz natural. Sin claves, XTTS es el motor gratuito.
     voice: {
         provider: resolvedTtsProvider,
         elevenLabsKey: process.env.ELEVENLABS_API_KEY ?? '',
@@ -171,12 +180,19 @@ export const config = {
         openaiKey: process.env.OPENAI_TTS_API_KEY || process.env.OPENAI_API_KEY || '',
         openaiModel: process.env.OPENAI_TTS_MODEL ?? 'gpt-4o-mini-tts',
         openaiVoice: process.env.OPENAI_TTS_VOICE ?? 'onyx',
+        xttsSpace: process.env.HERMES_XTTS_SPACE?.trim() ||
+            'https://hasanbasbunar-voice-cloning-xtts-v2.hf.space',
+        xttsFallbackSpace: process.env.HERMES_XTTS_FALLBACK_SPACE?.trim() ||
+            'https://jymnils-voice-cloning-xtts-v2.hf.space',
+        hfToken: process.env.HERMES_HF_TOKEN?.trim() || '',
         get configured() {
             if (resolvedTtsProvider === 'elevenlabs')
                 return Boolean(process.env.ELEVENLABS_API_KEY);
             if (resolvedTtsProvider === 'openai') {
                 return Boolean(process.env.OPENAI_TTS_API_KEY || process.env.OPENAI_API_KEY);
             }
+            if (resolvedTtsProvider === 'xtts')
+                return true;
             return false;
         },
     },

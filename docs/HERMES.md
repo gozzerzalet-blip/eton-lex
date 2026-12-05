@@ -36,9 +36,10 @@ Todas las rutas requieren sesión (`Authorization: Bearer …`).
 - `POST /chat/stream` — la misma respuesta por SSE (`delta`, `done`, `error`)
   para que el estudiante empiece a leer mientras el modelo escribe.
 - `GET /chat/history`, `GET /progress`.
-- `GET /tts/status` — estado real de la voz: `exactVoice` solo es verdadero si
-  el proveedor configurado ya clonó la muestra vigente; incluye `referenceHash`
-  y `referenceBytes` para comprobar que la identidad vocal corresponde al audio
+- `GET /tts/status` — estado real de la voz: `exactVoice` solo es verdadero con
+  ElevenLabs; `cloned` indica que la muestra oficial se usa (XTTS o ElevenLabs)
+  y `approximate` marca el clon gratuito. Incluye `referenceHash` y
+  `referenceBytes` para comprobar que la identidad vocal corresponde al audio
   oficial.
 - `GET /tts/sample` — devuelve la muestra original para compararla.
 - `POST /tts` — audio natural del texto; responde 503 si no hay proveedor. Por
@@ -94,16 +95,20 @@ los campos siguen en la base de datos para no perder datos.
 
 ## Voz
 
-- **Motor neuronal opcional** (backend): ElevenLabs u OpenAI. Si existe clave,
-  el navegador recibe audio MP3 ya sintetizado y nunca ve la credencial. Con
-  ElevenLabs, la primera síntesis clona la muestra
-  `apps/api/src/data/hermes-voice-sample.mp3` y guarda el `voice_id` en
-  `schema_meta`.
+- **Tres motores reales** (backend): XTTS v2, ElevenLabs u OpenAI. El navegador
+  recibe audio MP3 ya sintetizado y nunca ve credenciales. Sin claves, XTTS es
+  el motor por defecto y clona la muestra oficial en un espacio público de
+  Hugging Face, sin cuenta ni pago. **Conserva el timbre, pero no es una copia
+  idéntica**; la reproducción exacta es la de ElevenLabs.
+- **Dos versiones de la misma muestra**: `hermes-voice-sample.mp3` es el audio
+  oficial que escucha el estudiante; `hermes-voice-sample.wav` es la conversión
+  PCM (mono, 24 kHz) que necesita XTTS. Ambas se generan del mismo MP3 y se
+  versionan juntas. Si falta el WAV, Hermes no sintetiza: no improvisa otra voz.
 - **Identidad vocal ligada a la muestra**: al arrancar se calcula la huella
-  SHA-256 del MP3 oficial y se guarda junto al `voice_id`. Si el archivo cambia
-  (nueva grabación), el clon anterior se descarta y se vuelve a crear desde el
-  audio vigente. El modelo de IA no interviene en esta decisión: la voz es
-  independiente del proveedor conversacional.
+  SHA-256 del MP3 oficial y se guarda junto al `voice_id` de ElevenLabs. Si el
+  archivo cambia (nueva grabación), el clon anterior se descarta y se vuelve a
+  crear desde el audio vigente. El modelo de IA no interviene en esta decisión:
+  la voz es independiente del proveedor conversacional.
 - **Duración de la muestra**: el MP3 oficial dura unos **15,6 s** (597 tramas,
   ~137 kbps, 44,1 kHz). Alcanza para *Instant Voice Cloning*, aunque el proveedor
   recomienda 1–2 minutos para un parecido más estable. Si se reemplaza por una
@@ -115,32 +120,55 @@ los campos siguen en la base de datos para no perder datos.
   los grupos usan exactamente la misma voz y los mismos ajustes. Se priorizan
   voces neuronales/online masculinas en español; el texto se divide en
   fragmentos con pausas naturales.
-- **Sin sustitución silenciosa**: si hay una voz oficial clonada configurada y
-  el proveedor falla, la interfaz muestra el error y conserva la identidad; no
-  cambia a la voz del dispositivo. La voz del navegador solo se usa cuando
-  `GET /tts/status` indica que no hay proveedor de clonación.
+- **Sin sustitución silenciosa**: si hay un motor de clonación configurado y
+  falla, la interfaz muestra el error y conserva la identidad; no cambia a la
+  voz del dispositivo. La voz del navegador solo se usa cuando
+  `GET /tts/status` indica que no hay ningún proveedor.
 - **Solo tu voz oficial (por defecto)**: si aún no hay clon, Hermes no pone otra
   voz: las respuestas se leen en pantalla y se puede escuchar la muestra. En
   Personalizar → Voz existe una casilla para permitir expresamente la voz del
   dispositivo mientras se activa la clonación.
-- **Tono alegre**: la síntesis usa un estilo expresivo (`style: 0.5`,
-  `stability: 0.35`) y los prompts piden un tono cálido, cercano y optimista,
-  sin exagerar ni sonar infantil.
+- **Tono alegre**: XTTS usa `temperature: 0.7`; ElevenLabs usa un estilo
+  expresivo (`style: 0.5`, `stability: 0.35`). Los prompts piden un tono cálido,
+  cercano y optimista, sin exagerar ni sonar infantil.
 - **Sin silencios entre frases**: mientras suena un fragmento, el navegador ya
   está sintetizando el siguiente. Si se detiene o repite la respuesta, el audio
   pendiente se descarta para no dejar blobs huérfanos en memoria.
-- **Honestidad sobre la muestra**: `GET /tts/status` devuelve `exactVoice: false`
-  mientras no haya un clon real de la muestra vigente. La interfaz explica
-  entonces que la voz oficial sigue pendiente y permite escuchar la muestra
-  original; nunca afirma que el MP3 ya está siendo usado.
+- **Honestidad sobre la muestra**: `GET /tts/status` devuelve `exactVoice: true`
+  solo con ElevenLabs. Con XTTS devuelve `cloned: true` y
+  `approximate: true`: usa la muestra oficial, pero no afirma que sea idéntica.
+  La interfaz explica la diferencia y permite escuchar el MP3 original.
 - **Reconocimiento**: `SpeechRecognition`/`webkitSpeechRecognition`. La
   transcripción se muestra para revisión antes de enviarla. Si el audio no se
   entiende, el intento no se registra y se pide repetir.
 - Navegadores sin estas APIs muestran un aviso y permiten escribir la respuesta.
 
+### Cómo se usa la muestra oficial
+
+1. **XTTS (por defecto, gratis)**: en la primera síntesis se sube
+   `hermes-voice-sample.wav` al espacio público `HERMES_XTTS_SPACE` y se llama
+   al mismo evento que su botón *Generate Audio*. El servicio devuelve un MP3
+   clonado por frase. La referencia se reutiliza; si el espacio se reinicia, se
+   vuelve a subir automáticamente. El espacio con GPU (ZeroGPU) responde en
+   segundos, pero su cuota anónima es limitada; cuando se agota, Hermes usa
+   `HERMES_XTTS_FALLBACK_SPACE`, un espacio de CPU sin cuota que tarda más (unos
+   18 s por frase corta). Un `HERMES_HF_TOKEN` gratuito sube la cuota de GPU.
+   Es una dependencia externa gratuita: puede tener cola o dejar de estar
+   disponible. En ese caso Hermes informa y no cambia de voz. Al usar XTTS, la
+   muestra WAV se envía a ese espacio público de Hugging Face; si prefieres no
+   compartirla con terceros, usa `HERMES_TTS_PROVIDER=elevenlabs` (tu cuenta) o
+   `none` (solo lectura en pantalla).
+2. **ElevenLabs (voz exacta, de pago)**: con `ELEVENLABS_API_KEY` y
+   `HERMES_TTS_PROVIDER=elevenlabs`, la primera reproducción envía el MP3 a
+   ElevenLabs, crea la voz y guarda su `voice_id` en `schema_meta` junto a la
+   huella del audio.
+3. **OpenAI (sin clonación)**: `HERMES_TTS_PROVIDER=openai` usa una voz natural
+   genérica. No se anuncia como la voz del estudiante.
+
 ### Activar la voz exacta del usuario
 
-El servidor ya está preparado, pero la clonación necesita una cuenta externa:
+XTTS ya funciona sin configurar nada, pero es una aproximación. Para la copia
+exacta:
 
 1. Crear una cuenta en ElevenLabs. El plan más barato que incluye *Instant Voice
    Cloning* suele ser **Starter** (aproximadamente **US$ 6 al mes**); el plan
@@ -152,7 +180,6 @@ El servidor ya está preparado, pero la clonación necesita una cuenta externa:
    `hermes-voice-sample.mp3` a ElevenLabs, crea la voz y guarda su `voice_id`
    junto a la huella del audio.
 4. Comprobar `GET /api/hermes/tts/status`: debe devolver `exactVoice: true`.
-   La interfaz dejará de mostrar el aviso de voz del dispositivo.
 
 Sin los pasos 1–2 no es posible reproducir la voz exacta en el servidor: el
 contenedor de producción (0.1 vCPU, 256 MiB) no puede ejecutar modelos locales
@@ -160,11 +187,15 @@ de clonación. La aplicación nunca finge que la muestra está activa.
 
 ## Variables relevantes
 
-- `HERMES_TTS_PROVIDER` — `elevenlabs`, `openai` o vacío (detección automática).
+- `HERMES_TTS_PROVIDER` — `xtts` (por defecto), `elevenlabs`, `openai` o `none`.
+- `HERMES_XTTS_SPACE` — espacio de Hugging Face usado por el clon gratuito.
+- `HERMES_XTTS_FALLBACK_SPACE` — respaldo de CPU cuando se agota la cuota de GPU.
+- `HERMES_HF_TOKEN` — token gratuito de Hugging Face (opcional) para más cuota.
 - `ELEVENLABS_API_KEY` — clave de ElevenLabs; nunca se envía al frontend.
 - `HERMES_VOICE_ID` — voz ya creada en ElevenLabs (opcional).
 - `HERMES_TTS_MODEL` — por defecto `eleven_multilingual_v2`.
 - `OPENAI_TTS_API_KEY`, `OPENAI_TTS_MODEL`, `OPENAI_TTS_VOICE` — alternativa OpenAI.
-- Sin estas variables, Hermes funciona con la voz del navegador. El proveedor
-  de IA conversacional sigue usando `AI_PROVIDER`, `AI_MODEL`, etc. El límite de
-  subida existente es de 10 MB por archivo.
+- Sin claves, Hermes usa XTTS con la muestra oficial; `HERMES_TTS_PROVIDER=none`
+  apaga la voz neuronal y deja solo lectura en pantalla (o voz del dispositivo
+  con permiso expreso). El proveedor de IA conversacional sigue usando
+  `AI_PROVIDER`, `AI_MODEL`, etc. El límite de subida es de 10 MB por archivo.

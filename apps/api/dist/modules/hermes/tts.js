@@ -1,14 +1,20 @@
 /**
- * Voz neuronal opcional de Hermes.
+ * Voz de Hermes.
  *
- * Sin claves externas, Hermes usa la voz del navegador (Web Speech API): es
- * real, gratuita y funciona en el dispositivo. Si se configura ElevenLabs u
- * OpenAI, el backend entrega audio natural y el frontend lo reproduce.
+ * Tres motores reales, sin audio pregrabado ni voz simulada:
+ * 1. XTTS v2 en un espacio público de Hugging Face: clona la muestra oficial
+ *    al instante, sin clave ni pago. Es el motor por defecto.
+ * 2. ElevenLabs: clonación instantánea de mayor calidad (requiere clave).
+ * 3. OpenAI: voz natural, pero NO es un clon de la muestra.
  *
- * ElevenLabs puede clonar la muestra que envió el usuario
- * (`src/data/hermes-voice-sample.mp3`): la primera vez crea la voz y guarda su
- * identificador en `schema_meta`; después solo sintetiza texto. La clave nunca
- * llega al navegador.
+ * La muestra oficial vive en `src/data/hermes-voice-sample.mp3`; su versión WAV
+ * (`hermes-voice-sample.wav`) es la que recibe XTTS, porque ese servicio
+ * descarga la referencia como WAV. La identidad vocal siempre se deriva del MP3
+ * oficial: si cambia, se invalida el clon y la caché de audio.
+ *
+ * Si ningún motor está disponible, `synthesize` devuelve `null` y el frontend
+ * decide entre la voz del dispositivo (solo con permiso expreso) o el silencio.
+ * Nunca se devuelve otra voz como si fuera la del estudiante.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,6 +24,7 @@ import { config } from '../../config.js';
 import { db } from '../../db/index.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SAMPLE_PATH = path.resolve(__dirname, '../../data/hermes-voice-sample.mp3');
+const SAMPLE_WAV_PATH = path.resolve(__dirname, '../../data/hermes-voice-sample.wav');
 const VOICE_META_KEY = 'hermes_tts_voice_id';
 const SAMPLE_META_KEY = 'hermes_tts_sample_sha';
 const MAX_CHARS = 1200;
@@ -70,32 +77,53 @@ function syncReference() {
 }
 export function ttsStatus() {
     const reference = syncReference();
-    const configured = config.voice.configured;
     const provider = config.voice.provider;
+    const configured = config.voice.configured;
     const voiceId = config.voice.voiceId || storedVoiceId();
-    const cloned = Boolean(configured && voiceId);
-    // Solo es "voz exacta" cuando el proveedor configurado clona la muestra y ya
-    // existe un clon creado a partir de la huella actual del audio oficial.
+    const wavAvailable = fs.existsSync(SAMPLE_WAV_PATH);
+    // XTTS no guarda un identificador: clona al instante desde la muestra WAV.
+    const cloned = provider === 'xtts' ? configured && wavAvailable : Boolean(configured && voiceId);
+    // Solo ElevenLabs reproduce la voz oficial con fidelidad de clon. XTTS usa
+    // tu timbre, pero es una aproximación: no se anuncia como "voz exacta".
     const exactVoice = Boolean(configured && provider === 'elevenlabs' && voiceId);
     return {
         configured,
         provider,
         engine: configured ? 'neural' : 'browser',
-        model: config.voice.model,
+        technique: provider === 'xtts'
+            ? 'zero-shot-clone'
+            : provider === 'elevenlabs'
+                ? 'instant-clone'
+                : provider === 'openai'
+                    ? 'generic-voice'
+                    : 'none',
+        providerLabel: provider === 'xtts'
+            ? 'XTTS v2 (clon gratuito)'
+            : provider === 'elevenlabs'
+                ? 'ElevenLabs'
+                : provider === 'openai'
+                    ? 'OpenAI'
+                    : 'Sin proveedor',
+        model: provider === 'xtts' ? 'xtts-v2' : config.voice.model,
         maxChars: MAX_CHARS,
         cloned,
         exactVoice,
+        approximate: Boolean(configured && provider === 'xtts'),
         referenceHash: reference,
         referenceBytes: fs.existsSync(SAMPLE_PATH) ? fs.statSync(SAMPLE_PATH).size : 0,
         sampleAvailable: fs.existsSync(SAMPLE_PATH),
         sampleUrl: '/api/hermes/tts/sample',
-        reason: configured
-            ? exactVoice
-                ? 'La muestra de voz oficial está clonada en el proveedor y se usa en todos los modos.'
-                : provider === 'elevenlabs'
-                    ? 'El proveedor de clonación está configurado. La voz se creará desde la muestra oficial en la primera reproducción.'
-                    : 'Hay una voz neuronal activa, pero no es un clon de la muestra oficial.'
-            : 'No hay proveedor de clonación configurado. La muestra oficial no se está usando. Por defecto Hermes no reproduce otra voz; el estudiante puede habilitar la voz del dispositivo en Personalizar → Voz.',
+        reason: !configured
+            ? 'No hay proveedor de voz configurado. La muestra oficial no se está usando. Por defecto Hermes no reproduce otra voz; el estudiante puede habilitar la voz del dispositivo en Personalizar → Voz.'
+            : exactVoice
+                ? 'La muestra de voz oficial está clonada en ElevenLabs y se usa en todos los modos.'
+                : provider === 'xtts'
+                    ? wavAvailable
+                        ? 'Hermes habla con un clon de tu muestra oficial generado con XTTS. Conserva tu timbre, pero no es una copia idéntica. Con GPU responde en segundos; si la cuota gratuita se agota, usa un respaldo de CPU más lento. Para la reproducción exacta y rápida hace falta ElevenLabs.'
+                        : 'XTTS está configurado, pero falta la versión WAV de la muestra oficial; no se generará otra voz.'
+                    : provider === 'elevenlabs'
+                        ? 'El proveedor de clonación está configurado. La voz se creará desde la muestra oficial en la primera reproducción.'
+                        : 'Hay una voz neuronal activa, pero no es un clon de la muestra oficial.',
     };
 }
 /** Devuelve la muestra original para que el estudiante pueda compararla. */
@@ -186,6 +214,246 @@ async function elevenLabs(text) {
     }
     return { audio: Buffer.from(await response.arrayBuffer()), mime: 'audio/mpeg' };
 }
+const XTTS_CONCURRENCY = 2;
+const xttsStates = new Map();
+const xttsBlockedUntil = new Map();
+let xttsActive = 0;
+const xttsQueue = [];
+function xttsBase(space) {
+    return space.replace(/\/+$/, '');
+}
+function xttsState(space) {
+    let state = xttsStates.get(space);
+    if (!state) {
+        state = { reference: null, upload: null, fnIndex: null };
+        xttsStates.set(space, state);
+    }
+    return state;
+}
+/** Cabeceras de Hugging Face: el token (si existe) sube la cuota de ZeroGPU. */
+function xttsHeaders(extra = {}) {
+    const headers = { ...extra };
+    if (config.voice.hfToken) {
+        headers.authorization = `Bearer ${config.voice.hfToken}`;
+        headers['x-ip-token'] = config.voice.hfToken;
+    }
+    return headers;
+}
+/** Limita las síntesis simultáneas para no saturar la cola gratuita. */
+async function xttsSlot(work) {
+    if (xttsActive >= XTTS_CONCURRENCY) {
+        await new Promise((resolve) => xttsQueue.push(resolve));
+    }
+    xttsActive += 1;
+    try {
+        return await work();
+    }
+    finally {
+        xttsActive -= 1;
+        xttsQueue.shift()?.();
+    }
+}
+/** Descubre el índice del evento «Generate Audio» (no expuesto por nombre). */
+async function xttsFn(space) {
+    const state = xttsState(space);
+    if (state.fnIndex !== null)
+        return state.fnIndex;
+    try {
+        const response = await fetch(`${xttsBase(space)}/config`, {
+            headers: xttsHeaders(),
+            signal: AbortSignal.timeout(20_000),
+        });
+        if (!response.ok)
+            throw new Error(`config ${response.status}`);
+        const data = (await response.json());
+        const buttons = new Map();
+        for (const component of data.components ?? []) {
+            if (component.type === 'button') {
+                buttons.set(component.id, String(component.props?.value ?? ''));
+            }
+        }
+        const event = (data.dependencies ?? []).find((item) => {
+            if (item.api_name)
+                return false;
+            if (!Array.isArray(item.inputs) || item.inputs.length !== 20)
+                return false;
+            return (item.targets ?? []).some((target) => {
+                const id = Array.isArray(target) ? target[0] : target;
+                return /generate/i.test(buttons.get(id) ?? '');
+            });
+        });
+        state.fnIndex = typeof event?.id === 'number' ? event.id : 8;
+    }
+    catch {
+        state.fnIndex = 8;
+    }
+    return state.fnIndex;
+}
+async function uploadXttsReference(space) {
+    const hash = sampleSha();
+    if (!hash)
+        throw new Error('No se encontró la muestra oficial de voz.');
+    const state = xttsState(space);
+    if (state.reference?.hash === hash)
+        return state.reference.file;
+    if (!fs.existsSync(SAMPLE_WAV_PATH)) {
+        throw new Error('Falta la muestra WAV que necesita el clon gratuito.');
+    }
+    if (!state.upload) {
+        state.upload = (async () => {
+            const form = new FormData();
+            form.append('files', new Blob([fs.readFileSync(SAMPLE_WAV_PATH)], { type: 'audio/wav' }), 'hermes-voice-sample.wav');
+            const response = await fetch(`${xttsBase(space)}/gradio_api/upload?upload_id=${encodeURIComponent(`hermes-${hash.slice(0, 16)}`)}`, {
+                method: 'POST',
+                headers: xttsHeaders(),
+                body: form,
+                signal: AbortSignal.timeout(45_000),
+            });
+            if (!response.ok) {
+                throw new Error(`El clon gratuito no aceptó la muestra (${response.status}).`);
+            }
+            const paths = (await response.json());
+            const path = Array.isArray(paths) ? String(paths[0] ?? '') : '';
+            if (!path)
+                throw new Error('El clon gratuito no devolvió la ruta de la muestra.');
+            const file = {
+                path,
+                url: `${xttsBase(space)}/gradio_api/file=${path}`,
+                size: fs.statSync(SAMPLE_WAV_PATH).size,
+                orig_name: 'hermes-voice-sample.wav',
+                mime_type: 'audio/wav',
+                is_stream: false,
+                meta: { _type: 'gradio.FileData' },
+            };
+            state.reference = { hash, file };
+            return file;
+        })().finally(() => {
+            state.upload = null;
+        });
+    }
+    return state.upload;
+}
+async function xttsOnce(space, text, timeoutMs) {
+    const file = await uploadXttsReference(space);
+    const fn = await xttsFn(space);
+    const session = `hermes${crypto.randomBytes(8).toString('hex')}`;
+    const data = [
+        text,
+        'Spanish',
+        0.7,
+        1,
+        file,
+        'guzel_ses_rapide.wav',
+        true,
+        true,
+        5,
+        1,
+        30,
+        50,
+        0.85,
+        true,
+        -45,
+        300,
+        100,
+        'Native XTTS splitting',
+        250,
+        false,
+    ];
+    const join = await fetch(`${xttsBase(space)}/gradio_api/queue/join`, {
+        method: 'POST',
+        headers: xttsHeaders({ 'content-type': 'application/json' }),
+        body: JSON.stringify({ data, event_data: null, fn_index: fn, trigger_id: fn, session_hash: session }),
+        signal: AbortSignal.timeout(30_000),
+    });
+    if (!join.ok) {
+        throw new Error(`El clon gratuito no aceptó la petición (${join.status}).`);
+    }
+    const stream = await fetch(`${xttsBase(space)}/gradio_api/queue/data?session_hash=${session}`, { headers: xttsHeaders(), signal: AbortSignal.timeout(timeoutMs) });
+    if (!stream.ok) {
+        throw new Error(`El clon gratuito no respondió (${stream.status}).`);
+    }
+    const raw = await stream.text();
+    let completed = null;
+    let failure = null;
+    for (const line of raw.split(/\r?\n/)) {
+        if (!line.startsWith('data: '))
+            continue;
+        let message;
+        try {
+            message = JSON.parse(line.slice(6));
+        }
+        catch {
+            continue;
+        }
+        if (message?.msg === 'process_completed')
+            completed = message;
+        if (message?.msg === 'unexpected_error')
+            failure = String(message.message ?? '');
+    }
+    if (!completed) {
+        throw new Error(failure || 'El clon gratuito no terminó a tiempo.');
+    }
+    if (!completed.success) {
+        const detail = String(completed.output?.error ?? completed.output?.title ?? completed.title ?? 'error desconocido');
+        if (/not found|no encontrad|inv[aá]lid|archivo|file/i.test(detail)) {
+            xttsState(space).reference = null;
+        }
+        throw new Error(`El clon gratuito no pudo sintetizar: ${detail}`);
+    }
+    const url = completed.output?.data?.[0]?.url;
+    if (typeof url !== 'string' || !url) {
+        throw new Error('El clon gratuito no devolvió audio.');
+    }
+    const audio = await fetch(url, { signal: AbortSignal.timeout(45_000) });
+    if (!audio.ok) {
+        throw new Error(`No se pudo descargar el audio clonado (${audio.status}).`);
+    }
+    const bytes = Buffer.from(await audio.arrayBuffer());
+    if (bytes.length === 0)
+        throw new Error('El clon gratuito devolvió audio vacío.');
+    return { audio: bytes, mime: 'audio/mpeg' };
+}
+/** Un reintento por espacio: la referencia subida caduca al reiniciarse. */
+async function xttsAttempt(space, text, timeoutMs) {
+    try {
+        return await xttsOnce(space, text, timeoutMs);
+    }
+    catch (error) {
+        const message = error instanceof Error ? error.message : '';
+        if (!/muestra|file|not found|inv[aá]lid|acept/i.test(message))
+            throw error;
+        xttsState(space).reference = null;
+        return xttsOnce(space, text, timeoutMs);
+    }
+}
+async function xtts(text) {
+    const primary = xttsBase(config.voice.xttsSpace);
+    const fallback = xttsBase(config.voice.xttsFallbackSpace);
+    const spaces = [...new Set([primary, fallback].filter(Boolean))];
+    let lastError = null;
+    for (const [index, space] of spaces.entries()) {
+        if ((xttsBlockedUntil.get(space) ?? 0) > Date.now())
+            continue;
+        try {
+            // El espacio con GPU responde en segundos; el de CPU es el respaldo sin
+            // cuota, más lento pero siempre disponible.
+            const timeoutMs = index === 0 ? 120_000 : 240_000;
+            return await xttsSlot(() => xttsAttempt(space, text, timeoutMs));
+        }
+        catch (error) {
+            lastError = error;
+            const message = error instanceof Error ? error.message : '';
+            if (/zero.?gpu|quota|runs limit|exceeded/i.test(message)) {
+                // La cuota anónima de ZeroGPU se agota por IP: se evita durante una hora
+                // y se usa el respaldo de CPU en lugar de dejar al estudiante sin voz.
+                xttsBlockedUntil.set(space, Date.now() + 60 * 60 * 1000);
+            }
+        }
+    }
+    throw lastError instanceof Error
+        ? lastError
+        : new Error('El clon gratuito no está disponible en este momento.');
+}
 async function openai(text) {
     const response = await fetch('https://api.openai.com/v1/audio/speech', {
         method: 'POST',
@@ -226,7 +494,11 @@ export async function synthesize(text) {
     const cached = cache.get(key);
     if (cached)
         return cached;
-    const result = config.voice.provider === 'elevenlabs' ? await elevenLabs(clean) : await openai(clean);
+    const result = config.voice.provider === 'elevenlabs'
+        ? await elevenLabs(clean)
+        : config.voice.provider === 'xtts'
+            ? await xtts(clean)
+            : await openai(clean);
     if (result.audio.length === 0)
         throw new Error('El proveedor de voz devolvió audio vacío.');
     remember(key, result);

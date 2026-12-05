@@ -33,8 +33,9 @@ GitHub Actions compila el APK en cada cambio de `android/` con el flujo
 - La URL de la app apunta a la producción actual de Suga. Si cambia el dominio,
   hay que recompilar cambiando `START_URL` en
   `android/app/src/main/java/com/etonlex/hermes/MainActivity.java`.
-- La voz clonada depende de la clave de ElevenLabs configurada en el servidor:
-  el APK no puede clonar audio por sí mismo.
+- La voz clonada se genera en el servidor: XTTS la crea desde la muestra oficial
+  sin clave (clon aproximado) y ElevenLabs la reproduce con exactitud si se
+  configura. El APK no puede clonar audio por sí mismo.
 
 ## PWA (sin instalar APK)
 

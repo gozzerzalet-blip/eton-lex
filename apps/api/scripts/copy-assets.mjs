@@ -19,6 +19,10 @@ const assets = [
     path.join(apiRoot, 'src', 'data', 'hermes-voice-sample.mp3'),
     path.join(apiRoot, 'dist', 'data', 'hermes-voice-sample.mp3'),
   ],
+  [
+    path.join(apiRoot, 'src', 'data', 'hermes-voice-sample.wav'),
+    path.join(apiRoot, 'dist', 'data', 'hermes-voice-sample.wav'),
+  ],
 ];
 
 for (const [from, to] of assets) {
