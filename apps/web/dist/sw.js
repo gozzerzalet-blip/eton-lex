@@ -11,7 +11,7 @@
  * Al cambiar VERSION se invalidan las cachés antiguas en la activación.
  */
 
-const VERSION = 'eton-lex-v21';
+const VERSION = 'eton-lex-v22';
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const CACHE_PREFIX = 'eton-lex-';
@@ -31,6 +31,7 @@ const SHELL_ASSETS = [
   '/hermes-icon-maskable-512.png',
   '/hermes-apple-touch-icon.png',
   '/hermes-character-512.png',
+  '/boot.js',
 ];
 
 const OFFLINE_HTML = `<!doctype html>
@@ -64,7 +65,10 @@ const OFFLINE_HTML = `<!doctype html>
   button { font: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
     border: 0; border-radius: 999px; padding: 12px 22px;
     background: #0A0A0A; color: #fff; }
-  @media (prefers-color-scheme: dark) { button { background: #F4F4F6; color: #0A0A0B; } }
+  a.retry { display: inline-block; text-decoration: none; font-size: 13px;
+    font-weight: 500; border-radius: 999px; padding: 12px 22px;
+    background: #0A0A0A; color: #fff; }
+  @media (prefers-color-scheme: dark) { button, a.retry { background: #F4F4F6; color: #0A0A0B; } }
 </style>
 </head>
 <body>
@@ -87,7 +91,7 @@ const OFFLINE_HTML = `<!doctype html>
     <h1>Sin conexión</h1>
     <p class="muted">No pudimos cargar ETON LEX porque no hay red disponible.
       Tus datos guardados en este dispositivo siguen intactos.</p>
-    <button onclick="location.reload()">Reintentar</button>
+    <a class="retry" href="/">Reintentar</a>
   </main>
 </body>
 </html>`;
