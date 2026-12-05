@@ -9,3 +9,7 @@ apps/api/data/
 Thumbs.db
 .vite/
 coverage/
+.gradle/
+local.properties
+*.keystore
+*.jks

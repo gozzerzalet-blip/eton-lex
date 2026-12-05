@@ -1,0 +1,67 @@
+name: Construir APK de Hermes
+
+# Genera un APK instalable sin necesidad de Android Studio en el equipo.
+# El APK queda como artefacto y como descarga pública en la release `apk-latest`.
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'android/**'
+      - '.github/workflows/apk.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: eton-lex-apk
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Obtener el código
+        uses: actions/checkout@v4
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Compilar APK de depuración
+        working-directory: android
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Guardar el APK como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: hermes-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Publicar el APK para descargar
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-latest
+          name: Hermes APK
+          body: |
+            APK instalable de Hermes (tutor de estudio).
+
+            - Descarga `app-debug.apk` e instálalo en Android.
+            - Al abrirlo por primera vez, permite la instalación de apps de esta fuente.
+            - La app abre la web oficial de Hermes a pantalla completa.
+          files: android/app/build/outputs/apk/debug/app-debug.apk
+          overwrite_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
