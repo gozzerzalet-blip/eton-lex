@@ -142,9 +142,10 @@ los campos siguen en la base de datos para no perder datos.
 
 El servidor ya está preparado, pero la clonación necesita una cuenta externa:
 
-1. Crear una cuenta en ElevenLabs. El plan gratuito suele incluir *Instant Voice
-   Cloning* con un límite mensual y sin uso comercial; el plan Starter
-   (aproximadamente **US$ 5–6 al mes**) permite uso comercial y más caracteres.
+1. Crear una cuenta en ElevenLabs. El plan más barato que incluye *Instant Voice
+   Cloning* suele ser **Starter** (aproximadamente **US$ 6 al mes**); el plan
+   gratuito puede no incluirlo. La muestra de 15,6 s supera el mínimo de 10 s,
+   aunque 1–2 minutos dan un clon más estable.
 2. Generar una API key y guardarla solo en el servidor de producción:
    `ELEVENLABS_API_KEY=…` y `HERMES_TTS_PROVIDER=elevenlabs`.
 3. Reiniciar el servicio. La primera reproducción envía
