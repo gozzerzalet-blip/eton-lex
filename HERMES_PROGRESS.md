@@ -136,6 +136,10 @@ saltar preguntas.
 - [x] Corrección: abrir la tutoría ya **no** genera ni reinicia la explicación;
   solo calienta el audio de lo que ya está guardado. Así «Continuar clase»
   retoma de verdad la etapa y no vuelve a «simple».
+- [x] Corrección del texto hablado: «Requisitos:.» ya no se pronuncia así, las
+  listas no dejan comas sueltas al inicio, las flechas se leen como «implica» y
+  los correos no se deletrean. Cubierto por una prueba funcional de
+  `normalizeForSpeech` (12/12 en la suite de voz).
 
 ## ETAPA 5 — Biblioteca y memoria (funcional)
 

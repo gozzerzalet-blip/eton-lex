@@ -39,6 +39,10 @@ export function normalizeForSpeech(text: string): string {
     .replace(/<[^>]{1,300}>/g, ' ')
     .replace(/https?:\/\/\S+/gi, ' ')
     .replace(/\bwww\.\S+/gi, ' ')
+    // Correos electrónicos completos: leer «a punto b arroba c punto com» traba.
+    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, ' ')
+    // Flechas y relaciones se convierten en palabras, no se borran.
+    .replace(/\s*(?:→|⇒|➜|->)\s*/g, ' implica ')
     // Citas tipo [F1], [F2], [1] o [texto]: no deben pronunciarse.
     .replace(/\[[^\]]{0,160}\]/g, ' ')
     .replace(/\((?:f|fuente|ref)\.?\s*\d+\)/gi, ' ')
@@ -91,10 +95,14 @@ export function normalizeForSpeech(text: string): string {
     .replace(/\b(?:jaja(?:ja)*|jeje(?:je)*|jiji(?:ji)*|mmm+|eh+|em+)\b/gi, ' ')
     .replace(/\b[fF]\d{1,2}\b/g, ' ')
     // Cada salto de línea es una pausa de frase, no una letra pegada.
-    .replace(/\r?\n+/g, '. ')
-    // Puntuación repetida (.... ,,, ;;).
-    .replace(/([.,;:!?])\1+/g, '$1')
-    .replace(/\.{2,}/g, '.')
+    .replace(/\s*\r?\n+\s*/g, '. ')
+    // Cualquier grupo de signos seguidos («:.,», «, , , ...», «!!») se reduce
+    // al último: la voz no debe leer «dos puntos punto».
+    .replace(/[.,;:!?](?:[ \t]*[.,;:!?])+/g, (run) => run.replace(/[ \t]/g, '').slice(-1))
+    // Restos de listas o risas al inicio: el texto no empieza con puntuación.
+    .replace(/^[\s.,;:]+/, '')
+    // Una apertura suelta al final («¿») tampoco se pronuncia.
+    .replace(/[¿¡]\s*$/, '')
     // Última barrera: solo letras, números y puntuación básica. Elimina
     // emojis, flechas, barras y cualquier símbolo que haga tropezar la voz.
     .replace(/[^\p{L}\p{N}\s.,;:!?¿¡]/gu, ' ')

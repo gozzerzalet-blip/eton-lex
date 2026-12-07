@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..', '..', '..');
 const apiRoot = path.resolve(here, '..', '..');
@@ -181,5 +181,24 @@ test('la voz prepara el turno completo, cachea el audio y limpia el texto antes 
     // Abrir la página solo calienta audio: generar una explicación ahí reiniciaría
     // la etapa guardada y «Continuar clase» ya no retomaría el progreso.
     assert.doesNotMatch(tutor, /hermesTutor\.explain\(docId, \{ step: 'simple', sectionId: current\.id \}\)/, 'abrir la tutoría no debe generar ni reiniciar la explicación guardada');
+});
+test('el texto hablado queda limpio: sin símbolos, sin risas y sin puntuación rota', async () => {
+    const mod = await import(pathToFileURL(path.join(webSrc, 'lib', 'useHermesVoice.ts')).href);
+    const clean = mod.normalizeForSpeech('### Requisitos:\n- Capacidad\n- Imputabilidad\n\nJaja, mmm... el art. 11 [F1] 😀 → sanción!!! Correo a.b@c.com');
+    // Nada que la voz pueda leer como basura.
+    assert.doesNotMatch(clean, /[()\[\]{}*_#<>@]/u, 'quedaron marcas o símbolos sin significado');
+    assert.doesNotMatch(clean, /(?:\.{2,}|,{2,}|:{2,}|!{2,}|\?{2,})/, 'quedó puntuación repetida');
+    assert.doesNotMatch(clean, /[:;,]\s*\./, 'quedó una puntuación pegada a otra');
+    assert.doesNotMatch(clean, /^\s*[.,;:]/, 'el texto no debe empezar con puntuación suelta');
+    assert.doesNotMatch(clean, /\b(?:jaja|mmm|ehh)\b/iu, 'quedaron risas o muletillas');
+    assert.doesNotMatch(clean, /[\u{1F300}-\u{1FAFF}]/u, 'quedaron emojis');
+    // Lo que sí debe decirse, se dice con palabras.
+    assert.match(clean, /implica/, 'la flecha debe convertirse en una palabra');
+    assert.match(clean, /artículo 11/, 'las abreviaturas deben expandirse');
+    assert.match(clean, /sanción/, 'no debe perder el contenido');
+    assert.doesNotMatch(clean, /a\.b|c\.com/, 'un correo no debe leerse letra por letra');
+    const parts = mod.speechParts(clean);
+    assert.ok(parts.length >= 1, 'el texto limpio debe poder dividirse para la voz');
+    assert.ok(parts.every((part) => part.text.length > 0), 'ningún fragmento puede quedar vacío');
 });
 //# sourceMappingURL=voice-identity.test.js.map
