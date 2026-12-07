@@ -740,6 +740,13 @@ export default function HermesTutor() {
                   <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-line/60 pt-3">
                     <button
                       className="btn btn-ghost btn-sm"
+                      onClick={startClass}
+                      disabled={busy}
+                    >
+                      <ChevronRight size={13} /> Tener clase
+                    </button>
+                    <button
+                      className="btn btn-ghost btn-sm"
                       onClick={() => {
                         if (!previous) return;
                         setFeedback(null);
