@@ -2,13 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import {
-  ArrowLeft, ArrowRight, Check, Copy, GraduationCap, Loader2, Mic, MicOff, Send, Sparkles, Users, Volume2, X,
+  ArrowLeft, ArrowRight, Check, Copy, GraduationCap, Loader2, Send, Sparkles, Users, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   hermes, VERDICT_INFO, type HermesGroupListItem, type HermesGroupView, type HermesVerdict,
 } from '../lib/hermes';
-import { useHermesVoice, isSpeechRecognitionSupported } from '../lib/useHermesVoice';
 import { HermesTutorAvatar } from '../components/HermesTutorAvatar';
 import { type HermesState } from '../components/HermesAvatar';
 import { Avatar, Badge, EmptyState, SectionHeader, Skeleton } from '../components/ui';
@@ -31,10 +30,7 @@ export default function HermesGroups() {
   const [params, setParams] = useSearchParams();
   const groupId = params.get('group');
   const queryClient = useQueryClient();
-  const voice = useHermesVoice();
-  const recognitionSupported = isSpeechRecognitionSupported();
 
-  const profile = useQuery({ queryKey: ['hermes', 'profile'], queryFn: hermes.profile });
   const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: hermes.documents });
   const groups = useQuery({ queryKey: ['hermes', 'groups'], queryFn: hermes.groups });
   const view = useQuery({
@@ -54,7 +50,6 @@ export default function HermesGroups() {
   const [answer, setAnswer] = useState('');
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [avatar, setAvatar] = useState<HermesState>('idle');
-  const [listening, setListening] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -75,17 +70,6 @@ export default function HermesGroups() {
     if (!current) return;
     setAvatar(current.mine ? VERDICT_MOOD[current.mine.verdict] : 'idle');
   }, [current?.id, current?.mine?.verdict]);
-
-  const speak = (text: string, mood: HermesState = 'speaking') => {
-    voice.speak(text, {
-      voiceUri: profile.data?.profile.voiceUri ?? null,
-      rate: profile.data?.profile.voiceRate ?? 1,
-      pitch: profile.data?.profile.voicePitch ?? 1,
-      lang: profile.data?.profile.voiceLang ?? 'es-PE',
-      onStart: () => setAvatar(mood),
-      onEnd: () => setAvatar((previous) => (previous === mood ? 'idle' : previous)),
-    });
-  };
 
   const create = useMutation({
     mutationFn: () =>
@@ -125,15 +109,14 @@ export default function HermesGroups() {
   });
 
   const submit = async () => {
-    if (!current || !groupId || submitting || listening) return;
+    if (!current || !groupId || submitting) return;
     const hasChoice = selectedIndex !== null;
     if (!hasChoice && !answer.trim()) {
-      toast.error('Escribe o dicta tu respuesta antes de enviarla.');
+      toast.error('Escribe tu respuesta antes de enviarla.');
       return;
     }
     setSubmitting(true);
     setAvatar('thinking');
-    voice.stop();
     try {
       const response = await hermes.answerGroup(groupId, {
         questionId: current.id,
@@ -143,33 +126,13 @@ export default function HermesGroups() {
       queryClient.setQueryData(['hermes', 'group', groupId], response.view);
       setAnswer('');
       setSelectedIndex(null);
-      speak(response.graded.feedback, VERDICT_MOOD[response.graded.verdict]);
+      setAvatar(VERDICT_MOOD[response.graded.verdict]);
       queryClient.invalidateQueries({ queryKey: ['hermes', 'groups'] });
     } catch (error) {
       toast.error((error as Error).message);
       setAvatar('error');
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const listen = async () => {
-    if (!recognitionSupported) {
-      toast.error('Este navegador no permite dictar. Escribe tu respuesta.');
-      return;
-    }
-    setListening(true);
-    setAvatar('listening');
-    voice.stop();
-    try {
-      const result = await voice.listen({ lang: profile.data?.profile.voiceLang ?? 'es-PE' });
-      if (result.transcript.trim()) setAnswer((previous) => `${previous} ${result.transcript}`.trim());
-      setAvatar('idle');
-    } catch (error) {
-      toast.error((error as Error).message);
-      setAvatar('error');
-    } finally {
-      setListening(false);
     }
   };
 
@@ -356,10 +319,7 @@ export default function HermesGroups() {
           <div className="flex flex-col items-center text-center">
             <HermesTutorAvatar size={168} state={avatar} />
             <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-fg/35">
-              {avatar === 'speaking' ? 'Hermes está preguntando'
-                : avatar === 'thinking' ? 'Hermes está corrigiendo'
-                  : avatar === 'listening' ? 'Hermes te escucha'
-                    : 'Tutoría en grupo'}
+              {avatar === 'thinking' ? 'Hermes está corrigiendo' : 'Tutoría en grupo'}
             </p>
             <h1 className="mt-1 font-display text-[22px] leading-tight text-fg/95">{session.title}</h1>
             <div className="mt-2 flex items-center gap-2">
@@ -385,20 +345,8 @@ export default function HermesGroups() {
                   Pregunta {index + 1} de {questions.length}
                 </span>
                 {current.section && <span className="truncate text-[10px] text-fg/25">· {current.section}</span>}
-                <button
-                  className="btn btn-ghost btn-sm ml-auto !px-2"
-                  onClick={() => speak(current.prompt, 'speaking')}
-                  title="Escuchar la pregunta"
-                >
-                  <Volume2 size={13} />
-                </button>
               </div>
               <p className="mt-2 text-[15px] leading-relaxed text-fg/90">{current.prompt}</p>
-              {voice.error && (
-                <p className="mt-2 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-amber-700 dark:text-amber-300">
-                  {voice.error}
-                </p>
-              )}
 
               {current.mine ? (
                 <div className="mt-4 rounded-xl border border-line bg-fg/[.02] p-3">
@@ -446,25 +394,12 @@ export default function HermesGroups() {
                         maxLength={6000}
                         placeholder="Explícalo con tus propias palabras…"
                       />
-                      <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <button
-                          className={cn('btn btn-sm', listening && 'border-bad/40 text-bad')}
-                          onClick={() => void listen()}
-                          disabled={listening || submitting}
-                        >
-                          {listening ? <MicOff size={13} /> : <Mic size={13} />}
-                          {listening ? 'Escuchando…' : 'Dictar'}
-                        </button>
-                        {!recognitionSupported && (
-                          <span className="text-[10.5px] text-amber-700 dark:text-amber-300">Sin dictado en este navegador.</span>
-                        )}
-                      </div>
                     </div>
                   )}
                   <button
                     className="btn btn-primary btn-sm ml-auto"
                     onClick={() => void submit()}
-                    disabled={submitting || listening || (selectedIndex === null && !answer.trim())}
+                    disabled={submitting || (selectedIndex === null && !answer.trim())}
                   >
                     {submitting ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
                     Responder

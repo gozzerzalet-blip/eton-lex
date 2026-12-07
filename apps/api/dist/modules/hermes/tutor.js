@@ -251,6 +251,24 @@ function novelTerms(question, answer) {
     }
     return count;
 }
+/**
+ * Pista que orienta sin revelar la respuesta: nombra una o dos ideas del texto
+ * que la respuesta todavía no menciona. Nunca escribe la frase esperada.
+ */
+function hintFor(question, source, answer, missing) {
+    const answerKeys = new Set(contentTerms(answer).map(termKey));
+    const candidates = [
+        ...missing,
+        ...contentTerms(sentenceForQuestion(source, `${question} ${answer}`)),
+    ]
+        .map((term) => term.replace(/[.,;:]/g, '').trim())
+        .filter((term) => term.length > 3 && !answerKeys.has(termKey(term)));
+    const picks = [...new Set(candidates.map((term) => term.toLowerCase()))].slice(0, 2);
+    if (picks.length === 0) {
+        return 'Vuelve a leer el apartado y piensa en la idea principal antes de responder.';
+    }
+    return `Pista: fíjate en cómo el texto trata ${picks.map((term) => `«${term}»`).join(' y ')}. No copies la frase: explícalo con tus palabras.`;
+}
 function citationFor(doc, section) {
     return {
         ref: `S${section.position + 1}`,
@@ -314,6 +332,7 @@ export function tutorState(userId, documentId) {
                 question: cleanTutorText(questionAt(current) || '') || null,
                 checkIndex: current.check_index,
                 checkTotal: questions.length,
+                checkAttempts: current.check_attempts,
                 keywords: parseList(current.keywords_json),
                 memory: current.memory_tip ? cleanTutorText(current.memory_tip) : null,
                 verdict: current.last_verdict,
@@ -596,8 +615,8 @@ export async function answerFor(userId, documentId, answerText) {
         if (nextIndex < questions.length) {
             const nextQuestion = questions[nextIndex];
             db.prepare(`UPDATE hermes_tutor_sections
-            SET status = 'evaluating', stage = 'check', check_index = ?, last_verdict = ?,
-                last_question = ?, updated_at = datetime('now')
+            SET status = 'evaluating', stage = 'check', check_index = ?, check_attempts = 0,
+                last_verdict = ?, last_question = ?, updated_at = datetime('now')
           WHERE id = ? AND user_id = ?`).run(nextIndex, effective.verdict, nextQuestion, section.id, userId);
             addMessage(userId, documentId, section.id, 'assistant', `${effective.feedback}\n\n${nextQuestion}`, 'feedback');
             return {
@@ -618,8 +637,8 @@ export async function answerFor(userId, documentId, answerText) {
         }
         // Última pregunta correcta: se pasa a fijar lo aprendido.
         db.prepare(`UPDATE hermes_tutor_sections
-          SET status = 'evaluating', stage = 'memory', check_index = ?, last_verdict = ?,
-              updated_at = datetime('now')
+          SET status = 'evaluating', stage = 'memory', check_index = ?, check_attempts = 0,
+              last_verdict = ?, updated_at = datetime('now')
         WHERE id = ? AND user_id = ?`).run(nextIndex, effective.verdict, section.id, userId);
         const memory = section.memory_tip ?? '';
         const keywords = parseList(section.keywords_json);
@@ -641,10 +660,21 @@ export async function answerFor(userId, documentId, answerText) {
             state: tutorState(userId, documentId),
         };
     }
-    // Respuesta incompleta o equivocada: se reintenta la misma pregunta y, si la
-    // IA está disponible, se vuelve a explicar desde otro ángulo.
+    // Respuesta incompleta o equivocada: se explica qué falta y se da una pista.
+    // La misma pregunta se mantiene. Solo después de dos fallos seguidos se vuelve
+    // a explicar el apartado desde otro ángulo, siempre sin revelar la respuesta.
+    const attempts = effective.verdict === 'unclear' ? section.check_attempts : section.check_attempts + 1;
+    const hint = hintFor(question, source, answerText, effective.missing);
+    const missingText = effective.missing.length > 0
+        ? ` Te falta considerar: ${effective.missing.slice(0, 3).join('; ')}.`
+        : '';
+    const diagnosis = effective.verdict === 'unclear'
+        ? 'No terminé de entender tu respuesta.'
+        : effective.verdict === 'partial'
+            ? `Vas por buen camino, pero la idea todavía no está completa.${missingText}`
+            : `Tu respuesta se aleja de lo que explica el documento.${missingText}`;
     let reteach = null;
-    if (effective.verdict === 'partial' || effective.verdict === 'incorrect') {
+    if (attempts >= 2 && effective.verdict !== 'unclear') {
         const previous = section.simple_explanation || '';
         const result = await timed(RETEACH_TIMEOUT_MS, (signal) => simplifyLessonExplanation({
             title: section.title,
@@ -655,33 +685,35 @@ export async function answerFor(userId, documentId, answerText) {
             reason: 'reinforce',
             signal,
         }), () => ({
-            explanation: `${previous}\n\nEl documento lo dice así: «${quote(source, 500)}».`,
+            explanation: `${previous}\n\nVolvamos al texto exacto: «${quote(source, 500)}».`,
             fallback: true,
         }));
         reteach = result.explanation;
         db.prepare(`UPDATE hermes_tutor_sections
-          SET simple_explanation = ?, last_explanation = ?, status = 'evaluating', stage = 'simple',
-              check_attempts = check_attempts + 1, updated_at = datetime('now')
-        WHERE id = ? AND user_id = ?`).run(reteach, reteach, section.id, userId);
+          SET last_explanation = ?, status = 'evaluating', stage = 'check', check_attempts = ?,
+              last_verdict = ?, last_question = ?, updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`).run(reteach, attempts, effective.verdict, question, section.id, userId);
         addMessage(userId, documentId, section.id, 'assistant', reteach, 'simple');
     }
-    db.prepare(`UPDATE hermes_tutor_sections
-        SET status = 'evaluating', last_verdict = ?, last_question = ?, updated_at = datetime('now')
-      WHERE id = ? AND user_id = ?`).run(effective.verdict, question, section.id, userId);
-    const closing = effective.verdict === 'unclear'
-        ? 'No terminé de entenderte. Repite la idea con una frase completa, sin apuro.'
-        : reteach
-            ? 'Te lo explico de otra forma y volvemos a intentarlo con la misma pregunta.'
-            : 'Repasemos esta idea antes de seguir.';
-    addMessage(userId, documentId, section.id, 'assistant', `${effective.feedback}\n\n${closing}`, 'feedback');
+    else {
+        db.prepare(`UPDATE hermes_tutor_sections
+          SET status = 'evaluating', stage = 'check', check_attempts = ?,
+              last_verdict = ?, last_question = ?, updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`).run(attempts, effective.verdict, question, section.id, userId);
+    }
+    const feedback = `${diagnosis}\n\n${hint}`;
+    const closing = attempts >= 2
+        ? 'Te lo explico de otra forma. Ahora intenta responder la misma pregunta con tus palabras.'
+        : 'Piénsalo un momento y vuelve a intentarlo con la misma pregunta.';
+    addMessage(userId, documentId, section.id, 'assistant', `${feedback}${reteach ? `\n\n${reteach}` : ''}\n\n${closing}`, 'feedback');
     return {
         done: false,
         verdict: effective.verdict,
         score: effective.score,
-        feedback: effective.feedback,
+        feedback,
         missing: effective.missing,
         citation,
-        stage: reteach ? 'simple' : 'check',
+        stage: 'check',
         reteach,
         question,
         checkIndex: section.check_index,

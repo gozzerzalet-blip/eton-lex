@@ -499,6 +499,7 @@ export type HermesTutorState = {
     question: string | null;
     checkIndex: number;
     checkTotal: number;
+    checkAttempts: number;
     keywords: string[];
     memory: string | null;
     verdict: string | null;
@@ -569,6 +570,74 @@ export type HermesTutorComplete =
     }
   | { done: true; state: HermesTutorState };
 
+export type HermesFinalExamQuestion = {
+  id: string;
+  position: number;
+  kind: HermesQuestionKind;
+  prompt: string;
+  options: string[];
+  page: number | null;
+  section: string | null;
+};
+
+export type HermesFinalExamProgress = {
+  total: number;
+  answered: number;
+  correct: number;
+  partial: number;
+  incorrect: number;
+  unclear: number;
+  pending: number;
+  percentage: number;
+  /** Nota sobre 20, con un decimal. */
+  grade: number;
+};
+
+export type HermesFinalExamView = {
+  exam: {
+    id: string;
+    documentId: string;
+    documentName: string;
+    title: string;
+    status: 'active' | 'completed';
+    questionCount: number;
+    score: number | null;
+    createdAt: string;
+    completedAt: string | null;
+  };
+  progress: HermesFinalExamProgress;
+  next: HermesFinalExamQuestion | null;
+};
+
+export type HermesFinalExamResult = {
+  exam: {
+    id: string;
+    title: string;
+    documentId: string;
+    documentName: string;
+    status: 'active' | 'completed';
+    completedAt: string | null;
+  };
+  progress: HermesFinalExamProgress;
+  questions: Array<
+    HermesFinalExamQuestion & {
+      answerText: string | null;
+      answerIndex: number | null;
+      verdict: HermesVerdict | null;
+      score: number | null;
+      feedback: string | null;
+      missing: string[];
+      expected: string;
+      sourceText: string;
+    }
+  >;
+  weak: Array<{ title: string; sectionId: string | null; score: number; total: number }>;
+  mastered: Array<{ id: string; title: string }>;
+  weakSections: Array<{ id: string; title: string; status: HermesTutorStatus }>;
+  errors: string[];
+  recommendations: string[];
+};
+
 export const hermesTutor = {
   state: (documentId: string) => api<HermesTutorState>(`/hermes/tutor/${documentId}`),
   explain: (documentId: string, body: { sectionId?: string; step?: HermesExplainStep } = {}) =>
@@ -591,4 +660,24 @@ export const hermesTutor = {
       method: 'POST',
       body: JSON.stringify({ sectionId }),
     }),
+
+  finalExam: (documentId: string) =>
+    api<{ view: HermesFinalExamView | null }>(`/hermes/tutor/${documentId}/final-exam`),
+  createFinalExam: (documentId: string) =>
+    api<({ locked: false } & HermesFinalExamView) | { locked: true; remaining: Array<{ id: string; position: number; title: string }> }>(
+      `/hermes/tutor/${documentId}/final-exam`,
+      { method: 'POST' },
+    ),
+  answerFinalExam: (
+    documentId: string,
+    input: { questionId: string; answerText?: string; answerIndex?: number | null },
+  ) =>
+    api<{ status?: string; view: HermesFinalExamView; finished: boolean }>(
+      `/hermes/tutor/${documentId}/final-exam/answer`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
+  finishFinalExam: (documentId: string) =>
+    api<HermesFinalExamResult>(`/hermes/tutor/${documentId}/final-exam/finish`, { method: 'POST' }),
+  finalExamResult: (documentId: string) =>
+    api<HermesFinalExamResult>(`/hermes/tutor/${documentId}/final-exam/result`),
 };

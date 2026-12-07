@@ -108,17 +108,13 @@ test('con proveedor pero sin clon todavía no se declara voz exacta', () => {
     assert.equal(out.status.exactVoice, false, 'no debe afirmar clonación antes de crear el clon');
     assert.match(out.status.reason, /se creará|primera reproducción/i);
 });
-test('todas las pantallas de Hermes comparten la misma configuración vocal', () => {
+test('ninguna pantalla de Hermes reproduce audio ni abre el micrófono', () => {
     const pages = fs
         .readdirSync(path.join(webSrc, 'pages'))
         .filter((name) => name.startsWith('Hermes') && name.endsWith('.tsx'));
     for (const page of pages) {
         const source = fs.readFileSync(path.join(webSrc, 'pages', page), 'utf8');
-        const speaks = /voice\.(speak|listen|stop|pause|resume|repeat)\b/.test(source);
-        if (!speaks)
-            continue;
-        assert.match(source, /useHermesVoice/, `${page} emite audio pero no usa el hook compartido useHermesVoice`);
-        assert.doesNotMatch(source, /window\.speechSynthesis/, `${page} llama directamente a speechSynthesis y puede cambiar la voz`);
+        assert.doesNotMatch(source, /voice\.(speak|listen|stop|pause|resume|repeat)\b/, `${page} todavía reproduce audio o abre el micrófono`);
     }
 });
 test('la selección de voz vive en un único módulo central', () => {
@@ -137,49 +133,38 @@ test('por defecto Hermes no sustituye la voz oficial por otra', () => {
     assert.match(hook, /OFFICIAL_VOICE_PENDING/, 'debe existir un aviso de voz oficial pendiente');
     assert.match(hook, /!allowDevice/, 'el hook debe respetar la decisión de no usar otra voz');
 });
-test('cada pantalla con voz explica por qué no suena', () => {
-    for (const page of ['HermesChat.tsx', 'HermesTutor.tsx', 'HermesExams.tsx', 'HermesGroups.tsx']) {
+test('todas las pantallas de Hermes trabajan solo con texto', () => {
+    for (const page of ['HermesChat.tsx', 'HermesTutor.tsx', 'HermesExams.tsx', 'HermesGroups.tsx', 'HermesCustomize.tsx']) {
         const source = fs.readFileSync(path.join(webSrc, 'pages', page), 'utf8');
-        assert.match(source, /voice\.error/, `${page} debe mostrar voice.error para no dejar una respuesta muda sin explicación`);
+        assert.doesNotMatch(source, /useHermesVoice/, `${page} todavía usa el hook de voz`);
+        assert.doesNotMatch(source, /window\.speechSynthesis/, `${page} todavía llama a speechSynthesis`);
+        assert.doesNotMatch(source, /voice\.(?:speak|listen|prefetch)\(/, `${page} todavía pide audio o dictado`);
+        assert.doesNotMatch(source, /<Mic[\s>]/, `${page} todavía muestra un botón de micrófono`);
+        assert.doesNotMatch(source, /Volume2|VolumeX/, `${page} todavía muestra controles de volumen`);
     }
 });
-test('la tutoría en vivo separa Comenzar y Continuar, y ambas hablan con la voz compartida', () => {
+test('la tutoría en vivo separa Comenzar y Continuar, y todo se lee en pantalla', () => {
     const source = fs.readFileSync(path.join(webSrc, 'pages', 'HermesTutor.tsx'), 'utf8');
     assert.match(source, /Comenzar clase/, 'falta el botón «Comenzar clase»');
     assert.match(source, /Continuar clase/, 'falta el botón «Continuar clase»');
-    assert.match(source, /startLive\('start'\)/, '«Comenzar clase» debe llamar al modo start');
-    assert.match(source, /startLive\('continue'\)/, '«Continuar clase» debe llamar al modo continue');
-    // Cada botón dice algo distinto: comenzar reinicia la explicación sencilla;
-    // continuar retoma la etapa guardada sin reiniciarla.
-    assert.match(source, /mode === 'start' \? 'Empecemos la clase\.' : 'Continuamos donde lo dejamos\.'/, 'cada botón debe hablar con un mensaje propio');
-    assert.match(source, /if \(mode === 'start'\)[\s\S]{0,900}explainLive\('simple'/, 'Comenzar debe volver a la explicación sencilla');
-    assert.match(source, /const runLive = async/, 'Continuar debe retomar el bucle de la etapa guardada');
-    // La voz de la clase sale del mismo perfil que la de las preguntas.
-    assert.match(source, /voiceUri: settings\?\.voiceUri \?\? null[\s\S]{0,120}rate: settings\?\.voiceRate \?\? 1/, 'la tutoría debe usar los mismos ajustes vocales del perfil que los exámenes');
-    assert.doesNotMatch(source, /window\.speechSynthesis/, 'la tutoría no debe elegir otra voz por su cuenta');
+    assert.match(source, /PASAR AL SIGUIENTE SUBTEMA/, 'falta el botón para omitir el subtema');
+    assert.match(source, /Subtema anterior/, 'falta el botón para volver al subtema anterior');
+    assert.match(source, /Explicación sencilla/, 'falta la explicación sencilla');
+    assert.match(source, /Explicación jurídica/, 'falta la explicación jurídica');
+    assert.match(source, /Examen final/, 'falta el examen final');
+    assert.doesNotMatch(source, /window\.speechSynthesis/, 'la tutoría no debe elegir voz por su cuenta');
+    assert.doesNotMatch(source, /voice\.speak/, 'la tutoría ya no debe hablar');
 });
-test('la voz prepara el turno completo, cachea el audio y limpia el texto antes de hablar', () => {
-    const hook = fs.readFileSync(path.join(webSrc, 'lib', 'useHermesVoice.ts'), 'utf8');
+test('el modo texto no prepara audio ni dictado en el frontend', () => {
+    const pages = ['HermesChat.tsx', 'HermesTutor.tsx', 'HermesExams.tsx', 'HermesGroups.tsx'];
+    for (const page of pages) {
+        const source = fs.readFileSync(path.join(webSrc, 'pages', page), 'utf8');
+        assert.doesNotMatch(source, /tts\/prefetch/, `${page} no debe pedir audio por adelantado`);
+        assert.doesNotMatch(source, /SpeechRecognition/, `${page} no debe abrir el micrófono`);
+        assert.doesNotMatch(source, /speechSynthesis\.speak/, `${page} no debe reproducir voz`);
+    }
     const tutor = fs.readFileSync(path.join(webSrc, 'pages', 'HermesTutor.tsx'), 'utf8');
-    const tts = fs.readFileSync(path.join(repoRoot, 'apps', 'api', 'src', 'modules', 'hermes', 'tts.ts'), 'utf8');
-    const routes = fs.readFileSync(path.join(repoRoot, 'apps', 'api', 'src', 'modules', 'hermes', 'hermes.routes.ts'), 'utf8');
-    // El texto se limpia de símbolos y marcas que la voz leería como basura.
-    assert.match(hook, /export function normalizeForSpeech/, 'falta la limpieza del texto hablado');
-    assert.match(hook, /\\p\{L\}\\p\{N\}/, 'la limpieza debe conservar solo letras, números y puntuación básica');
-    assert.match(hook, /jaja\(\?:ja\)\*/, 'las risas de la IA deben eliminarse antes de hablar');
-    // El audio se prepara por adelantado y se cachea; nunca se corta el turno.
-    assert.match(hook, /tts\/prefetch/, 'el frontend debe poder pedir audio por adelantado');
-    assert.match(hook, /export function speechParts/, 'el turno debe dividirse en fragmentos amplios y cacheables');
-    assert.match(tts, /tts-cache/, 'el servidor debe guardar el audio sintetizado en disco');
-    assert.match(tts, /export function warmVoice/, 'las frases de apertura deben presintetizarse al arrancar');
-    assert.match(tts, /const inflight = new Map/, 'dos peticiones de la misma frase deben compartir síntesis');
-    assert.match(routes, /'\/tts\/prefetch'/, 'falta el endpoint de prefetch');
-    // El watchdog ya no puede cortar una explicación a mitad de reproducción.
-    assert.doesNotMatch(tutor, /Math\.max\(45_000, clean\.length \* 220\)/, 'quedó el corte prematuro de la voz');
-    assert.match(tutor, /voice\.isActive\(\)/, 'el límite de seguridad debe renovarse mientras Hermes habla');
-    assert.match(tutor, /voice\.prefetch\(/, 'la tutoría debe adelantar el audio de lo que dirá');
-    // Abrir la página solo calienta audio: generar una explicación ahí reiniciaría
-    // la etapa guardada y «Continuar clase» ya no retomaría el progreso.
+    // Abrir la página no debe reiniciar la etapa guardada.
     assert.doesNotMatch(tutor, /hermesTutor\.explain\(docId, \{ step: 'simple', sectionId: current\.id \}\)/, 'abrir la tutoría no debe generar ni reiniciar la explicación guardada');
 });
 test('el texto hablado queda limpio: sin símbolos, sin risas y sin puntuación rota', async () => {

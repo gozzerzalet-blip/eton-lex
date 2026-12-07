@@ -2,18 +2,18 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
-  BookOpen, Check, ChevronRight, FileText, Lightbulb, Mic, MicOff, PenLine, Play, RotateCcw,
-  SkipForward, Sparkles, Square, Volume2,
+  AlertTriangle, ArrowLeft, ArrowRight, BookOpen, Check, ChevronRight, FileText,
+  GraduationCap, Lightbulb, RotateCcw, SkipForward, Sparkles,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   hermes, hermesTutor, formatBytes,
-  type HermesDocument, type HermesExplainStep, type HermesTutorStage,
-  type HermesTutorState, type HermesTutorStatus,
+  type HermesDocument, type HermesExplainStep, type HermesFinalExamResult,
+  type HermesFinalExamView, type HermesTutorStage, type HermesTutorState, type HermesTutorStatus,
+  type HermesVerdict,
 } from '../lib/hermes';
 import { HermesTutorAvatar } from '../components/HermesTutorAvatar';
 import { type HermesState } from '../components/HermesAvatar';
-import { useHermesVoice } from '../lib/useHermesVoice';
 import { SectionHeader, Skeleton } from '../components/ui';
 import { cn } from '../lib/utils';
 
@@ -22,7 +22,7 @@ const STATUS_LABEL: Record<HermesTutorStatus, string> = {
   evaluating: 'En clase',
   understood: 'Aprendida',
   needs_review: 'Necesita refuerzo',
-  skipped: 'Saltada',
+  skipped: 'Omitida',
 };
 
 const STATUS_TONE: Record<HermesTutorStatus, string> = {
@@ -36,7 +36,7 @@ const STATUS_TONE: Record<HermesTutorStatus, string> = {
 const AVATAR_LABEL: Record<HermesState, string> = {
   idle: 'Hermes te espera',
   speaking: 'Hermes te explica',
-  listening: 'Hermes te escucha',
+  listening: 'Hermes te acompaña',
   thinking: 'Hermes piensa',
   correct: 'Hermes confirma',
   partial: 'Hermes precisa la idea',
@@ -47,7 +47,7 @@ const AVATAR_LABEL: Record<HermesState, string> = {
   finished: '¡Felicitaciones!',
 };
 
-/** Orden obligatorio de la clase, visible para que el estudiante sepa dónde está. */
+/** Orden de la clase, visible para que el estudiante sepa dónde está. */
 const STAGES: Array<{ id: HermesTutorStage; label: string; hint: string }> = [
   { id: 'simple', label: 'Entender', hint: 'Desde cero' },
   { id: 'legal', label: 'Lenguaje jurídico', hint: 'Términos correctos' },
@@ -57,30 +57,29 @@ const STAGES: Array<{ id: HermesTutorStage; label: string; hint: string }> = [
 
 const STAGE_INDEX: Record<HermesTutorStage, number> = { simple: 0, legal: 1, check: 2, memory: 3 };
 
-const STAGE_FALLBACK_TEXT: Record<HermesTutorStage, string> = {
-  simple: 'Vamos a entender esta idea desde cero, con un ejemplo de la vida real.',
-  legal: 'Ahora la misma idea, con el término jurídico correcto.',
-  check: 'Te hago una pregunta corta para comprobar que la idea principal quedó clara.',
-  memory: 'Fijemos la definición, las palabras clave y una frase que puedas usar en el examen.',
+const VERDICT_LABEL: Record<HermesVerdict, string> = {
+  correct: 'Correcto',
+  partial: 'Parcialmente correcto',
+  incorrect: 'Todavía no es correcto',
+  unclear: 'No se entendió',
 };
 
-/** Se lanza cuando el estudiante pulsa «Detener»: corta el bucle de voz sin error. */
-class LiveStopped extends Error {}
+const VERDICT_TONE: Record<HermesVerdict, string> = {
+  correct: 'border-emerald-500/25 bg-emerald-500/[.06] text-fg/75',
+  partial: 'border-amber-500/25 bg-amber-500/[.06] text-fg/75',
+  incorrect: 'border-rose-500/25 bg-rose-500/[.06] text-fg/75',
+  unclear: 'border-sky-500/25 bg-sky-500/[.06] text-fg/75',
+};
 
-type LivePhase = 'idle' | 'speaking' | 'listening' | 'thinking' | 'finished';
-
-const LIVE_PHASE_LABEL: Record<LivePhase, string> = {
-  idle: 'Listo',
-  speaking: 'Hermes habla',
-  listening: 'Te escucho',
-  thinking: 'Revisando',
-  finished: 'Terminado',
+type Feedback = {
+  verdict: HermesVerdict;
+  text: string;
+  missing: string[];
+  reteach: string | null;
 };
 
 export default function HermesTutor() {
   const qc = useQueryClient();
-  const voice = useHermesVoice();
-  const profile = useQuery({ queryKey: ['hermes', 'profile'], queryFn: hermes.profile });
   const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: hermes.documents });
 
   const ready = useMemo(
@@ -91,22 +90,17 @@ export default function HermesTutor() {
   const [docId, setDocId] = useState(() => localStorage.getItem('hermes-tutor-doc') ?? '');
   const [answer, setAnswer] = useState('');
   const [avatar, setAvatar] = useState<HermesState>('idle');
-  const [listening, setListening] = useState(false);
   const [showIndex, setShowIndex] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [feedbackNote, setFeedbackNote] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [showLegal, setShowLegal] = useState(false);
+  const [examOpen, setExamOpen] = useState(false);
+  const [examView, setExamView] = useState<HermesFinalExamView | null>(null);
+  const [examResult, setExamResult] = useState<HermesFinalExamResult | null>(null);
+  const [examAnswer, setExamAnswer] = useState('');
+  const [examChoice, setExamChoice] = useState<number | null>(null);
+  const [examBusy, setExamBusy] = useState(false);
   const answerRef = useRef<HTMLTextAreaElement | null>(null);
-  // Clase en vivo: Hermes explica, pregunta y vuelve a escuchar sin que el
-  // estudiante tenga que pulsar nada. Solo hay un botón para detener.
-  const [live, setLive] = useState(false);
-  const [livePhase, setLivePhase] = useState<LivePhase>('idle');
-  const [interim, setInterim] = useState('');
-  const [manualOpen, setManualOpen] = useState(false);
-  const liveRef = useRef(false);
-  const runRef = useRef(0);
-  const stopSpeechRef = useRef<(() => void) | null>(null);
-  const stateRef = useRef<HermesTutorState | undefined>(undefined);
-  const profileRef = useRef(profile.data?.profile);
 
   useEffect(() => {
     if (docId) localStorage.setItem('hermes-tutor-doc', docId);
@@ -120,88 +114,35 @@ export default function HermesTutor() {
   const state = stateQuery.data;
   const current = state?.current ?? null;
 
-  useEffect(() => {
-    stateRef.current = state;
-  }, [state]);
+  const examQuery = useQuery({
+    queryKey: ['hermes', 'tutor', docId, 'final-exam'],
+    queryFn: () => hermesTutor.finalExam(docId),
+    enabled: Boolean(docId),
+  });
 
   useEffect(() => {
-    profileRef.current = profile.data?.profile;
-  }, [profile.data?.profile]);
+    if (examQuery.data?.view && examView === null) setExamView(examQuery.data.view);
+  }, [examQuery.data, examView]);
 
+  // Al cambiar de subtema se limpia lo que pertenece al anterior.
   useEffect(() => {
-    if (!current) setAvatar('idle');
+    setAnswer('');
+    setFeedback(null);
+    setShowLegal(false);
   }, [current?.id]);
 
-  // Una sola configuración de voz para toda la aplicación: chat, tutoría,
-  // exámenes y grupos leen exactamente los mismos ajustes del perfil.
-  const speak = (text: string, mood: HermesState = 'speaking') => {
-    const settings = profile.data?.profile;
-    voice.speak(text, {
-      voiceUri: settings?.voiceUri ?? null,
-      rate: settings?.voiceRate ?? 1,
-      pitch: settings?.voicePitch ?? 1,
-      lang: settings?.voiceLang ?? 'es-PE',
-      onStart: () => setAvatar(mood),
-      onEnd: () => setAvatar((prev) => (prev === mood ? 'idle' : prev)),
-    });
-  };
-
   const applyState = (next: HermesTutorState) => qc.setQueryData(['hermes', 'tutor', docId], next);
-
-  /** Texto exacto que Hermes pronuncia en cada etapa. Se usa igual para
-   *  prefabricar el audio y para hablarlo: así la caché siempre acierta. */
-  const stageSpeech = (
-    section: NonNullable<HermesTutorState['current']>,
-    stage: HermesTutorStage,
-  ) => {
-    if (stage === 'simple') {
-      return section.simple ?? '';
-    }
-    if (stage === 'legal') return section.legal ?? '';
-    if (stage === 'check') return section.question ?? '';
-    return section.memory
-      ? `${section.memory}\n\nPalabras clave: ${(section.keywords ?? []).join(', ')}`
-      : '';
-  };
-
-  // Al abrir la tutoría se adelanta SOLO el audio de lo que Hermes ya tiene
-  // escrito. Aquí nunca se pide una explicación nueva: generarla reiniciaría
-  // la etapa guardada y «Continuar clase» dejaría de retomar el progreso.
-  useEffect(() => {
-    if (!docId || !current || liveRef.current) return;
-    const texts = ['Empecemos la clase.', 'Continuamos donde lo dejamos.'];
-    // «Comenzar clase» siempre vuelve a la explicación sencilla: su audio se
-    // prepara aunque la etapa guardada sea otra, para que no haya silencio.
-    if (current.simple) texts.push(current.simple);
-    // Solo la etapa actual: es lo próximo que Hermes dirá. Preparar etapas
-    // futuras gastaría el servicio gratuito en audio que quizá no se use.
-    const currentText = stageSpeech(current, current.stage);
-    if (currentText) texts.push(currentText);
-    voice.prefetch(texts);
-    // `voice.prefetch` es estable; los campos incluidos son los que cambian el texto.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    docId,
-    current?.id,
-    current?.stage,
-    current?.simple,
-    current?.legal,
-    current?.question,
-    current?.memory,
-    current?.keywords,
-    voice.prefetch,
-  ]);
 
   const explain = useMutation({
     mutationFn: (options: { sectionId?: string; step?: HermesExplainStep }) =>
       hermesTutor.explain(docId, options),
     onMutate: () => {
       setAvatar('thinking');
-      setFeedbackNote(null);
+      setNotice(null);
+      setFeedback(null);
     },
     onSuccess: (result) => {
       applyState(result.state);
-      setNotice(null);
       if (result.done) {
         setAvatar('finished');
         return;
@@ -209,16 +150,15 @@ export default function HermesTutor() {
       if (result.fallback) {
         setNotice('El motor de lenguaje no está disponible ahora: te muestro el texto literal del documento.');
       }
-      const text =
-        result.stage === 'simple'
-          ? result.simple
-          : result.stage === 'legal'
-            ? result.legal
-            : result.stage === 'check'
-              ? result.question
-              : `${result.memory ?? ''}\n\nPalabras clave: ${(result.keywords ?? []).join(', ')}`;
-      setAvatar(result.stage === 'memory' ? 'correct' : 'speaking');
-      if (text?.trim()) speak(text, result.stage === 'memory' ? 'correct' : 'speaking');
+      if (result.stage === 'legal' || result.stage === 'check' || result.stage === 'memory') {
+        setShowLegal(true);
+      }
+      if (result.stage === 'simple') setShowLegal(false);
+      setAvatar(result.stage === 'memory' ? 'correct' : 'idle');
+      setAnswer('');
+      if (result.stage === 'check') {
+        window.setTimeout(() => answerRef.current?.focus(), 120);
+      }
     },
     onError: (error) => {
       setAvatar('error');
@@ -236,20 +176,18 @@ export default function HermesTutor() {
         return;
       }
       setAnswer('');
-      setFeedbackNote(result.feedback);
-      const mood: HermesState =
-        result.verdict === 'correct' ? 'correct' : result.verdict === 'partial' ? 'partial' : 'incorrect';
-      setAvatar(mood);
-
+      setFeedback({
+        verdict: result.verdict,
+        text: result.feedback,
+        missing: result.missing ?? [],
+        reteach: result.reteach ?? null,
+      });
+      setAvatar(
+        result.verdict === 'correct' ? 'correct' : result.verdict === 'partial' ? 'partial' : 'incorrect',
+      );
       if (result.stage === 'memory') {
-        speak(
-          `${result.feedback}\n\n${result.memory ?? ''}\n\nPalabras clave: ${(result.keywords ?? []).join(', ')}`,
-          'correct',
-        );
-      } else if (result.stage === 'simple' && result.reteach) {
-        speak(`${result.feedback}\n\n${result.reteach}`, 'incorrect');
-      } else {
-        speak(`${result.feedback}\n\n${result.question ?? ''}`, mood);
+        setShowLegal(true);
+        setAvatar('correct');
       }
     },
     onError: (error) => {
@@ -263,17 +201,15 @@ export default function HermesTutor() {
     onMutate: () => setAvatar('thinking'),
     onSuccess: (result) => {
       applyState(result.state);
-      setFeedbackNote(null);
-      if (result.done) return;
+      setFeedback(null);
+      if (result.done) {
+        setAvatar('finished');
+        return;
+      }
       if (result.next) {
-        // Encadena el siguiente apartado sin obligar a reiniciar la clase.
         explain.mutate({ sectionId: result.next.id, step: 'simple' });
       } else {
         setAvatar('finished');
-        speak(
-          'Terminamos todo el documento. Cada apartado quedó entendido, explicado con términos jurídicos y fijado para el examen.',
-          'finished',
-        );
       }
     },
     onError: (error) => {
@@ -287,507 +223,98 @@ export default function HermesTutor() {
     onSuccess: (result) => {
       applyState(result.state);
       setAvatar('idle');
-      setNotice('Apartado saltado. Queda anotado en “Lo que te falta”.');
+      setFeedback(null);
+      setAnswer('');
+      setNotice('Subtema omitido. Queda anotado en «Lo que te falta» y no cuenta como aprendido.');
+      const next = result.state.current;
+      if (next) explain.mutate({ sectionId: next.id, step: 'simple' });
     },
     onError: (error) => toast.error((error as Error).message),
   });
 
-  const busy = explain.isPending || answerMutation.isPending || complete.isPending || skip.isPending;
+  const busy =
+    explain.isPending || answerMutation.isPending || complete.isPending || skip.isPending || examBusy;
 
-  const setPhaseAndAvatar = (next: LivePhase) => {
-    setLivePhase(next);
-    setAvatar(
-      next === 'speaking'
-        ? 'speaking'
-        : next === 'listening'
-          ? 'listening'
-          : next === 'thinking'
-            ? 'thinking'
-            : next === 'finished'
-              ? 'finished'
-              : 'idle',
-    );
-  };
-
-  const voiceSettings = () => {
-    const settings = profileRef.current;
-    return {
-      voiceUri: settings?.voiceUri ?? null,
-      rate: settings?.voiceRate ?? 1,
-      pitch: settings?.voicePitch ?? 1,
-      lang: settings?.voiceLang ?? 'es-PE',
-    };
-  };
-
-  const assertLive = (token: number) => {
-    if (!liveRef.current || token !== runRef.current) throw new LiveStopped();
-  };
-
-  const waitLive = (ms: number, token: number) =>
-    new Promise<void>((resolve) => window.setTimeout(resolve, ms)).then(() => assertLive(token));
-
-  /** Habla y resuelve cuando termina (o cuando el estudiante pulsa Detener). */
-  const speakLive = async (text: string, mood: HermesState, token: number) => {
-    const clean = text.trim();
-    if (!clean) return;
-    setPhaseAndAvatar('speaking');
-    setAvatar(mood);
-    await new Promise<void>((resolve) => {
-      let settled = false;
-      let watchdog: number | undefined;
-      const cancel = () => {
-        voice.stop();
-        finish();
-      };
-      const finish = () => {
-        if (settled) return;
-        settled = true;
-        if (watchdog) window.clearTimeout(watchdog);
-        if (stopSpeechRef.current === cancel) stopSpeechRef.current = null;
-        resolve();
-      };
-      stopSpeechRef.current = cancel;
-      // Red de seguridad: si el audio realmente se queda colgado, la clase no
-      // puede esperar para siempre. Pero mientras Hermes esté preparando o
-      // hablando, el plazo se renueva: nunca se corta una explicación a medias.
-      const startedAt = Date.now();
-      const guard = () => {
-        if (settled) return;
-        if (Date.now() - startedAt < 300_000 && voice.isActive()) {
-          watchdog = window.setTimeout(guard, 20_000);
-          return;
-        }
-        if (Date.now() - startedAt >= 300_000) voice.stop();
-        finish();
-      };
-      watchdog = window.setTimeout(guard, Math.max(20_000, clean.length * 260));
-      try {
-        voice.speak(
-          clean,
-          {
-            ...voiceSettings(),
-            onStart: () => {
-              setPhaseAndAvatar('speaking');
-              setAvatar(mood);
-            },
-            onEnd: finish,
-          },
-          true,
+  const startExam = async () => {
+    if (!docId || examBusy) return;
+    setExamBusy(true);
+    try {
+      const result = await hermesTutor.createFinalExam(docId);
+      if (result.locked) {
+        setNotice(
+          `Todavía faltan ${result.remaining.length} subtema(s) por recorrer. Termínalos o usa «Pasar al siguiente subtema» para omitirlos antes del examen final.`,
         );
-      } catch {
-        finish();
-      }
-    });
-    assertLive(token);
-  };
-
-  const listenLive = async (token: number) => {
-    setPhaseAndAvatar('listening');
-    setInterim('');
-    // Deja que el altavoz termine de sonar antes de abrir el micrófono.
-    await waitLive(450, token);
-    const result = await new Promise<{ transcript: string; confidence: number | null }>((resolve, reject) => {
-      voice
-        .listen({
-          lang: voiceSettings().lang,
-          timeoutMs: 20_000,
-          onInterim: (text) => setInterim(text),
-        })
-        .then(resolve)
-        .catch(reject)
-        .finally(() => setInterim(''));
-    });
-    assertLive(token);
-    return result;
-  };
-
-  const explainLive = async (step: HermesExplainStep, sectionId?: string) => {
-    setPhaseAndAvatar('thinking');
-    const result = await hermesTutor.explain(docId, { step, sectionId });
-    if ('state' in result) {
-      applyState(result.state);
-      stateRef.current = result.state;
-    }
-    return result;
-  };
-
-  const answerLive = async (text: string) => {
-    setPhaseAndAvatar('thinking');
-    const result = await hermesTutor.answer(docId, text);
-    applyState(result.state);
-    stateRef.current = result.state;
-    return result;
-  };
-
-  const completeLive = async (sectionId?: string) => {
-    setPhaseAndAvatar('thinking');
-    const result = await hermesTutor.complete(docId, sectionId);
-    applyState(result.state);
-    stateRef.current = result.state;
-    return result;
-  };
-
-  const skipLive = async (sectionId?: string) => {
-    setPhaseAndAvatar('thinking');
-    const result = await hermesTutor.skip(docId, sectionId);
-    applyState(result.state);
-    stateRef.current = result.state;
-    return result;
-  };
-
-  const stopLive = () => {
-    liveRef.current = false;
-    runRef.current += 1;
-    const cancel = stopSpeechRef.current;
-    stopSpeechRef.current = null;
-    cancel?.();
-    voice.cancelListen();
-    voice.stop();
-    setInterim('');
-    setLive(false);
-    setPhaseAndAvatar('idle');
-  };
-
-  const finishLive = async (token: number, message?: string) => {
-    if (message) await speakLive(message, 'finished', token);
-    liveRef.current = false;
-    setLive(false);
-    setPhaseAndAvatar('finished');
-    window.setTimeout(() => {
-      if (!liveRef.current) setPhaseAndAvatar('idle');
-    }, 5000);
-  };
-
-  /**
-   * Órdenes habladas. Solo se interpretan frases cortas: una respuesta larga
-   * que mencione «ejemplo» no debe confundirse con una orden.
-   */
-  const parseCommand = (text: string) => {
-    const folded = text
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[¿?¡!.,;:]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    const words = folded.split(' ').filter(Boolean);
-    if (words.length === 0 || words.length > 8) return null;
-    if (/^(detente|deten|para|parar|pausa|pausar|silencio|callate|alto)$/.test(folded)) return 'stop';
-    if (/\b(repite|repetir|otra vez|no te escuche|no escuche)\b/.test(folded)) return 'repeat';
-    if (/\b(mas sencillo|mas simple|no entendi|no entiendo|explicame mejor|explica mejor|otra forma)\b/.test(folded)) {
-      return 'simpler';
-    }
-    if (/\b(otro ejemplo|un ejemplo|ejemplo)\b/.test(folded)) return 'example';
-    if (/\b(siguiente|saltar|salta|pasa|continuemos|continua|avanza)\b/.test(folded)) return 'skip';
-    if (/\b(juridico|juridica|terminos juridicos|en derecho)\b/.test(folded)) return 'legal';
-    if (/\b(preguntame|hazme una pregunta)\b/.test(folded)) return 'question';
-    return null;
-  };
-
-  const handleCommand = async (
-    command: string,
-    section: NonNullable<HermesTutorState['current']>,
-    token: number,
-  ): Promise<{ action: 'continue' | 'return' | 'stop'; question?: string }> => {
-    if (command === 'stop') {
-      stopLive();
-      return { action: 'stop' };
-    }
-    if (command === 'skip') {
-      await skipLive(section.id);
-      await speakLive('Dejamos este apartado para después. Pasamos al siguiente.', 'surprised', token);
-      return { action: 'return' };
-    }
-    if (command === 'simpler' || command === 'example') {
-      const result = await explainLive(command, section.id);
-      if ('done' in result && result.done) return { action: 'return' };
-      await speakLive(result.simple ?? 'Te lo explico de otra forma.', 'incorrect', token);
-      const check = await explainLive('check', section.id);
-      return { action: 'continue', question: 'question' in check ? check.question : undefined };
-    }
-    if (command === 'legal') {
-      const result = await explainLive('legal', section.id);
-      if ('done' in result && result.done) return { action: 'return' };
-      await speakLive(result.legal ?? '', 'speaking', token);
-      const check = await explainLive('check', section.id);
-      return { action: 'continue', question: 'question' in check ? check.question : undefined };
-    }
-    // «Repite» y «pregúntame»: el bucle vuelve a leer la pregunta.
-    return { action: 'continue' };
-  };
-
-  const askAndListen = async (
-    question: string,
-    section: NonNullable<HermesTutorState['current']>,
-    token: number,
-  ) => {
-    let activeQuestion = question;
-    let misses = 0;
-
-    while (liveRef.current && token === runRef.current) {
-      await speakLive(activeQuestion, 'speaking', token);
-      let heard = '';
-      try {
-        const result = await listenLive(token);
-        heard = result.transcript.trim();
-      } catch (error) {
-        if (error instanceof LiveStopped) throw error;
-        const message = (error as Error).message;
-        if (/permiso|micr[oó]fono|no se encontr[oó]|reconocimiento de voz no/i.test(message)) {
-          stopLive();
-          setNotice(`${message} Puedes escribir tu respuesta abajo.`);
-          setManualOpen(true);
-          return;
-        }
-        misses += 1;
-        if (misses >= 2) {
-          await speakLive('No te escuché. Acércate al micrófono y repite tu respuesta.', 'surprised', token);
-        }
-        continue;
-      }
-
-      if (!heard) {
-        misses += 1;
-        if (misses % 2 === 0) {
-          await speakLive('No te escuché. Repite tu respuesta, por favor.', 'surprised', token);
-        }
-        continue;
-      }
-      misses = 0;
-
-      const command = parseCommand(heard);
-      if (command) {
-        const outcome = await handleCommand(command, section, token);
-        if (outcome.action === 'stop' || outcome.action === 'return') return;
-        if (outcome.question) activeQuestion = outcome.question;
-        continue;
-      }
-
-      let result;
-      try {
-        result = await answerLive(heard);
-      } catch (error) {
-        if (error instanceof LiveStopped) throw error;
-        await speakLive('No pude revisar tu respuesta. Inténtalo otra vez.', 'error', token);
-        continue;
-      }
-
-      if (result.done) {
-        await finishLive(token, 'Terminamos todo el documento. Muy bien.');
         return;
       }
-
-      if (result.stage === 'memory') {
-        const memoryText = `${result.feedback}\n\n${result.memory ?? ''}\n\nPalabras clave: ${(result.keywords ?? []).join(', ')}`;
-        await speakLive(memoryText, 'correct', token);
-        const done = await completeLive(section.id);
-        if (done.done || !done.next) {
-          await finishLive(token, 'Terminamos todo el documento. Cada apartado quedó aprendido.');
-        }
-        return;
-      }
-
-      if (result.stage === 'check' && result.question) {
-        activeQuestion = result.question;
-        await speakLive(result.feedback, 'correct', token);
-        continue;
-      }
-
-      if (result.stage === 'simple' && result.reteach) {
-        await speakLive(`${result.feedback}\n\n${result.reteach}`, 'incorrect', token);
-        const check = await explainLive('check', section.id);
-        if ('done' in check && check.done) return;
-        activeQuestion = check.question ?? activeQuestion;
-        continue;
-      }
-
-      await speakLive(result.feedback, 'partial', token);
-    }
-  };
-
-  const runLive = async (token: number) => {
-    let st = stateRef.current;
-    if (!st) {
-      st = await hermesTutor.state(docId);
-      applyState(st);
-      stateRef.current = st;
-    }
-
-    while (liveRef.current && token === runRef.current) {
-      st = stateRef.current;
-      if (!st) break;
-      const section = st.current;
-      if (!section) {
-        if (st.finished) {
-          await finishLive(token, 'Terminamos todo el documento. Muy bien.');
-        } else {
-          await finishLive(token, 'No quedan apartados pendientes. Puedes repasar lo que te falta cuando quieras.');
-        }
-        return;
-      }
-
-      try {
-        if (section.stage === 'simple') {
-          let simple = section.simple;
-          if (!simple) {
-            const result = await explainLive('simple', section.id);
-            if ('done' in result && result.done) return;
-            simple = result.simple ?? '';
-          }
-          await speakLive(simple, 'speaking', token);
-          const legal = await explainLive('legal', section.id);
-          if ('done' in legal && legal.done) return;
-          await speakLive(legal.legal ?? '', 'speaking', token);
-          const check = await explainLive('check', section.id);
-          if ('done' in check && check.done) return;
-          await askAndListen(check.question ?? '', section, token);
-        } else if (section.stage === 'legal') {
-          let legal = section.legal;
-          if (!legal) {
-            const result = await explainLive('legal', section.id);
-            if ('done' in result && result.done) return;
-            legal = result.legal ?? '';
-          }
-          await speakLive(legal, 'speaking', token);
-          const check = await explainLive('check', section.id);
-          if ('done' in check && check.done) return;
-          await askAndListen(check.question ?? '', section, token);
-        } else if (section.stage === 'check') {
-          let question = section.question;
-          if (!question) {
-            const result = await explainLive('check', section.id);
-            if ('done' in result && result.done) return;
-            question = result.question ?? '';
-          }
-          await askAndListen(question ?? '', section, token);
-        } else if (section.stage === 'memory') {
-          const memory = `${section.memory ?? ''}\n\nPalabras clave: ${section.keywords.join(', ')}`;
-          await speakLive(memory, 'correct', token);
-          const done = await completeLive(section.id);
-          if (done.done || !done.next) {
-            await finishLive(token, 'Terminamos todo el documento. Cada apartado quedó aprendido.');
-            return;
-          }
-        }
-      } catch (error) {
-        if (error instanceof LiveStopped) return;
-        await speakLive('Tuve un problema para continuar. Lo intentamos otra vez.', 'error', token);
-        await waitLive(1200, token);
-      }
-    }
-  };
-
-  /**
-   * Dos entradas distintas, no un botón disfrazado:
-   * - «Comenzar clase» vuelve a explicar el apartado actual desde cero.
-   * - «Continuar clase» retoma exactamente la etapa guardada y habla desde ahí.
-   */
-  const startLive = async (mode: 'start' | 'continue') => {
-    if (liveRef.current || busy || !docId) return;
-    liveRef.current = true;
-    const token = ++runRef.current;
-    setLive(true);
-    setManualOpen(false);
-    setNotice(null);
-    setFeedbackNote(null);
-    try {
-      // Se habla dentro del mismo toque para desbloquear el audio del navegador.
-      await speakLive(
-        mode === 'start' ? 'Empecemos la clase.' : 'Continuamos donde lo dejamos.',
-        'speaking',
-        token,
-      );
-
-      let st = stateRef.current;
-      if (!st) {
-        st = await hermesTutor.state(docId);
-        applyState(st);
-        stateRef.current = st;
-      }
-
-      if (mode === 'start') {
-        const target = st.current ?? st.weak[0] ?? null;
-        if (!target) {
-          await speakLive('Ya aprendiste todos los apartados de este documento.', 'finished', token);
-          liveRef.current = false;
-          setLive(false);
-          setPhaseAndAvatar('finished');
-          return;
-        }
-        // Vuelve a la explicación sencilla del apartado elegido. Esta es la
-        // única entrada que reinicia la etapa; abrir la página no lo hace.
-        const reset = await explainLive('simple', target.id);
-        if ('done' in reset && reset.done) {
-          liveRef.current = false;
-          setLive(false);
-          setPhaseAndAvatar('idle');
-          return;
-        }
-      }
-
-      await runLive(token);
-    } catch (error) {
-      if (!(error instanceof LiveStopped)) {
-        setNotice((error as Error).message);
-        stopLive();
-      }
-    }
-  };
-
-  /**
-   * Botón manual de respaldo: lee la etapa actual sin abrir el micrófono.
-   */
-  const startClass = () => {
-    if (busy) return;
-    if (!current) {
-      explain.mutate({ step: 'simple' });
-      return;
-    }
-    if (current.stage === 'check' && current.question) {
-      speak(current.question, 'speaking');
-      return;
-    }
-    if (current.stage === 'legal' && current.legal) {
-      speak(current.legal, 'speaking');
-      return;
-    }
-    if (current.stage === 'memory' && current.memory) {
-      speak(`${current.memory}\n\nPalabras clave: ${current.keywords.join(', ')}`, 'correct');
-      return;
-    }
-    if (current.stage === 'simple' && current.simple) {
-      speak(current.simple, 'speaking');
-      return;
-    }
-    explain.mutate({ sectionId: current.id, step: current.stage });
-  };
-
-  const startMic = async () => {
-    if (listening) return;
-    // Nunca se escucha mientras Hermes habla: el micrófono transcribiría su
-    // propia voz y la respuesta quedaría contaminada.
-    voice.stop();
-    setListening(true);
-    setAvatar('listening');
-    try {
-      const result = await voice.listen({ lang: profile.data?.profile.voiceLang ?? 'es-PE' });
-      setAnswer((prev) => `${prev} ${result.transcript}`.trim());
-      setAvatar('idle');
+      setExamView(result);
+      setExamResult(null);
+      setExamOpen(true);
+      setExamAnswer('');
+      setExamChoice(null);
+      setNotice(null);
     } catch (error) {
       toast.error((error as Error).message);
-      setAvatar('idle');
     } finally {
-      setListening(false);
+      setExamBusy(false);
     }
   };
 
-  const currentText = (() => {
-    if (!current) return '';
-    if (current.stage === 'simple') return current.simple ?? STAGE_FALLBACK_TEXT.simple;
-    if (current.stage === 'legal') return current.legal ?? STAGE_FALLBACK_TEXT.legal;
-    if (current.stage === 'check') return current.question ?? STAGE_FALLBACK_TEXT.check;
-    return `${current.memory ?? STAGE_FALLBACK_TEXT.memory}\n\nPalabras clave: ${current.keywords.join(', ')}`;
-  })();
+  const submitExam = async () => {
+    if (!examView?.next || examBusy) return;
+    const question = examView.next;
+    const hasChoice = question.options.length > 0;
+    if (!hasChoice && !examAnswer.trim()) {
+      toast.error('Escribe una respuesta antes de continuar.');
+      return;
+    }
+    if (hasChoice && examChoice === null) {
+      toast.error('Elige una opción antes de continuar.');
+      return;
+    }
+    setExamBusy(true);
+    try {
+      const response = await hermesTutor.answerFinalExam(docId, {
+        questionId: question.id,
+        answerText: hasChoice ? '' : examAnswer,
+        answerIndex: hasChoice ? examChoice : null,
+      });
+      setExamView(response.view);
+      setExamAnswer('');
+      setExamChoice(null);
+      if (response.finished) {
+        const result = await hermesTutor.finishFinalExam(docId);
+        setExamResult(result);
+        setExamView(response.view);
+      }
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setExamBusy(false);
+    }
+  };
+
+  const openResult = async () => {
+    if (!docId || examBusy) return;
+    setExamBusy(true);
+    try {
+      setExamResult(await hermesTutor.finalExamResult(docId));
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setExamBusy(false);
+    }
+  };
+
+  const reviewWeak = (sectionId?: string | null) => {
+    setExamOpen(false);
+    setExamResult(null);
+    if (sectionId) {
+      explain.mutate({ sectionId, step: 'simple' });
+      return;
+    }
+    const weak = state?.weak[0];
+    if (weak) explain.mutate({ sectionId: weak.id, step: 'simple' });
+  };
 
   if (!docId) {
     return (
@@ -795,7 +322,7 @@ export default function HermesTutor() {
         <SectionHeader
           eyebrow="Hermes"
           title="Tutoría de estudio"
-          description="Hermes te enseña el documento completo, apartado por apartado: primero desde cero, luego con términos jurídicos, después comprueba que entendiste y al final te ayuda a memorizarlo."
+          description="Hermes te enseña el documento completo, subtema por subtema: primero desde cero, luego con términos jurídicos, después comprueba que entendiste y al final te ayuda a memorizarlo. Todo por escrito."
         />
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           {documents.isLoading && <Skeleton className="h-24 w-full" />}
@@ -840,8 +367,30 @@ export default function HermesTutor() {
   }
 
   const progress = state.progress;
-  const finished = state.finished;
   const stageIndex = current ? STAGE_INDEX[current.stage] : -1;
+  const allCovered = progress.total > 0 && progress.taught === progress.total;
+  const examFinished = examView?.exam.status === 'completed';
+  const examActive = examView?.exam.status === 'active';
+
+  const previous = (() => {
+    if (!current) return null;
+    const index = state.sections.findIndex((section) => section.id === current.id);
+    return index > 0 ? state.sections[index - 1] : null;
+  })();
+
+  const currentText = (() => {
+    if (!current) return '';
+    if (current.stage === 'simple') return current.simple ?? '';
+    if (current.stage === 'legal') return current.legal ?? '';
+    if (current.stage === 'check') return current.question ?? '';
+    return current.memory ?? '';
+  })();
+
+  const startClass = () => {
+    if (busy) return;
+    if (!current) return;
+    explain.mutate({ sectionId: current.id, step: current.simple ? current.stage : 'simple' });
+  };
 
   return (
     <div>
@@ -850,12 +399,12 @@ export default function HermesTutor() {
           eyebrow="Tutoría de estudio"
           title={state.document.name}
           description={
-            finished
-              ? 'Terminaste todo el contenido de este documento.'
-              : 'Una idea a la vez: entender, decirlo en jurídico, comprobar y memorizar.'
+            state.finished
+              ? 'Dominaste todo el contenido de este documento.'
+              : 'Una idea a la vez: entender, decirlo en jurídico, comprobar y memorizar. Sin voz: todo por escrito.'
           }
         />
-        <button className="btn btn-sm" onClick={() => { stopLive(); setDocId(''); }}>
+        <button className="btn btn-sm" onClick={() => { setDocId(''); setExamView(null); setExamOpen(false); }}>
           <FileText size={14} /> Cambiar documento
         </button>
       </div>
@@ -865,7 +414,7 @@ export default function HermesTutor() {
           <section className="card relative overflow-hidden p-5 text-center">
             <div className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-fg/[.03] to-transparent" />
             <div className="relative flex flex-col items-center">
-              <HermesTutorAvatar size={190} state={avatar} />
+              <HermesTutorAvatar size={150} state={avatar} />
               <p className="mt-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-fg/40">
                 {AVATAR_LABEL[avatar] ?? 'Hermes'}
               </p>
@@ -881,46 +430,69 @@ export default function HermesTutor() {
                   />
                 </div>
                 <p className="mt-1.5 text-[11px] text-fg/40">
-                  {progress.understood} de {progress.total} apartados · {progress.covered}% explicado
+                  {progress.understood} de {progress.total} subtemas dominados · {progress.covered}% recorrido
                 </p>
               </div>
             </div>
           </section>
 
-          {finished ? (
-            <section className="card p-5">
-              <h2 className="font-display text-lg text-fg">Terminaste el documento completo</h2>
-              <p className="mt-1 text-[12.5px] leading-relaxed text-fg/55">
-                Estudiaste las {progress.total} secciones de «{state.document.name}»: cada una con explicación
-                sencilla, lenguaje jurídico, comprobación y fijación para el examen. Si quieres reforzar algo,
-                revisa la lista de la derecha.
-              </p>
-              {state.weak.length > 0 && (
-                <button
-                  className="btn btn-primary btn-sm mt-4"
-                  onClick={() => explain.mutate({ sectionId: state.weak[0].id, step: 'simple' })}
-                  disabled={busy}
-                >
-                  <Sparkles size={14} /> Reforzar lo que me falta
-                </button>
-              )}
-            </section>
+          {examOpen ? (
+            <ExamPanel
+              view={examView}
+              result={examResult}
+              busy={examBusy}
+              answer={examAnswer}
+              choice={examChoice}
+              onAnswer={setExamAnswer}
+              onChoice={setExamChoice}
+              onSubmit={() => void submitExam()}
+              onResult={() => void openResult()}
+              onReview={reviewWeak}
+              onRetake={() => void startExam()}
+              onClose={() => setExamOpen(false)}
+            />
           ) : (
-            <section className="card p-5">
+            <>
+              {!current && (
+                <section className="card p-5">
+                  <h2 className="font-display text-lg text-fg">
+                    {state.finished ? 'Terminaste el documento completo' : 'Recorriste todos los subtemas'}
+                  </h2>
+                  <p className="mt-1 text-[12.5px] leading-relaxed text-fg/55">
+                    {state.finished
+                      ? `Dominaste los ${progress.total} subtemas de «${state.document.name}». Puedes presentar el examen final o repasar lo que quieras.`
+                      : `Ya viste los ${progress.total} subtemas, pero ${state.weak.length} quedaron pendientes o necesitan refuerzo. Puedes repasarlos antes del examen final.`}
+                  </p>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <button className="btn btn-primary btn-sm" onClick={() => void startExam()} disabled={busy}>
+                      <GraduationCap size={14} /> {examFinished ? 'Volver a presentar el examen final' : 'Presentar examen final'}
+                    </button>
+                    {state.weak.length > 0 && (
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => explain.mutate({ sectionId: state.weak[0].id, step: 'simple' })}
+                        disabled={busy}
+                      >
+                        <Sparkles size={14} /> Reforzar lo que me falta
+                      </button>
+                    )}
+                  </div>
+                </section>
+              )}
+
               {current && (
-                <>
+                <section className="card p-5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider', STATUS_TONE[current.status])}>
                       {STATUS_LABEL[current.status]}
                     </span>
                     <span className="text-[11px] text-fg/40">
-                      Sección {current.position + 1} de {progress.total}
+                      Subtema {current.position + 1} de {progress.total}
                       {current.page ? ` · página ${current.page}` : ''}
                     </span>
                   </div>
                   <h2 className="mt-2 font-display text-xl leading-tight text-fg">{current.title}</h2>
 
-                  {/* Ruta de la clase: siempre las mismas cuatro etapas. */}
                   <ol className="mt-3 flex flex-wrap gap-1.5">
                     {STAGES.map((step, index) => {
                       const done = index < stageIndex;
@@ -946,88 +518,99 @@ export default function HermesTutor() {
                     })}
                   </ol>
 
-                  {/* Clase en vivo: un solo botón para empezar o detener.
-                      Hermes explica, pregunta y vuelve a escuchar solo. */}
-                  <div className="mt-3 rounded-2xl border border-line/70 bg-fg/[.02] p-4">
-                    <div className="flex flex-col items-center gap-2">
-                      {live ? (
-                        <button
-                          className="btn btn-sm min-w-44 border-rose-500/30 text-rose-600 hover:bg-rose-500/[.06] dark:text-rose-300"
-                          onClick={stopLive}
-                        >
-                          <Square size={13} /> Detener
-                        </button>
-                      ) : (
-                        <div className="flex flex-wrap justify-center gap-2">
-                          <button
-                            className="btn btn-primary btn-sm"
-                            onClick={() => void startLive('start')}
-                            disabled={busy}
-                          >
-                            <Play size={14} /> Comenzar clase
-                          </button>
-                          <button
-                            className="btn btn-sm"
-                            onClick={() => void startLive('continue')}
-                            disabled={busy || !current}
-                          >
-                            <ChevronRight size={14} /> Continuar clase
-                          </button>
-                        </div>
-                      )}
-                      <p className="text-center text-[11px] leading-relaxed text-fg/45">
-                        {live
-                          ? livePhase === 'listening'
-                            ? 'Te escucho… habla ahora. Cuando termines, sigo solo.'
-                            : livePhase === 'thinking'
-                              ? 'Revisando tu respuesta…'
-                              : livePhase === 'speaking'
-                                ? 'Hermes está hablando. Espera a que termine y responde.'
-                                : 'La clase sigue sola. Habla cuando Hermes termine.'
-                          : 'Comenzar explica el apartado desde cero; Continuar retoma donde quedaste. En ambos Hermes habla y luego te escucha.'}
-                      </p>
-                      {voice.preparing && (
-                        <span className="text-[11px] text-fg/45">
-                          Preparando tu voz clonada… puedes ir leyendo
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-3 text-center text-[10.5px] leading-relaxed text-fg/35">
-                      Órdenes por voz: «más sencillo», «otro ejemplo», «repite», «siguiente», «detente».
-                    </p>
-                  </div>
-
-                  {feedbackNote && current.stage === 'simple' && (
-                    <p className="mt-3 rounded-xl border border-amber-500/20 bg-amber-500/[.06] px-3 py-2 text-[12px] leading-relaxed text-fg/70">
-                      {feedbackNote}
-                    </p>
-                  )}
-
+                  {/* Nada se muestra de golpe: primero lo sencillo, luego lo
+                      jurídico y solo después las preguntas. */}
                   {current.stage === 'simple' && !current.simple && (
                     <div className="mt-4 rounded-2xl border border-line/70 bg-fg/[.02] p-4">
                       <p className="text-[13px] leading-relaxed text-fg/65">
                         {current.attempts > 0
-                          ? 'La última vez nos quedamos aquí. Retomamos desde la explicación sencilla.'
+                          ? 'Retomamos este subtema desde la explicación sencilla.'
                           : 'Empezamos desde cero: una idea cotidiana, un ejemplo y qué significa. Todavía no necesitas saber ningún término jurídico.'}
                       </p>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <button
+                          className="btn btn-primary btn-sm"
+                          onClick={() => explain.mutate({ sectionId: current.id, step: 'simple' })}
+                          disabled={busy}
+                        >
+                          <PlayIcon /> Comenzar clase
+                        </button>
+                        <button className="btn btn-sm" onClick={startClass} disabled={busy}>
+                          <ChevronRight size={14} /> Continuar clase
+                        </button>
+                      </div>
                     </div>
                   )}
 
-                  {current.stage !== 'check' && (current.simple || current.legal || current.memory) && (
+                  {current.simple && (
                     <div className="mt-4 rounded-2xl border border-line/70 bg-fg/[.02] p-4">
-                      <p className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-fg/75">
-                        {currentText}
+                      <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-fg/40">
+                        Explicación sencilla
                       </p>
-                      {current.stage === 'memory' && current.keywords.length > 0 && (
-                        <div className="mt-3 flex flex-wrap gap-1.5">
-                          {current.keywords.map((keyword) => (
-                            <span key={keyword} className="rounded-full bg-fg/[.06] px-2.5 py-1 text-[11px] text-fg/65">
-                              {keyword}
-                            </span>
-                          ))}
+                      <p className="mt-1.5 whitespace-pre-wrap text-[13.5px] leading-relaxed text-fg/80">
+                        {current.simple}
+                      </p>
+                      {current.stage === 'simple' && (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => explain.mutate({ sectionId: current.id, step: 'legal' })}
+                            disabled={busy}
+                          >
+                            Ya entendí lo sencillo: ver explicación jurídica <ChevronRight size={13} />
+                          </button>
+                          <button
+                            className="btn btn-sm"
+                            onClick={() => explain.mutate({ sectionId: current.id, step: 'simpler' })}
+                            disabled={busy}
+                          >
+                            <Lightbulb size={13} /> Más sencillo
+                          </button>
+                          <button
+                            className="btn btn-sm"
+                            onClick={() => explain.mutate({ sectionId: current.id, step: 'example' })}
+                            disabled={busy}
+                          >
+                            <Sparkles size={13} /> Otro ejemplo
+                          </button>
                         </div>
                       )}
                     </div>
+                  )}
+
+                  {current.legal && (showLegal || current.stage !== 'simple') && (
+                    <div className="mt-3 rounded-2xl border border-sky-500/20 bg-sky-500/[.04] p-4">
+                      <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-sky-700/80 dark:text-sky-300/80">
+                        Explicación jurídica
+                      </p>
+                      <p className="mt-1.5 whitespace-pre-wrap text-[13.5px] leading-relaxed text-fg/80">
+                        {current.legal}
+                      </p>
+                      {current.stage === 'legal' && (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => explain.mutate({ sectionId: current.id, step: 'check' })}
+                            disabled={busy}
+                          >
+                            Comenzar las preguntas <ChevronRight size={13} />
+                          </button>
+                          <button
+                            className="btn btn-sm"
+                            onClick={() => explain.mutate({ sectionId: current.id, step: 'simple' })}
+                            disabled={busy}
+                          >
+                            <RotateCcw size={13} /> Ver otra vez lo sencillo
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {current.stage === 'legal' && !current.legal && (
+                    <p className="mt-3 text-[12px] text-fg/45">
+                      La explicación jurídica se está preparando.
+                    </p>
                   )}
 
                   {current.stage === 'check' && (
@@ -1044,176 +627,167 @@ export default function HermesTutor() {
                         <p className="mt-1 text-[14.5px] leading-relaxed text-fg/85">{current.question}</p>
                       </div>
 
-                      {manualOpen ? (
-                        <form
-                          onSubmit={(event) => {
-                            event.preventDefault();
-                            if (answer.trim()) {
-                              stopLive();
-                              answerMutation.mutate(answer.trim());
-                            }
-                          }}
-                          className="space-y-2"
-                        >
-                          <textarea
-                            ref={answerRef}
-                            className="input min-h-[90px] w-full resize-y"
-                            placeholder="Escribe tu respuesta con tus palabras…"
-                            value={answer}
-                            onChange={(event) => setAnswer(event.target.value)}
-                          />
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button type="submit" className="btn btn-primary btn-sm" disabled={!answer.trim() || busy}>
-                              <Check size={14} /> Enviar respuesta
-                            </button>
-                            <button
-                              type="button"
-                              className={cn('btn btn-sm', listening && 'ring-2 ring-sky-400/40')}
-                              onClick={startMic}
-                              disabled={listening || busy}
-                            >
-                              {listening ? <MicOff size={14} /> : <Mic size={14} />}
-                              {listening ? 'Escuchando…' : 'Dictar'}
-                            </button>
-                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setManualOpen(false)}>
-                              Ocultar teclado
-                            </button>
-                          </div>
-                          {feedbackNote && (
-                            <p className="rounded-xl border border-amber-500/20 bg-amber-500/[.06] px-3 py-2 text-[12px] leading-relaxed text-fg/70">
-                              {feedbackNote}
-                            </p>
-                          )}
-                        </form>
-                      ) : (
-                        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-line/70 bg-fg/[.02] p-3">
-                          <p className="text-[12px] leading-relaxed text-fg/55">
-                            {live
-                              ? 'Habla cuando Hermes termine: tu respuesta se envía sola.'
-                              : 'Puedes responder hablando con la clase en vivo o escribir.'}
-                          </p>
+                      <form
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          if (answer.trim() && !busy) answerMutation.mutate(answer.trim());
+                        }}
+                        className="space-y-2"
+                      >
+                        <textarea
+                          ref={answerRef}
+                          className="input min-h-[100px] w-full resize-y"
+                          placeholder="Escribe tu respuesta con tus palabras. No hace falta copiar el texto."
+                          value={answer}
+                          onChange={(event) => setAnswer(event.target.value)}
+                          disabled={busy}
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button type="submit" className="btn btn-primary btn-sm" disabled={!answer.trim() || busy}>
+                            <Check size={14} /> Enviar respuesta
+                          </button>
                           <button
                             type="button"
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => {
-                              stopLive();
-                              setManualOpen(true);
-                            }}
+                            className="btn btn-sm"
+                            onClick={() => explain.mutate({ sectionId: current.id, step: 'simpler' })}
+                            disabled={busy}
                           >
-                            <PenLine size={13} /> Prefiero escribir
+                            <Lightbulb size={13} /> Explícamelo más sencillo
                           </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => explain.mutate({ sectionId: current.id, step: 'example' })}
+                            disabled={busy}
+                          >
+                            <Sparkles size={13} /> Otro ejemplo
+                          </button>
+                        </div>
+                      </form>
+
+                      {feedback && (
+                        <div className={cn('rounded-2xl border p-4 text-[12.5px] leading-relaxed', VERDICT_TONE[feedback.verdict])}>
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] opacity-70">
+                            {VERDICT_LABEL[feedback.verdict]}
+                          </p>
+                          <p className="mt-1 whitespace-pre-wrap">{feedback.text}</p>
+                          {feedback.reteach && (
+                            <div className="mt-2 rounded-xl border border-line/60 bg-paper/60 p-3">
+                              <p className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-fg/40">
+                                Otra forma de explicarlo
+                              </p>
+                              <p className="mt-1 whitespace-pre-wrap text-fg/70">{feedback.reteach}</p>
+                            </div>
+                          )}
+                          <p className="mt-2 text-[11px] text-fg/45">
+                            La misma pregunta sigue abierta: corrige lo que falta y vuelve a intentarlo.
+                          </p>
                         </div>
                       )}
                     </div>
                   )}
 
-                  {/* Conversación real de la clase: lo que Hermes explicó,
-                      lo que preguntó y lo que el estudiante respondió. */}
-                  <section className="mt-4 rounded-2xl border border-line/70 bg-fg/[.02] p-3">
-                    <div className="flex items-center justify-between">
-                      <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-fg/40">Conversación</p>
-                      {live && <span className="text-[10.5px] text-fg/40">{LIVE_PHASE_LABEL[livePhase]}</span>}
-                    </div>
-                    <div className="mt-2 max-h-64 space-y-2 overflow-y-auto pr-1">
-                      {(state.messages ?? []).slice(-10).map((message) => (
-                        <div
-                          key={message.id}
-                          className={cn(
-                            'rounded-2xl px-3 py-2 text-[12px] leading-relaxed',
-                            message.role === 'user'
-                              ? 'ml-6 bg-sky-500/10 text-fg/80'
-                              : 'mr-6 bg-fg/[.04] text-fg/70',
-                          )}
-                        >
-                          {message.content}
-                        </div>
-                      ))}
-                      {interim && (
-                        <div className="ml-6 rounded-2xl bg-sky-500/10 px-3 py-2 text-[12px] italic text-sky-700 dark:text-sky-300">
-                          {interim}…
-                        </div>
-                      )}
-                    </div>
-                  </section>
-
-                  {/* Controles manuales para quien prefiera botones. La clase
-                      en vivo los deja fuera del camino principal. */}
-                  {!live && (
-                  <details className="mt-4 border-t border-line/60 pt-3">
-                    <summary className="cursor-pointer text-[11.5px] text-fg/45">Controles manuales (opcional)</summary>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                    <button className="btn btn-sm" onClick={startClass} disabled={busy}>
-                      <Play size={13} /> Continuar explicación
-                    </button>
-                    {current.stage === 'simple' && current.simple && (
-                      <button
-                        className="btn btn-primary btn-sm"
-                        onClick={() => explain.mutate({ sectionId: current.id, step: 'legal' })}
-                        disabled={busy}
-                      >
-                        Ya lo entendí: lenguaje jurídico <ChevronRight size={13} />
-                      </button>
-                    )}
-                    {current.stage === 'legal' && (
-                      <>
+                  {current.stage === 'memory' && (
+                    <div className="mt-4 space-y-3">
+                      <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/[.05] p-4">
+                        <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-emerald-700/80 dark:text-emerald-300/80">
+                          Para memorizar
+                        </p>
+                        <p className="mt-1.5 whitespace-pre-wrap text-[13.5px] leading-relaxed text-fg/80">
+                          {current.memory || 'Repasa la definición y los elementos principales de este subtema.'}
+                        </p>
+                        {current.keywords.length > 0 && (
+                          <div className="mt-3 flex flex-wrap gap-1.5">
+                            {current.keywords.map((keyword) => (
+                              <span key={keyword} className="rounded-full bg-fg/[.06] px-2.5 py-1 text-[11px] text-fg/65">
+                                {keyword}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
                         <button
                           className="btn btn-primary btn-sm"
-                          onClick={() => explain.mutate({ sectionId: current.id, step: 'check' })}
+                          onClick={() => complete.mutate()}
                           disabled={busy}
                         >
-                          Comprobar lo que entendí <ChevronRight size={13} />
+                          <Check size={14} /> Ya puedo explicarlo: marcar como aprendido
                         </button>
                         <button
                           className="btn btn-sm"
-                          onClick={() => explain.mutate({ sectionId: current.id, step: 'simple' })}
+                          onClick={() => explain.mutate({ sectionId: current.id, step: 'check' })}
                           disabled={busy}
                         >
-                          <RotateCcw size={13} /> Ver otra vez lo sencillo
+                          <RotateCcw size={13} /> Repetir preguntas
                         </button>
-                      </>
-                    )}
-                    {current.stage === 'memory' && (
-                      <button
-                        className="btn btn-primary btn-sm"
-                        onClick={() => complete.mutate()}
-                        disabled={busy}
-                      >
-                        <Check size={13} /> Ya puedo explicarlo
-                      </button>
-                    )}
-
-                    <button
-                      className="btn btn-sm"
-                      onClick={() => explain.mutate({ sectionId: current.id, step: 'simpler' })}
-                      disabled={busy}
-                    >
-                      <Lightbulb size={13} /> Más sencillo
-                    </button>
-                    <button
-                      className="btn btn-sm"
-                      onClick={() => explain.mutate({ sectionId: current.id, step: 'example' })}
-                      disabled={busy}
-                    >
-                      <Sparkles size={13} /> Otro ejemplo
-                    </button>
-                    {current.stage === 'check' && (
-                      <button className="btn btn-ghost btn-sm" onClick={() => skip.mutate(current.id)} disabled={busy}>
-                        <SkipForward size={13} /> Saltar apartado
-                      </button>
-                    )}
+                      </div>
                     </div>
-                  </details>
                   )}
 
-                  {notice && <p className="mt-2 text-[11.5px] text-fg/45">{notice}</p>}
-                  {voice.error && (
-                    <p className="mt-2 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-amber-700 dark:text-amber-300">
-                      {voice.error}
+                  {current.stage === 'check' && feedback?.verdict === 'correct' && (
+                    <p className="mt-3 text-[12px] text-emerald-700 dark:text-emerald-300">
+                      Respuesta correcta. Puedes continuar con la siguiente pregunta o con la memorización.
                     </p>
                   )}
-                </>
+
+                  {currentText === '' && current.stage !== 'simple' && (
+                    <button className="btn btn-sm mt-3" onClick={startClass} disabled={busy}>
+                      <ChevronRight size={13} /> Continuar clase
+                    </button>
+                  )}
+
+                  <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-line/60 pt-3">
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        if (!previous) return;
+                        setFeedback(null);
+                        explain.mutate({ sectionId: previous.id, step: 'simple' });
+                      }}
+                      disabled={busy || !previous}
+                    >
+                      <ArrowLeft size={13} /> Subtema anterior
+                    </button>
+                    <button
+                      className="btn btn-ghost btn-sm !text-rose-600 dark:!text-rose-300"
+                      onClick={() => skip.mutate(current.id)}
+                      disabled={busy}
+                    >
+                      <SkipForward size={13} /> PASAR AL SIGUIENTE SUBTEMA
+                    </button>
+                    <span className="text-[10.5px] text-fg/35">
+                      Omitir no cuenta como aprendido.
+                    </span>
+                  </div>
+
+                  {notice && <p className="mt-2 text-[11.5px] text-fg/45">{notice}</p>}
+                </section>
               )}
-            </section>
+
+              {allCovered && current && (
+                <section className="card p-5">
+                  <h2 className="flex items-center gap-2 font-display text-lg text-fg">
+                    <GraduationCap size={18} /> Examen final
+                  </h2>
+                  <p className="mt-1 text-[12.5px] leading-relaxed text-fg/55">
+                    Cuando termines el recorrido, podrás presentar un examen final de todo el documento. No se
+                    muestran pistas ni respuestas durante la prueba; la nota se entrega al final, sobre 20.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button className="btn btn-primary btn-sm" onClick={() => void startExam()} disabled={busy}>
+                      <GraduationCap size={14} />
+                      {examFinished ? 'Volver a presentar el examen final' : examActive ? 'Continuar examen final' : 'Presentar examen final'}
+                    </button>
+                    {examActive && (
+                      <button className="btn btn-sm" onClick={() => setExamOpen(true)} disabled={busy}>
+                        Continuar
+                      </button>
+                    )}
+                  </div>
+                </section>
+              )}
+            </>
           )}
         </div>
 
@@ -1252,7 +826,7 @@ export default function HermesTutor() {
           <section className="card p-4">
             <h3 className="font-display text-[15px] text-fg">Lo que te falta</h3>
             {state.weak.length === 0 ? (
-              <p className="mt-2 text-[12px] text-fg/45">Nada pendiente: ya aprendiste todas las secciones.</p>
+              <p className="mt-2 text-[12px] text-fg/45">Nada pendiente: ya dominas todas las secciones.</p>
             ) : (
               <>
                 <ul className="mt-2 space-y-1.5">
@@ -1280,18 +854,258 @@ export default function HermesTutor() {
           </section>
 
           <section className="card p-4">
-            <h3 className="flex items-center gap-1.5 font-display text-[15px] text-fg"><Volume2 size={15} /> Voz</h3>
+            <h3 className="flex items-center gap-1.5 font-display text-[15px] text-fg">
+              <AlertTriangle size={15} /> Modo texto
+            </h3>
             <p className="mt-1 text-[11.5px] leading-relaxed text-fg/45">
-              {voice.engine === 'neural'
-                ? 'Hermes usa la misma voz neuronal configurada en todos los modos.'
-                : 'Hermes usa la misma voz natural de este dispositivo en chat, tutoría, exámenes y grupos.'}
+              Hermes ya no habla ni escucha: todas las explicaciones, preguntas y correcciones aparecen en
+              pantalla para que puedas leerlas a tu ritmo.
             </p>
-            <Link to="/hermes/personalizar" className="mt-2 inline-flex text-[11.5px] text-fg/50 hover:text-fg">
-              Ajustar la voz <ChevronRight size={12} className="ml-0.5" />
-            </Link>
           </section>
         </aside>
       </div>
+    </div>
+  );
+}
+
+function PlayIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M8 5v14l11-7z" />
+    </svg>
+  );
+}
+
+function ExamPanel({
+  view,
+  result,
+  busy,
+  answer,
+  choice,
+  onAnswer,
+  onChoice,
+  onSubmit,
+  onResult,
+  onReview,
+  onRetake,
+  onClose,
+}: {
+  view: HermesFinalExamView | null;
+  result: HermesFinalExamResult | null;
+  busy: boolean;
+  answer: string;
+  choice: number | null;
+  onAnswer: (value: string) => void;
+  onChoice: (value: number | null) => void;
+  onSubmit: () => void;
+  onResult: () => void;
+  onReview: (sectionId?: string | null) => void;
+  onRetake: () => void;
+  onClose: () => void;
+}) {
+  if (result) {
+    return (
+      <section className="card p-5">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-fg/40">Resultado del examen final</p>
+            <h2 className="mt-1 font-display text-lg text-fg">{result.exam.documentName}</h2>
+          </div>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}>Cerrar</button>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-end gap-4">
+          <p className="font-display text-5xl leading-none text-fg">
+            {result.progress.grade.toFixed(1)}
+            <span className="text-lg text-fg/40"> / 20</span>
+          </p>
+          <p className="text-[13px] text-fg/50">{result.progress.percentage}% de logro</p>
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Metric label="Correctas" value={result.progress.correct} tone="text-emerald-600 dark:text-emerald-300" />
+          <Metric label="Parciales" value={result.progress.partial} tone="text-amber-600 dark:text-amber-300" />
+          <Metric label="Incorrectas" value={result.progress.incorrect} tone="text-rose-600 dark:text-rose-300" />
+          <Metric label="Sin responder" value={result.progress.pending} tone="text-fg/50" />
+        </div>
+
+        {result.weak.length > 0 && (
+          <div className="mt-4">
+            <h3 className="text-[12px] font-semibold text-fg/70">Subtemas débiles</h3>
+            <ul className="mt-1.5 space-y-1">
+              {result.weak.map((item) => (
+                <li key={item.title} className="flex items-center justify-between gap-2 text-[12px] text-fg/60">
+                  <span className="min-w-0 truncate">{item.title}</span>
+                  <span className="tabular-nums text-fg/40">{item.score}%</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {result.errors.length > 0 && (
+          <div className="mt-4">
+            <h3 className="text-[12px] font-semibold text-fg/70">Errores conceptuales detectados</h3>
+            <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[12px] leading-relaxed text-fg/60">
+              {result.errors.map((error, index) => (
+                <li key={`${error}-${index}`}>{error}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="mt-4">
+          <h3 className="text-[12px] font-semibold text-fg/70">Recomendaciones</h3>
+          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[12px] leading-relaxed text-fg/60">
+            {result.recommendations.map((item, index) => (
+              <li key={`${item}-${index}`}>{item}</li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="mt-5 flex flex-wrap gap-2 border-t border-line/60 pt-3">
+          {result.weakSections.length > 0 && (
+            <button className="btn btn-primary btn-sm" onClick={() => onReview(result.weakSections[0].id)}>
+              <Sparkles size={14} /> Repasar subtemas débiles
+            </button>
+          )}
+          <button className="btn btn-sm" onClick={onRetake} disabled={busy}>
+            <RotateCcw size={14} /> Volver a presentar
+          </button>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}>Volver a la tutoría</button>
+        </div>
+
+        <details className="mt-4">
+          <summary className="cursor-pointer text-[11.5px] text-fg/45">Ver corrección pregunta por pregunta</summary>
+          <div className="mt-2 space-y-2">
+            {result.questions.map((question) => (
+              <div key={question.id} className="rounded-xl border border-line/60 p-3">
+                <p className="text-[12px] text-fg/75">
+                  {question.position}. {question.prompt}
+                </p>
+                <p className="mt-1 text-[11.5px] text-fg/50">
+                  Tu respuesta: «{question.answerText || 'sin respuesta'}»
+                </p>
+                <p className="mt-1 text-[11.5px] text-fg/50">
+                  {question.verdict === 'correct'
+                    ? 'Correcta.'
+                    : question.feedback || 'Revisa este subtema en la tutoría.'}
+                </p>
+                {question.expected && (
+                  <p className="mt-1 text-[11px] text-fg/40">Idea esperada: {question.expected}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        </details>
+      </section>
+    );
+  }
+
+  if (!view) {
+    return (
+      <section className="card p-5">
+        <p className="text-[13px] text-fg/55">Preparando el examen final…</p>
+      </section>
+    );
+  }
+
+  if (view.exam.status === 'completed') {
+    return (
+      <section className="card p-5">
+        <h2 className="font-display text-lg text-fg">Examen final terminado</h2>
+        <p className="mt-1 text-[12.5px] text-fg/55">
+          Tus respuestas están guardadas. Consulta la nota, el desglose y las recomendaciones.
+        </p>
+        <button className="btn btn-primary btn-sm mt-3" onClick={onResult} disabled={busy}>
+          Ver resultado
+        </button>
+      </section>
+    );
+  }
+
+  const question = view.next;
+  const answered = view.progress.answered;
+  const total = view.progress.total;
+  const percent = total ? Math.round((answered / total) * 100) : 0;
+
+  return (
+    <section className="card p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-fg/40">Examen final</p>
+          <h2 className="mt-1 font-display text-lg text-fg">Todo el documento, sin pistas</h2>
+        </div>
+        <button className="btn btn-ghost btn-sm" onClick={onClose}>Salir del examen</button>
+      </div>
+
+      <div className="mt-3">
+        <div className="flex items-center justify-between text-[10.5px] text-fg/40">
+          <span>Pregunta {Math.min(answered + 1, total)} de {total}</span>
+          <span>{percent}%</span>
+        </div>
+        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-fg/[.07]">
+          <div className="h-full rounded-full bg-ink transition-all dark:bg-fg" style={{ width: `${Math.max(percent, 2)}%` }} />
+        </div>
+      </div>
+
+      <p className="mt-3 text-[10.5px] text-fg/40">
+        Durante el examen no se muestran respuestas ni correcciones. Al terminar recibirás tu nota sobre 20.
+      </p>
+
+      {question ? (
+        <div className="mt-4 space-y-3">
+          <p className="text-[15px] leading-relaxed text-fg/85">{question.prompt}</p>
+          {question.options.length > 0 ? (
+            <div className="grid gap-2">
+              {question.options.map((option, index) => (
+                <button
+                  key={`${question.id}-${index}`}
+                  onClick={() => onChoice(index)}
+                  className={cn(
+                    'flex items-start gap-3 rounded-xl border px-3.5 py-3 text-left text-[13px] transition-colors',
+                    choice === index
+                      ? 'border-fg/45 bg-fg/[.055] text-fg'
+                      : 'border-line text-fg/65 hover:bg-fg/[.03]',
+                  )}
+                >
+                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-current text-[10px]">
+                    {String.fromCharCode(65 + index)}
+                  </span>
+                  {option}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <textarea
+              className="input min-h-[110px] w-full resize-y"
+              placeholder="Responde con tus palabras, sin mirar el texto."
+              value={answer}
+              onChange={(event) => onAnswer(event.target.value)}
+              disabled={busy}
+            />
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button className="btn btn-primary btn-sm" onClick={onSubmit} disabled={busy}>
+              <ArrowRight size={14} /> Enviar y continuar
+            </button>
+            <span className="text-[11px] text-fg/35">
+              {question.options.length > 0 ? 'Elige una opción.' : 'Sin pistas ni corrección hasta el final.'}
+            </span>
+          </div>
+        </div>
+      ) : (
+        <p className="mt-4 text-[13px] text-fg/55">No quedan preguntas en este examen.</p>
+      )}
+    </section>
+  );
+}
+
+function Metric({ label, value, tone }: { label: string; value: number; tone: string }) {
+  return (
+    <div className="rounded-xl border border-line/60 px-3 py-2">
+      <p className={cn('font-display text-lg leading-none', tone)}>{value}</p>
+      <p className="mt-1 text-[10.5px] uppercase tracking-wider text-fg/35">{label}</p>
     </div>
   );
 }

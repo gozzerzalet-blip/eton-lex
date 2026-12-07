@@ -26,6 +26,23 @@ const KIND_LABEL = {
     reasoning: 'razonamiento',
     match: 'relacionar conceptos',
 };
+/** Dos preguntas son la misma si comparten casi todas sus ideas centrales. */
+function similarQuestion(a, b) {
+    const left = new Set(contentTerms(a).map((term) => term.slice(0, 6)));
+    const right = new Set(contentTerms(b).map((term) => term.slice(0, 6)));
+    if (left.size === 0 || right.size === 0)
+        return false;
+    let shared = 0;
+    for (const term of left)
+        if (right.has(term))
+            shared += 1;
+    return shared / Math.min(left.size, right.size) >= 0.7;
+}
+export function withoutRepeats(questions, avoid) {
+    if (!avoid || avoid.length === 0)
+        return questions;
+    return questions.filter((question) => !avoid.some((used) => similarQuestion(question.prompt, used)));
+}
 async function askModel(messages, signal, onDelta) {
     const timeout = AbortSignal.timeout(75_000);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -102,6 +119,14 @@ export async function generateQuestions(input) {
         '6. En "reasoning", relaciona dos datos que aparezcan realmente en la misma fuente.',
         '7. No repitas preguntas ni uses la misma frase dos veces.',
         '8. "source" es el número de la fuente [S#] (1, 2, 3…).',
+        '9. Varía el enfoque: definición, causa o finalidad, características, diferencias, relación entre conceptos, aplicación a un caso y consecuencias.',
+        ...(input.avoid && input.avoid.length > 0
+            ? [
+                '10. PROHIBIDO repetir o parafrasear estas preguntas que ya se trabajaron en clase:',
+                ...input.avoid.slice(0, 40).map((question) => `- ${question}`),
+                'Formula preguntas nuevas sobre los mismos temas, desde otro ángulo.',
+            ]
+            : []),
         '',
         'FORMATO DE SALIDA: SOLO un arreglo JSON válido, sin markdown ni texto adicional:',
         '[{"kind":"multiple|truefalse|cloze|open|definition|reasoning|match","prompt":"...","options":["..."],"correctIndex":0,"expected":"...","explanation":"...","source":1}]',
@@ -130,6 +155,8 @@ export async function generateQuestions(input) {
                 continue;
             const key = question.prompt.toLowerCase();
             if (used.has(key))
+                continue;
+            if (input.avoid?.some((existing) => similarQuestion(question.prompt, existing)))
                 continue;
             used.add(key);
             valid.push(question);
@@ -473,11 +500,18 @@ function stringList(value, limit) {
 function fallbackLesson(input) {
     const literal = quote(input.text, 700);
     return {
-        simple: `Vamos a entender «${input.title}» desde cero. El documento lo dice así: «${literal}». ` +
+        simple: `Vamos a entender «${input.title}» desde cero. El documento lo explica así: «${literal}». ` +
+            'Primero fíjate en qué significa esa idea, por qué existe y para qué sirve. ' +
+            'Luego piensa en un ejemplo cotidiano: ¿dónde la ves en la vida real? ' +
             'Léelo despacio y quédate con esa idea; no necesitas añadir nada que no esté en el texto.',
         legal: `En lenguaje jurídico, este apartado sobre «${input.title}» establece: «${literal}». ` +
-            'Esa es la formulación que debes conservar y poder explicar.',
-        questions: [`Con tus palabras, ¿qué significa «${input.title}»?`],
+            'Identifica la definición, su fundamento y las características que el texto menciona. ' +
+            'Esa es la formulación que debes conservar y poder explicar con tus propias palabras.',
+        questions: [
+            `Con tus palabras, ¿qué significa «${input.title}» y por qué es importante según el documento?`,
+            `¿Qué características o elementos del documento definen «${input.title}»?`,
+            `¿Cómo aplicarías «${input.title}» a un caso concreto relacionado con el texto?`,
+        ],
         keywords: contentTerms(input.text).slice(0, 5),
         memory: `Para recordar: «${quote(input.text, 260)}».`,
         fallback: true,
@@ -500,11 +534,11 @@ export async function buildLesson(input) {
                     'Devuelve SOLO un objeto JSON válido, sin texto antes ni después:\n' +
                     '{"simple":"...","legal":"...","questions":["...","..."],"keywords":["..."],"memory":"..."}\n' +
                     'Reglas obligatorias:\n' +
-                    '- simple: 40 a 65 palabras. Cero tecnicismos innecesarios. Empieza con una idea cotidiana o un ejemplo de la vida real, explica qué significa y por qué importa. Frases cortas, para escucharlas en voz alta sin cansar. No uses la palabra «artículo» salvo que el texto lo exija.\n' +
-                    '- legal: 40 a 65 palabras. Usa terminología jurídica correcta y, si el texto lo permite, una diferencia breve entre instituciones. Cita artículos SOLO si aparecen literalmente en el texto. Conecta cada término con la idea sencilla anterior.\n' +
-                    '- questions: exactamente 2 preguntas cortas, una sola idea cada una, de menor a mayor dificultad. Alterna comprensión («explícame con tus palabras») y aplicación a un caso cotidiano o comparación; no pidas listas ni varias tareas en una pregunta. La primera con palabras cotidianas; la segunda puede usar el término jurídico.\n' +
-                    '- keywords: entre 4 y 6 palabras o frases clave para memorizar.\n' +
-                    '- memory: 30 a 50 palabras con una definición breve para recordar, los elementos que no debe olvidar y una frase modelo para un examen oral o escrito.\n' +
+                    '- simple: 90 a 150 palabras. Explica como un profesor particular: qué significa la idea, por qué existe, para qué sirve, cómo se relaciona con lo demás y un ejemplo cotidiano. Frases claras y paso a paso; cero tecnicismos innecesarios. No conviertas la explicación en un resumen telegráfico.\n' +
+                    '- legal: 90 a 160 palabras. Desarrolla el mismo contenido con terminología jurídica: definición, fundamento, características, clasificación o diferencias y un ejemplo jurídico solo si el texto lo respalda. Conecta cada término con la explicación sencilla. Cita artículos SOLO si aparecen literalmente en el texto.\n' +
+                    '- questions: entre 4 y 6 preguntas que exijan comprender y razonar, una sola idea cada una. Cubre, sin repetir: (1) definición con palabras propias; (2) por qué o para qué; (3) características o elementos; (4) diferencias o relaciones entre conceptos; (5) aplicación a un caso concreto; (6) consecuencias o interpretación. Prohibido preguntar por nombres, ciclos, títulos, páginas, números de apartado o datos administrativos. No pidas copiar el texto literal.\n' +
+                    '- keywords: entre 4 y 8 palabras o frases clave para memorizar.\n' +
+                    '- memory: 40 a 70 palabras con una definición breve, los elementos que no debe olvidar y una frase modelo para un examen oral o escrito.\n' +
                     'Si el texto no contiene información suficiente para alguna parte, escribe una frase honesta que lo diga; no la rellenes con conocimiento externo.',
             },
             {
@@ -518,7 +552,7 @@ export async function buildLesson(input) {
         const data = parseJsonObject(text);
         const simple = typeof data?.simple === 'string' ? data.simple.trim() : '';
         const legal = typeof data?.legal === 'string' ? data.legal.trim() : '';
-        const questions = stringList(data?.questions, 3).filter((q) => q.length > 8);
+        const questions = stringList(data?.questions, 6).filter((q) => q.length > 8);
         const keywords = stringList(data?.keywords, 8);
         const memory = typeof data?.memory === 'string' ? data.memory.trim() : '';
         if (!simple || !legal)
@@ -550,7 +584,7 @@ export async function simplifyLessonExplanation(input) {
     if (!config.ai.configured)
         return fallback;
     const reason = input.reason === 'reinforce'
-        ? 'El estudiante respondió de forma incompleta o equivocada. Detecta qué idea pudo confundir y explícala desde otro ángulo.'
+        ? 'El estudiante respondió de forma incompleta o equivocada. Detecta qué idea pudo confundir y explícala desde otro ángulo, con un ejemplo nuevo. No escribas la respuesta a la pregunta ni la frase esperada: solo vuelve a explicar la idea para que el estudiante pueda responder por sí mismo.'
         : input.reason === 'example'
             ? 'El estudiante pidió otro ejemplo. Usa uno cotidiano distinto al anterior.'
             : 'El estudiante pidió una explicación todavía más sencilla. Acorta las frases y usa palabras más cotidianas.';
@@ -560,8 +594,11 @@ export async function simplifyLessonExplanation(input) {
                 role: 'system',
                 content: 'Eres Hermes, tutor humano de Derecho peruano. Reescribe ÚNICAMENTE la explicación sencilla de un apartado. ' +
                     'Habla solo del contenido del apartado: no menciones al profesor, al curso, a la universidad ni a la evaluación. ' +
-                    'Usa 35 a 55 palabras, español latinoamericano natural, frases cortas y un ejemplo nuevo de la vida real. ' +
+                    `Usa ${input.reason === 'reinforce' ? '70 a 110' : '35 a 55'} palabras, español latinoamericano natural, frases cortas y un ejemplo nuevo de la vida real. ` +
                     'No cambies el significado jurídico, no inventes artículos ni datos, no añadas una segunda pregunta y no repitas literalmente la explicación anterior. ' +
+                    (input.reason === 'reinforce'
+                        ? 'No entregues la respuesta correcta ni copies la frase que el estudiante debe descubrir. '
+                        : '') +
                     'No empieces con «¡Muy bien!», «Claro» ni «A continuación». Devuelve solo la explicación, sin títulos ni comillas externas.',
             },
             {

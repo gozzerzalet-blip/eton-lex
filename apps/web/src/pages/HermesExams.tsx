@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle, ArrowRight, BookOpen, CheckCircle2, ChevronRight, CircleHelp, FileText, Loader2,
-  Mic, MicOff, RotateCcw, SkipForward, Sparkles, Square, Volume2, XCircle,
+  RotateCcw, SkipForward, Sparkles, XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -11,7 +11,6 @@ import {
   type HermesExamView, type HermesProgressSummary, type HermesPublicQuestion, type HermesQuestionKind,
   type HermesResult, type HermesStudyMode, type HermesVerdict,
 } from '../lib/hermes';
-import { useHermesVoice, isSpeechRecognitionSupported } from '../lib/useHermesVoice';
 import { type HermesState } from '../components/HermesAvatar';
 import { HermesTutorAvatar } from '../components/HermesTutorAvatar';
 import { Badge, EmptyState, SectionHeader, Skeleton } from '../components/ui';
@@ -43,15 +42,10 @@ export default function HermesExams() {
 
   const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: hermes.documents });
   const exams = useQuery({ queryKey: ['hermes', 'exams'], queryFn: hermes.exams });
-  const profile = useQuery({ queryKey: ['hermes', 'profile'], queryFn: hermes.profile });
-  const voice = useHermesVoice();
-  const recognitionSupported = isSpeechRecognitionSupported();
 
   const [avatarState, setAvatarState] = useState<HermesState>('idle');
   const [answerText, setAnswerText] = useState('');
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
-  const [confidence, setConfidence] = useState<number | null>(null);
-  const [listening, setListening] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const readyDocs = (documents.data?.documents ?? []).filter((doc) => doc.status === 'ready');
@@ -94,26 +88,9 @@ export default function HermesExams() {
       .finally(() => active && setLoadingExam(false));
     return () => {
       active = false;
-      voice.stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [examId]);
-
-  // La pregunta oral se lee en voz alta cuando aparece, sin solaparse con otra.
-  useEffect(() => {
-    if (screen !== 'run' || !question || feedback) return;
-    if (exam?.exam.format !== 'oral') return;
-    const settings = profile.data?.profile;
-    voice.speak(question.prompt, {
-      voiceUri: settings?.voiceUri ?? null,
-      rate: settings?.voiceRate ?? 1,
-      pitch: settings?.voicePitch ?? 1,
-      lang: settings?.voiceLang ?? 'es-PE',
-      onStart: () => setAvatarState('speaking'),
-      onEnd: () => setAvatarState('idle'),
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [question?.id, screen, feedback, exam?.exam.format, profile.data?.profile.voiceUri]);
 
   const createExam = useMutation({
     mutationFn: hermes.createExam,
@@ -143,51 +120,25 @@ export default function HermesExams() {
     onError: (err: Error) => toast.error(err.message),
   });
 
-  const startListening = async () => {
-    if (!recognitionSupported) {
-      toast.error('Este navegador no ofrece reconocimiento de voz. Escribe tu respuesta.');
-      return;
-    }
-    if (voice.speaking) voice.stop();
-    setListening(true);
-    setAvatarState('listening');
-    try {
-      const result = await voice.listen({ lang: profile.data?.profile.voiceLang ?? 'es-PE' });
-      setAnswerText(result.transcript);
-      setConfidence(result.confidence);
-      setAvatarState('idle');
-      if (result.confidence !== null && result.confidence < 0.45) {
-        toast.warning('La transcripción puede tener errores. Revísala y corrígela antes de enviar.');
-      }
-    } catch (err) {
-      toast.error((err as Error).message);
-      setAvatarState('error');
-      window.setTimeout(() => setAvatarState('idle'), 1600);
-    } finally {
-      setListening(false);
-    }
-  };
-
   const submitAnswer = async (unclear = false) => {
     if (!exam || !question || submitting) return;
     if (!unclear) {
       const hasChoice = selectedIndex !== null;
       const hasText = answerText.trim().length > 0;
       if (!hasChoice && !hasText) {
-        toast.error(exam.exam.format === 'oral' ? 'Dicta tu respuesta o escríbela antes de enviarla.' : 'Responde la pregunta antes de continuar.');
+        toast.error('Responde la pregunta antes de continuar.');
         return;
       }
     }
     setSubmitting(true);
     setAvatarState('thinking');
-    voice.stop();
     try {
       const response = await hermes.answer(exam.exam.id, {
         questionId: question.id,
         answerText: unclear ? '' : answerText,
         answerIndex: unclear ? null : selectedIndex,
         unclear,
-        transcriptConfidence: unclear ? null : confidence,
+        transcriptConfidence: null,
       });
       setNotice(response.message ?? null);
       if (!response.recorded) {
@@ -198,16 +149,6 @@ export default function HermesExams() {
       setProgress(response.progress);
       if (response.verdict) {
         setAvatarState(response.verdict as HermesState);
-        if (profile.data?.profile && response.feedback) {
-          voice.speak(response.feedback, {
-            voiceUri: profile.data.profile.voiceUri,
-            rate: profile.data.profile.voiceRate,
-            pitch: profile.data.profile.voicePitch,
-            lang: profile.data.profile.voiceLang,
-            onStart: () => setAvatarState(response.verdict as HermesState),
-            onEnd: () => setAvatarState('idle'),
-          });
-        }
       } else {
         setAvatarState('idle');
       }
@@ -221,9 +162,8 @@ export default function HermesExams() {
   };
 
   const skipQuestion = async () => {
-    if (!exam || !question || submitting || listening) return;
+    if (!exam || !question || submitting) return;
     setSubmitting(true);
-    voice.stop();
     setAvatarState('surprised');
     try {
       const response = await hermes.skipQuestion(exam.exam.id, question.id);
@@ -242,7 +182,6 @@ export default function HermesExams() {
       setFeedback(null);
       setAnswerText('');
       setSelectedIndex(null);
-      setConfidence(null);
       setAvatarState('idle');
     } catch (err) {
       toast.error((err as Error).message);
@@ -275,7 +214,6 @@ export default function HermesExams() {
     setFeedback(null);
     setAnswerText('');
     setSelectedIndex(null);
-    setConfidence(null);
     setNotice(null);
     setAvatarState('idle');
   };
@@ -310,19 +248,6 @@ export default function HermesExams() {
     setAvatarState('idle');
   };
 
-  const speakQuestion = () => {
-    if (!question) return;
-    const settings = profile.data?.profile;
-    voice.speak(question.prompt, {
-      voiceUri: settings?.voiceUri ?? null,
-      rate: settings?.voiceRate ?? 1,
-      pitch: settings?.voicePitch ?? 1,
-      lang: settings?.voiceLang ?? 'es-PE',
-      onStart: () => setAvatarState('speaking'),
-      onEnd: () => setAvatarState('idle'),
-    });
-  };
-
   if (loadingExam) {
     return (
       <div className="w-full max-w-4xl py-4">
@@ -341,7 +266,7 @@ export default function HermesExams() {
           screen === 'result'
             ? 'Corrección basada únicamente en tu documento, con la página para comprobarlo.'
             : screen === 'run'
-              ? 'Una pregunta a la vez. En los exámenes orales Hermes te la lee y tú respondes hablando.'
+              ? 'Una pregunta a la vez, por escrito. Hermes evalúa el significado de tu respuesta.'
               : 'Elige el documento, el tipo de examen y cuántas preguntas quieres. Todo se genera del texto real.'
         }
         action={
@@ -397,17 +322,13 @@ export default function HermesExams() {
               <div className="mb-4 flex flex-col items-center">
                 <HermesTutorAvatar size={168} state={avatarState} />
                 <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-fg/35">
-                  {avatarState === 'speaking'
-                    ? 'Hermes está hablando'
-                    : avatarState === 'listening'
-                      ? 'Hermes te escucha'
-                      : avatarState === 'thinking'
-                        ? 'Hermes está evaluando'
-                        : avatarState === 'correct'
-                          ? 'Respuesta correcta'
-                          : avatarState === 'incorrect'
-                            ? 'Vamos a repasarlo'
-                            : 'Examen oral'}
+                  {avatarState === 'thinking'
+                    ? 'Hermes está evaluando'
+                    : avatarState === 'correct'
+                      ? 'Respuesta correcta'
+                      : avatarState === 'incorrect'
+                        ? 'Vamos a repasarlo'
+                        : 'Examen oral'}
                 </p>
               </div>
             )}
@@ -427,34 +348,12 @@ export default function HermesExams() {
                 </div>
                 <p className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed text-fg/90">{question.prompt}</p>
 
-                {/* Voz de la pregunta: un botón estable para que Hermes la lea y
-                    otro para detenerla. Funciona igual en exámenes escritos y
-                    orales; nunca cambia la voz configurada. */}
-                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl border border-line/70 bg-fg/[.02] p-2.5">
-                  <button className="btn btn-sm" onClick={speakQuestion} disabled={listening}>
-                    <Volume2 size={13} /> Hermes lee la pregunta
-                  </button>
-                  <button
-                    className="btn btn-sm"
-                    onClick={voice.stop}
-                    disabled={!voice.speaking && !voice.preparing}
-                  >
-                    <Square size={12} /> Detener voz
-                  </button>
-                  {voice.preparing && <span className="text-[11px] text-fg/45">Preparando voz…</span>}
-                </div>
-
                 {exam.exam.format === 'oral' && (
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <button className="btn btn-ghost btn-sm" onClick={() => void submitAnswer(true)} disabled={listening || submitting}>
-                      <MicOff size={13} /> No se entendió
+                    <button className="btn btn-ghost btn-sm" onClick={() => void submitAnswer(true)} disabled={submitting}>
+                      No se entendió, repetir
                     </button>
                   </div>
-                )}
-                {voice.error && (
-                  <p className="mt-3 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11.5px] leading-relaxed text-amber-700 dark:text-amber-300">
-                    {voice.error}
-                  </p>
                 )}
               </div>
             </div>
@@ -499,13 +398,8 @@ export default function HermesExams() {
                       value={answerText}
                       onChange={(event) => {
                         setAnswerText(event.target.value);
-                        setConfidence(null);
                       }}
-                      placeholder={
-                        exam.exam.format === 'oral'
-                          ? 'Pulsa el micrófono y responde hablando. También puedes escribir aquí.'
-                          : 'Responde con tus propias palabras. Hermes evalúa el significado, no la redacción literal.'
-                      }
+                      placeholder="Responde con tus propias palabras. Hermes evalúa el significado, no la redacción literal."
                     />
                   </label>
                 )}
@@ -516,34 +410,19 @@ export default function HermesExams() {
 
                 <div className="mt-4 flex flex-wrap items-center gap-2">
                   {exam.exam.format === 'oral' && (
-                    <>
-                      <button
-                        className={cn('btn btn-sm', listening && 'btn-primary')}
-                        onClick={startListening}
-                        disabled={listening || submitting}
-                      >
-                        {listening ? <Loader2 size={14} className="animate-spin" /> : recognitionSupported ? <Mic size={14} /> : <MicOff size={14} />}
-                        {listening ? 'Escuchando…' : 'Responder hablando'}
-                      </button>
-                      {answerText.trim() && (
-                        <button className="btn btn-ghost btn-sm" onClick={() => setAnswerText('')} disabled={listening}>
-                          Volver a grabar
-                        </button>
-                      )}
-                      <button
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => void submitAnswer(true)}
-                        disabled={submitting || listening}
-                        title="No se entendió el audio: no se registra ningún intento"
-                      >
-                        No se entendió, repetir
-                      </button>
-                    </>
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => void submitAnswer(true)}
+                      disabled={submitting}
+                      title="No se entendió: no se registra ningún intento"
+                    >
+                      No se entendió, repetir
+                    </button>
                   )}
                   <button
                     className="btn btn-ghost btn-sm"
                     onClick={() => void skipQuestion()}
-                    disabled={submitting || listening}
+                    disabled={submitting}
                     title="Saltar esta pregunta; quedará anotada para repasar"
                   >
                     <SkipForward size={13} /> Saltar pregunta
@@ -551,17 +430,17 @@ export default function HermesExams() {
                   <button
                     className="btn btn-primary btn-sm ml-auto"
                     onClick={() => void submitAnswer(false)}
-                    disabled={submitting || listening || (selectedIndex === null && !answerText.trim())}
+                    disabled={submitting || (selectedIndex === null && !answerText.trim())}
                   >
                     {submitting ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
                     Responder
                   </button>
                 </div>
 
-                {!recognitionSupported && exam.exam.format === 'oral' && (
-                  <p className="mt-3 rounded-lg bg-amber-500/10 px-2.5 py-2 text-[11.5px] text-amber-800 dark:text-amber-300">
-                    Este navegador no permite reconocimiento de voz. Puedes escribir tu respuesta oral y Hermes la
-                    evaluará igual; la síntesis de voz sí funciona si el navegador la ofrece.
+                {exam.exam.format === 'oral' && (
+                  <p className="mt-3 rounded-lg bg-fg/[.04] px-2.5 py-2 text-[11.5px] text-fg/50">
+                    El examen oral se responde por escrito: escribe tu respuesta como la dirías y Hermes la evaluará
+                    por su significado.
                   </p>
                 )}
               </div>
@@ -625,7 +504,7 @@ function SetupForm({
   onOpen: (id: string) => void;
 }) {
   const [documentId, setDocumentId] = useState(presetDocument);
-  const [format, setFormat] = useState<'written' | 'oral'>('written');
+  const [format] = useState<'written' | 'oral'>('written');
   const [studyMode, setStudyMode] = useState<HermesStudyMode>('repaso');
   const [difficulty, setDifficulty] = useState<'facil' | 'intermedio' | 'dificil'>('intermedio');
   const [questionCount, setQuestionCount] = useState(8);
@@ -691,21 +570,11 @@ function SetupForm({
 
             <div>
               <span className="label">Formato</span>
-              <div className="flex gap-2">
-                {(['written', 'oral'] as const).map((value) => (
-                  <button
-                    key={value}
-                    onClick={() => setFormat(value)}
-                    className={cn('chip flex-1 justify-center', format === value && 'chip-active')}
-                  >
-                    {value === 'written' ? 'Escrito' : 'Oral'}
-                  </button>
-                ))}
-              </div>
+              <p className="mt-2 rounded-xl border border-line/70 bg-fg/[.02] px-3 py-2 text-[12.5px] text-fg/65">
+                Escrito, en pantalla
+              </p>
               <p className="mt-1.5 text-[11px] text-fg/40">
-                {format === 'written'
-                  ? 'Preguntas en pantalla, con corrección y explicación por pregunta.'
-                  : 'Hermes lee cada pregunta en voz alta y evalúa lo que respondes hablando.'}
+                Preguntas en pantalla, con corrección y explicación por pregunta. Hermes no habla ni escucha.
               </p>
             </div>
 
@@ -837,7 +706,7 @@ function SetupForm({
               className="flex w-full items-center gap-3 rounded-xl border border-line/60 px-3 py-2.5 text-left transition-colors hover:bg-fg/[.03]"
             >
               <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-fg/[.05] text-fg/60">
-                {exam.format === 'oral' ? <Mic size={15} /> : <CircleHelp size={15} />}
+                <CircleHelp size={15} />
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] text-fg/85">{exam.documentName}</span>
