@@ -131,6 +131,8 @@ saltar preguntas.
 - [ ] Reproducción instantánea de frases largas con clon exacto: solo es posible
   con un proveedor de pago (ElevenLabs). Con XTTS gratuito la espera se paga una
   vez por frase y después queda en caché.
+- [x] Publicado en `develop` y `main` (commit `5a8601d`, CI `47739042682`):
+  producción sirve `assets/index-DXHrn1WW.js` y service worker `eton-lex-v25`.
 
 ## ETAPA 5 — Biblioteca y memoria (funcional)
 
