@@ -223,4 +223,11 @@ test('la voz prepara el turno completo, cachea el audio y limpia el texto antes 
   assert.doesNotMatch(tutor, /Math\.max\(45_000, clean\.length \* 220\)/, 'quedó el corte prematuro de la voz');
   assert.match(tutor, /voice\.isActive\(\)/, 'el límite de seguridad debe renovarse mientras Hermes habla');
   assert.match(tutor, /voice\.prefetch\(/, 'la tutoría debe adelantar el audio de lo que dirá');
+  // Abrir la página solo calienta audio: generar una explicación ahí reiniciaría
+  // la etapa guardada y «Continuar clase» ya no retomaría el progreso.
+  assert.doesNotMatch(
+    tutor,
+    /hermesTutor\.explain\(docId, \{ step: 'simple', sectionId: current\.id \}\)/,
+    'abrir la tutoría no debe generar ni reiniciar la explicación guardada',
+  );
 });

@@ -133,6 +133,9 @@ saltar preguntas.
   vez por frase y después queda en caché.
 - [x] Publicado en `develop` y `main` (commit `5a8601d`, CI `47739042682`):
   producción sirve `assets/index-DXHrn1WW.js` y service worker `eton-lex-v25`.
+- [x] Corrección: abrir la tutoría ya **no** genera ni reinicia la explicación;
+  solo calienta el audio de lo que ya está guardado. Así «Continuar clase»
+  retoma de verdad la etapa y no vuelve a «simple».
 
 ## ETAPA 5 — Biblioteca y memoria (funcional)
 
