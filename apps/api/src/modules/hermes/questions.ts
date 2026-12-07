@@ -523,6 +523,70 @@ export type LessonMaterial = {
   fallback: boolean;
 };
 
+const NUMBER_WORDS =
+  'un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|diecis[eé]is|diecisiete|dieciocho|diecinueve|veinte';
+
+/**
+ * Quita de una explicación lo que no es contenido: numeración de apartados
+ * («punto dos», «2.1») y menciones al profesor, al curso o a la universidad.
+ * No borra la idea: cambia «el profesor señala» por «el texto señala».
+ */
+export function cleanTutorText(value: string): string {
+  if (!value) return value;
+  const num = `(?:\\d{1,3}|${NUMBER_WORDS})`;
+  // Núcleo sin el «en» inicial, para poder reutilizarlo en varias frases.
+  const refCore = `(?:punto|apartado|secci[oó]n|numeral|tema|unidad)\\s+${num}`;
+  const reference = new RegExp(`\\ben\\s+(?:el\\s+|la\\s+)?${refCore}\\b`, 'gi');
+  const otherRef = new RegExp(`\\b${refCore}\\b`, 'gi');
+
+  const out = value
+    // «El profesor señala…» → «El texto señala…»: se conserva la idea.
+    .replace(/\b(?:el|la|tu|su|un|una)\s+(?:profesor|profesora|docente|maestr[oa])\b/gi, 'el texto')
+    .replace(/\b(?:profesor|profesora|docente|maestr[oa])\b/gi, 'texto')
+    .replace(/\b(?:la|esta|nuestra|tu|su)\s+(?:universidad|facultad)\b/gi, 'la institución')
+    .replace(/\b(?:universidad|facultad)\b/gi, 'institución')
+    .replace(/\b(?:el|este|nuestro|tu|su)\s+curso\b/gi, 'el documento')
+    .replace(/\bcurso\b/gi, 'documento')
+    // Numeración decimal en cualquier posición: «2.1 Requisitos» → «Requisitos».
+    .replace(/\b\d{1,3}(?:\.\d{1,3})+\s+/g, '')
+    // Numeración suelta al inicio o tras un punto: «2.», «Punto 2:», «Apartado 2.».
+    .replace(
+      new RegExp(
+        `(^|[.!?]\\s+)\\s*(?:\\d{1,3}[.)-]?\\s+|(?:punto|apartado|secci[oó]n|numeral|tema|unidad)\\s+${num}\\s*[:.)-]?\\s*)`,
+        'gi',
+      ),
+      '$1',
+    )
+    // «Como vimos en el punto dos,» desaparece; la frase sigue con el contenido.
+    .replace(
+      new RegExp(
+        `\\b(?:como\\s+)?(?:vimos|vemos|dijimos|mencionamos)\\s+en\\s+(?:el\\s+|la\\s+)?${refCore}[,;:]?\\s*`,
+        'gi',
+      ),
+      '',
+    )
+    .replace(reference, 'aquí')
+    .replace(otherRef, 'este contenido')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([.,;:!?])/g, '$1')
+    // Vuelve a poner mayúscula al inicio y después de cada punto, porque las
+    // sustituciones anteriores pueden dejar «…daño. el texto añade…».
+    .replace(/(^|[.!?]\s+)([a-záéíóúñü])/g, (_match, start: string, letter: string) => start + letter.toUpperCase())
+    .trim();
+
+  return out || value.trim();
+}
+
+function cleanLesson(material: LessonMaterial): LessonMaterial {
+  return {
+    ...material,
+    simple: cleanTutorText(material.simple),
+    legal: cleanTutorText(material.legal),
+    memory: cleanTutorText(material.memory),
+    questions: material.questions.map((question) => cleanTutorText(question)),
+  };
+}
+
 function stringList(value: unknown, limit: number): string[] {
   if (!Array.isArray(value)) return [];
   return value
@@ -559,7 +623,7 @@ export async function buildLesson(input: {
   signal?: AbortSignal;
 }): Promise<LessonMaterial> {
   const title = input.title.trim() || 'este apartado';
-  const safe = fallbackLesson({ title, text: input.text });
+  const safe = cleanLesson(fallbackLesson({ title, text: input.text }));
   if (!config.ai.configured) return safe;
 
   try {
@@ -602,14 +666,14 @@ export async function buildLesson(input: {
     const keywords = stringList(data?.keywords, 8);
     const memory = typeof data?.memory === 'string' ? data.memory.trim() : '';
     if (!simple || !legal) throw new Error('material incompleto');
-    return {
+    return cleanLesson({
       simple,
       legal,
       questions: questions.length ? questions : safe.questions,
       keywords: keywords.length ? keywords : safe.keywords,
       memory: memory || safe.memory,
       fallback: false,
-    };
+    });
   } catch (err) {
     console.warn('[hermes] lección con IA no disponible:', (err as Error).message);
     return safe;
@@ -631,8 +695,9 @@ export async function simplifyLessonExplanation(input: {
   signal?: AbortSignal;
 }): Promise<{ explanation: string; fallback: boolean }> {
   const fallback = {
-    explanation:
+    explanation: cleanTutorText(
       `${input.previous}\n\nVolvamos al texto exacto para no confundirnos: «${quote(input.text, 500)}».`,
+    ),
     fallback: true,
   };
   if (!config.ai.configured) return fallback;
@@ -668,7 +733,7 @@ export async function simplifyLessonExplanation(input: {
       ],
       input.signal,
     );
-    const clean = explanation.replace(/```[a-z]*/gi, '').replace(/```/g, '').trim();
+    const clean = cleanTutorText(explanation.replace(/```[a-z]*/gi, '').replace(/```/g, '').trim());
     if (!clean) throw new Error('explicación vacía');
     return { explanation: clean, fallback: false };
   } catch (err) {

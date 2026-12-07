@@ -31,6 +31,14 @@ const SAMPLE_WAV_PATH = path.resolve(__dirname, '../../data/hermes-voice-sample.
 const VOICE_META_KEY = 'hermes_tts_voice_id';
 const SAMPLE_META_KEY = 'hermes_tts_sample_sha';
 const MAX_CHARS = 1200;
+// Sube cuando cambian los parámetros de síntesis (temperatura, silencios…).
+// Forma parte de la clave de caché para no reproducir audio viejo con la
+// receta anterior, que sonaba entrecortada.
+const VOICE_RECIPE = 'xtts-natural-v2';
+// El espacio recorta los silencios de forma agresiva (pausas de 300 ms → 100 ms)
+// y eso corta respiraciones y hace que la voz suene entrecortada. Con la voz
+// clonada conviene conservar la prosodia natural.
+const REMOVE_SILENCE = false;
 
 export type TtsAudio = { audio: Buffer; mime: string };
 
@@ -533,7 +541,9 @@ async function xttsOnce(space: string, text: string, timeoutMs: number): Promise
     30,
     50,
     0.85,
-    true,
+    // No recortar los silencios: el recorte agresivo (300 ms → 100 ms) corta
+    // respiraciones y pausas naturales y hace que la voz suene entrecortada.
+    REMOVE_SILENCE,
     -45,
     300,
     100,
@@ -678,7 +688,7 @@ export async function synthesize(
   const identity = config.voice.voiceId || storedVoiceId() || 'auto';
   const key = crypto
     .createHash('sha1')
-    .update(`${config.voice.provider}:${identity}:${reference ?? 'sin-muestra'}:${clean}`)
+    .update(`${config.voice.provider}:${VOICE_RECIPE}:${identity}:${reference ?? 'sin-muestra'}:${clean}`)
     .digest('hex');
   const cached = cache.get(key);
   if (cached) return cached;

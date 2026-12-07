@@ -155,9 +155,7 @@ export default function HermesTutor() {
     stage: HermesTutorStage,
   ) => {
     if (stage === 'simple') {
-      return section.simple
-        ? `Apartado ${section.position + 1}: ${section.title}. ${section.simple}`
-        : '';
+      return section.simple ?? '';
     }
     if (stage === 'legal') return section.legal ?? '';
     if (stage === 'check') return section.question ?? '';
@@ -172,6 +170,9 @@ export default function HermesTutor() {
   useEffect(() => {
     if (!docId || !current || liveRef.current) return;
     const texts = ['Empecemos la clase.', 'Continuamos donde lo dejamos.'];
+    // «Comenzar clase» siempre vuelve a la explicación sencilla: su audio se
+    // prepara aunque la etapa guardada sea otra, para que no haya silencio.
+    if (current.simple) texts.push(current.simple);
     // Solo la etapa actual: es lo próximo que Hermes dirá. Preparar etapas
     // futuras gastaría el servicio gratuito en audio que quizá no se use.
     const currentText = stageSpeech(current, current.stage);
@@ -633,11 +634,7 @@ export default function HermesTutor() {
             if ('done' in result && result.done) return;
             simple = result.simple ?? '';
           }
-          await speakLive(
-            `Apartado ${section.position + 1}: ${section.title}. ${simple}`,
-            'speaking',
-            token,
-          );
+          await speakLive(simple, 'speaking', token);
           const legal = await explainLive('legal', section.id);
           if ('done' in legal && legal.done) return;
           await speakLive(legal.legal ?? '', 'speaking', token);

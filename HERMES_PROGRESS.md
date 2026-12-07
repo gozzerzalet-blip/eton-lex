@@ -275,3 +275,18 @@ la reproducción en un teléfono real.
 - `apps/web/src/pages/Community.tsx`, `Messages.tsx`, `Profile.tsx`
   (rutas y marca dentro de Hermes, IQ, portada y privacidad)
 - `apps/web/src/components/HermesLayout.tsx` (Mensajes, Mi perfil, Grupos)
+
+## 2026-12-06 — Voz sin trabas y sin «punto dos»
+
+- La tutoría ya no antepone «Apartado N» al hablar: se oía como «punto dos».
+  Ahora la explicación empieza directamente por el contenido.
+- `cleanTutorText` limpia tanto las explicaciones nuevas como las ya guardadas:
+  quita «punto dos», «2.1», «como vimos en el apartado 2» y cambia al profesor,
+  la universidad o el curso por «el texto», «la institución» y «el documento».
+- XTTS deja de recortar silencios (`REMOVE_SILENCE = false`). El recorte
+  agresivo (300 ms → 100 ms) era lo que hacía sonar la voz entrecortada.
+- La clave de caché incluye `VOICE_RECIPE` (`xtts-natural-v2`): el audio viejo,
+  grabado con la receta anterior, no se reutiliza.
+- Al abrir la tutoría se prepara también el audio de la explicación sencilla,
+  aunque la etapa guardada sea otra, para que «Comenzar clase» no deje silencio.
+- Suite de voz: 13/13. Typecheck y build correctos.

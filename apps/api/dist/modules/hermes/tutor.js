@@ -15,7 +15,7 @@
  */
 import { db, uuid } from '../../db/index.js';
 import { bestQuote, contentTerms, fold, quote, splitSentences, } from './grounding.js';
-import { buildLesson, gradeOpenAnswer, simplifyLessonExplanation, } from './questions.js';
+import { buildLesson, cleanTutorText, gradeOpenAnswer, simplifyLessonExplanation, } from './questions.js';
 const MAX_SECTION_CHARS = 2400;
 const LESSON_TIMEOUT_MS = 65_000;
 const GRADE_TIMEOUT_MS = 22_000;
@@ -298,7 +298,7 @@ export function tutorState(userId, documentId) {
             stage: s.stage,
             attempts: s.attempts,
             chars: s.chars,
-            question: s.last_question,
+            question: cleanTutorText(s.last_question ?? '') || null,
         })),
         current: current
             ? {
@@ -309,13 +309,13 @@ export function tutorState(userId, documentId) {
                 status: current.status,
                 stage: current.stage,
                 attempts: current.attempts,
-                simple: current.simple_explanation,
-                legal: current.legal_explanation,
-                question: questionAt(current) || null,
+                simple: current.simple_explanation ? cleanTutorText(current.simple_explanation) : null,
+                legal: current.legal_explanation ? cleanTutorText(current.legal_explanation) : null,
+                question: cleanTutorText(questionAt(current) || '') || null,
                 checkIndex: current.check_index,
                 checkTotal: questions.length,
                 keywords: parseList(current.keywords_json),
-                memory: current.memory_tip,
+                memory: current.memory_tip ? cleanTutorText(current.memory_tip) : null,
                 verdict: current.last_verdict,
             }
             : null,
@@ -338,6 +338,7 @@ export function tutorState(userId, documentId) {
  * Construye (o recupera) el material completo de una sección. Se guarda en la
  * fila para que la clase se reanude sin repetir la llamada al modelo.
  */
+const materialBuilds = new Map();
 async function materialFor(userId, doc, section, signal) {
     const storedQuestions = parseList(section.check_questions_json);
     if (section.simple_explanation && section.legal_explanation && storedQuestions.length > 0) {
@@ -350,22 +351,37 @@ async function materialFor(userId, doc, section, signal) {
             fallback: false,
         };
     }
-    const material = await buildLesson({
-        title: section.title,
-        text: sourceTextOf(userId, section.id),
-        documentName: doc.name,
-        page: section.page,
-        signal,
-    });
-    db.prepare(`UPDATE hermes_tutor_sections
-        SET simple_explanation = ?, legal_explanation = ?, check_questions_json = ?,
-            keywords_json = ?, memory_tip = ?, last_explanation = ?, last_question = ?,
-            stage = 'simple',
-            status = CASE WHEN status = 'pending' THEN 'evaluating' ELSE status END,
-            attempts = attempts + 1,
-            updated_at = datetime('now')
-      WHERE id = ? AND user_id = ?`).run(material.simple, material.legal, JSON.stringify(material.questions), JSON.stringify(material.keywords), material.memory, material.simple, material.questions[0] ?? '', section.id, userId);
-    return material;
+    // Dos pantallas pueden pedir el mismo material a la vez (preparar la clase y
+    // pulsar «Comenzar»). Comparten una sola generación en vez de duplicar la IA.
+    const running = materialBuilds.get(section.id);
+    if (running)
+        return running;
+    const job = (async () => {
+        const material = await buildLesson({
+            title: section.title,
+            text: sourceTextOf(userId, section.id),
+            documentName: doc.name,
+            page: section.page,
+            signal,
+        });
+        // Solo se guardan los materiales pedagógicos. La etapa, el último mensaje y
+        // los intentos NO se tocan aquí: preparar la clase por adelantado jamás debe
+        // reiniciar «Continuar clase» ni simular un intento del estudiante.
+        db.prepare(`UPDATE hermes_tutor_sections
+          SET simple_explanation = ?, legal_explanation = ?, check_questions_json = ?,
+              keywords_json = ?, memory_tip = ?,
+              status = CASE WHEN status = 'pending' THEN 'evaluating' ELSE status END,
+              updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`).run(material.simple, material.legal, JSON.stringify(material.questions), JSON.stringify(material.keywords), material.memory, section.id, userId);
+        return material;
+    })();
+    materialBuilds.set(section.id, job);
+    try {
+        return await job;
+    }
+    finally {
+        materialBuilds.delete(section.id);
+    }
 }
 async function timed(ms, run, fallback) {
     const controller = new AbortController();
@@ -407,8 +423,14 @@ export async function explainFor(userId, documentId, options = {}) {
         memory: section.memory_tip ?? '',
         fallback: true,
     }));
+    // También se limpia el material guardado antes de esta corrección: así una
+    // explicación antigua tampoco menciona al profesor ni numera apartados.
+    lesson.simple = cleanTutorText(lesson.simple);
+    lesson.legal = cleanTutorText(lesson.legal);
+    lesson.memory = cleanTutorText(lesson.memory);
+    lesson.questions = lesson.questions.map((question) => cleanTutorText(question));
     if (step === 'simpler' || step === 'example' || step === 'reinforce') {
-        const previous = section.simple_explanation || lesson.simple;
+        const previous = cleanTutorText(section.simple_explanation || lesson.simple);
         const result = await timed(RETEACH_TIMEOUT_MS, (signal) => simplifyLessonExplanation({
             title: section.title,
             text: sourceTextOf(userId, section.id),
@@ -418,9 +440,10 @@ export async function explainFor(userId, documentId, options = {}) {
             reason: step,
             signal,
         }), () => ({
-            explanation: `${previous}\n\nVolvamos al texto exacto para no confundirnos: «${quote(sourceTextOf(userId, section.id), 500)}».`,
+            explanation: cleanTutorText(`${previous}\n\nVolvamos al texto exacto para no confundirnos: «${quote(sourceTextOf(userId, section.id), 500)}».`),
             fallback: true,
         }));
+        result.explanation = cleanTutorText(result.explanation);
         db.prepare(`UPDATE hermes_tutor_sections
           SET stage = 'simple', simple_explanation = ?, last_explanation = ?,
               status = 'evaluating', check_attempts = check_attempts + 1,
@@ -451,7 +474,7 @@ export async function explainFor(userId, documentId, options = {}) {
         };
     }
     if (step === 'check') {
-        const question = questionAt(section);
+        const question = cleanTutorText(questionAt(section));
         db.prepare(`UPDATE hermes_tutor_sections
           SET stage = 'check', status = 'evaluating', last_question = ?, updated_at = datetime('now')
         WHERE id = ? AND user_id = ?`).run(question, section.id, userId);
@@ -485,7 +508,7 @@ export async function explainFor(userId, documentId, options = {}) {
     // Etapa inicial: explicación desde cero.
     db.prepare(`UPDATE hermes_tutor_sections
         SET stage = 'simple', status = 'evaluating', last_explanation = ?, last_question = ?,
-            updated_at = datetime('now')
+            attempts = attempts + 1, updated_at = datetime('now')
       WHERE id = ? AND user_id = ?`).run(lesson.simple, lesson.questions[0] ?? '', section.id, userId);
     addMessage(userId, documentId, section.id, 'assistant', lesson.simple, 'simple');
     return {

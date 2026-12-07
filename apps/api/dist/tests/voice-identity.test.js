@@ -201,4 +201,26 @@ test('el texto hablado queda limpio: sin símbolos, sin risas y sin puntuación 
     assert.ok(parts.length >= 1, 'el texto limpio debe poder dividirse para la voz');
     assert.ok(parts.every((part) => part.text.length > 0), 'ningún fragmento puede quedar vacío');
 });
+test('Hermes no numera apartados ni menciona al profesor', async () => {
+    // La tutoría no debe anteponer «Apartado 2»: el estudiante lo escuchaba como
+    // «punto dos» y no forma parte del contenido del documento.
+    const tutor = fs.readFileSync(path.join(webSrc, 'pages', 'HermesTutor.tsx'), 'utf8');
+    assert.doesNotMatch(tutor, /`Apartado \$\{section\.position \+ 1\}: /, 'la voz no debe anunciar «Apartado 2» ni «punto dos»');
+    // El limpiador del servidor también cubre las explicaciones que ya estaban
+    // guardadas antes de esta corrección.
+    const mod = await import(pathToFileURL(path.join(apiRoot, 'src', 'modules', 'hermes', 'questions.ts')).href);
+    const clean = mod.cleanTutorText('Como vimos en el punto dos, el profesor señala que la universidad exige repasar el curso. ' +
+        'La profesora añade que 2.1 Requisitos: capacidad e imputabilidad.');
+    assert.doesNotMatch(clean, /\bpunto dos\b/i, 'quedó la numeración hablada «punto dos»');
+    assert.doesNotMatch(clean, /\bprofesor(?:a)?\b|\bdocente\b|\bmaestr[oa]\b/i, 'quedó una mención al profesor');
+    assert.doesNotMatch(clean, /\buniversidad\b|\bfacultad\b|\bcurso\b/i, 'quedó una mención académica');
+    assert.doesNotMatch(clean, /2\.1/, 'quedó la numeración «2.1»');
+    assert.match(clean, /capacidad e imputabilidad/, 'no debe borrar el contenido real');
+    assert.match(clean, /texto|institución|documento/i, 'las menciones deben sustituirse, no romper la frase');
+    // La síntesis conserva la prosodia: no recorta silencios ni reutiliza audio
+    // grabado con la receta anterior, que sonaba entrecortada.
+    const tts = fs.readFileSync(path.join(repoRoot, 'apps', 'api', 'src', 'modules', 'hermes', 'tts.ts'), 'utf8');
+    assert.match(tts, /const REMOVE_SILENCE = false/, 'no se deben recortar los silencios naturales');
+    assert.match(tts, /VOICE_RECIPE/, 'la caché debe invalidarse cuando cambia la receta de voz');
+});
 //# sourceMappingURL=voice-identity.test.js.map

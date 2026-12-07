@@ -152,10 +152,21 @@ los campos siguen en la base de datos para no perder datos.
   `stability: 0.35`). Los prompts piden un tono cálido, cercano y optimista, sin
   exagerar ni sonar infantil, y frases cortas (40–65 palabras) para que la
   explicación se escuche con calma.
+- **Prosodia natural, sin voz entrecortada**: XTTS **no** recorta los silencios
+  (`REMOVE_SILENCE = false`). El recorte del espacio gratuito reduce cualquier
+  pausa de 300 ms a 100 ms, corta respiraciones y hace que el clon suene a
+  trompicones. La caché incluye `VOICE_RECIPE`, así que al cambiar esta receta
+  no se reutiliza audio viejo.
 - **Texto limpio para la voz**: antes de sintetizar se quitan emojis, símbolos,
   marcas markdown, citas tipo `[F1]`, numeración de listas, risas (`jaja`) y
   puntuación repetida. Solo quedan letras, números y `. , ; : ! ? ¿ ¡`, para que
   la voz no se trabe leyendo caracteres sin significado.
+- **Sin numerar apartados ni hablar del profesor**: la tutoría ya no antepone
+  «Apartado 2» (el estudiante lo oía como «punto dos»). El servidor limpia
+  también las explicaciones antiguas: «el profesor señala» → «el texto señala»,
+  «la universidad» → «la institución», «el curso» → «el documento», y elimina
+  «como vimos en el punto dos» y la numeración `2.1`. El contenido real se
+  conserva.
 - **Sin silencios ni cortes**: Hermes prepara **todo** el audio del turno antes
   de empezar a sonar y solo entonces lo reproduce de corrido. Nunca se corta una
   explicación a la mitad: el límite de seguridad se renueva mientras la voz está
