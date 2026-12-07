@@ -1,6 +1,6 @@
 # HERMES — Progreso del proyecto
 
-Actualizado: 2026-12-05
+Actualizado: 2026-12-06
 
 ## Estado general
 
@@ -105,6 +105,32 @@ saltar preguntas.
 - [x] Órdenes habladas en frases cortas: «más sencillo», «otro ejemplo»,
   «repite», «siguiente» y «detente»; una respuesta larga no se confunde con
   una orden. Cancelar el micrófono al detener ya no se trata como error.
+
+### Ronda de fluidez de voz (2026-12-06)
+
+- [x] Medición real con `apps/api/src/scripts/tts-latency-probe.ts`: XTTS cuesta
+  ~9 s fijos + ~0,13 s por carácter, en serie (19 caracteres → 3,3 s en caliente;
+  300 caracteres → ~45–50 s). No hay atajo gratuito.
+- [x] Caché en disco (`data/tts-cache`, 400 archivos) y deduplicación de
+  peticiones simultáneas: una frase repetida suena en milisegundos y sobrevive a
+  reinicios. Verificado: primera síntesis 29 s, segunda 30 ms.
+- [x] `POST /hermes/tts/prefetch` y `prefetch()` en el frontend para preparar el
+  audio de lo que Hermes dirá, sin reproducirlo.
+- [x] `warmVoice()` presintetiza «Empecemos la clase», «Continuamos donde lo
+  dejamos» y «Te escucho» al arrancar el servidor.
+- [x] La tutoría adelanta la explicación y su audio al abrirse; «Comenzar clase»
+  reutiliza esa explicación en vez de pedirla otra vez.
+- [x] El turno completo se prepara antes de sonar: se eliminó el corte prematuro
+  del watchdog y ya no hay pausas a mitad de una explicación.
+- [x] `normalizeForSpeech` elimina emojis, markdown, citas `[F1]`, viñetas,
+  `jaja`/`mmm`, puntuación repetida y cualquier símbolo fuera de letras,
+  números y `. , ; : ! ? ¿ ¡`.
+- [x] Prompts acortados a 40–65 palabras (simple/legal), 30–50 (memoria) y 35–55
+  (otro ejemplo) para reducir el tiempo de generación.
+- [x] XTTS con `temperature: 0.75` y `speed: 0.95`: voz más cálida y pausada.
+- [ ] Reproducción instantánea de frases largas con clon exacto: solo es posible
+  con un proveedor de pago (ElevenLabs). Con XTTS gratuito la espera se paga una
+  vez por frase y después queda en caché.
 
 ## ETAPA 5 — Biblioteca y memoria (funcional)
 

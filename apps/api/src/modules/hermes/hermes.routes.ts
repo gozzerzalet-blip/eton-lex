@@ -24,7 +24,7 @@ import {
   type HermesQuestionKind,
 } from './grounding.js';
 import { answerWithSources, generateQuestions, gradeOpenAnswer, NO_INFO_ANSWER } from './questions.js';
-import { synthesize, ttsStatus, voiceSample } from './tts.js';
+import { prefetch, synthesize, ttsStatus, voiceSample } from './tts.js';
 import { tutorRouter } from './tutor.routes.js';
 
 export const hermesRouter = Router();
@@ -76,6 +76,22 @@ hermesRouter.post(
     res.setHeader('content-type', audio.mime);
     res.setHeader('cache-control', 'private, max-age=3600');
     res.send(audio.audio);
+  }),
+);
+
+/**
+ * Prepara el audio de frases que Hermes dirá en los próximos segundos. La
+ * respuesta es inmediata; la síntesis sigue en segundo plano y se guarda en
+ * caché. Así la clase no espera cuando llega el turno.
+ */
+hermesRouter.post(
+  '/tts/prefetch',
+  asyncHandler(async (req, res) => {
+    const { texts } = z
+      .object({ texts: z.array(z.string().trim().min(1).max(900)).max(4) })
+      .parse(req.body);
+    prefetch(texts);
+    res.status(202).json({ queued: texts.length });
   }),
 );
 

@@ -32,6 +32,101 @@ const SAMPLE_META_KEY = 'hermes_tts_sample_sha';
 const MAX_CHARS = 1200;
 const cache = new Map();
 const CACHE_LIMIT = 60;
+// Caché en disco: un fragmento ya sintetizado sobrevive a reinicios del
+// servidor y se comparte entre estudiantes. Es lo que permite que las frases
+// de apertura y las explicaciones ya preparadas suenen al instante.
+const DISK_CACHE_DIR = path.join(config.paths.data, 'tts-cache');
+const DISK_CACHE_LIMIT = 400;
+let diskWrites = 0;
+function diskCachePath(key) {
+    return path.join(DISK_CACHE_DIR, `${key}.mp3`);
+}
+function readDiskCache(key) {
+    try {
+        const file = diskCachePath(key);
+        if (!fs.existsSync(file))
+            return null;
+        const audio = fs.readFileSync(file);
+        if (audio.length === 0)
+            return null;
+        return { audio, mime: 'audio/mpeg' };
+    }
+    catch {
+        return null;
+    }
+}
+function pruneDiskCache() {
+    try {
+        const files = fs.readdirSync(DISK_CACHE_DIR).filter((name) => name.endsWith('.mp3'));
+        if (files.length <= DISK_CACHE_LIMIT)
+            return;
+        const oldest = files
+            .map((name) => {
+            const full = path.join(DISK_CACHE_DIR, name);
+            return { full, at: fs.statSync(full).mtimeMs };
+        })
+            .sort((a, b) => a.at - b.at)
+            .slice(0, files.length - DISK_CACHE_LIMIT);
+        for (const item of oldest) {
+            try {
+                fs.unlinkSync(item.full);
+            }
+            catch {
+                /* archivo en uso: se reintenta en la próxima limpieza */
+            }
+        }
+    }
+    catch {
+        /* sin carpeta todavía */
+    }
+}
+function writeDiskCache(key, value) {
+    try {
+        fs.mkdirSync(DISK_CACHE_DIR, { recursive: true });
+        fs.writeFileSync(diskCachePath(key), value.audio);
+        diskWrites += 1;
+        if (diskWrites % 25 === 0)
+            pruneDiskCache();
+    }
+    catch {
+        /* sin permiso de escritura: la caché en memoria sigue funcionando */
+    }
+}
+// Una misma frase pedida dos veces (prefetch + reproducción) comparte la misma
+// síntesis en curso en vez de encolar dos trabajos en el espacio gratuito.
+const inflight = new Map();
+/**
+ * Prepara en segundo plano el audio de frases que Hermes dirá pronto. Se usa
+ * al abrir la tutoría y al conocer la siguiente etapa: cuando llega el turno,
+ * el audio ya está en caché y suena sin espera.
+ */
+export function prefetch(texts, options = {}) {
+    const queue = [...new Set(texts.map((text) => text.trim()).filter(Boolean))].slice(0, 8);
+    if (queue.length === 0)
+        return;
+    void (async () => {
+        for (const text of queue) {
+            try {
+                await synthesize(text, { priority: options.priority ?? 'low' });
+            }
+            catch {
+                /* el prefetch nunca debe romper la clase */
+            }
+        }
+    })();
+}
+/**
+ * Frases que Hermes dice siempre al empezar. Se sintetizan al arrancar el
+ * servidor, cuando nadie espera: al pulsar «Comenzar» o «Continuar» ya están
+ * en la caché de disco y arrancan al instante.
+ */
+export function warmVoice() {
+    if (!config.voice.configured)
+        return;
+    prefetch(['Empecemos la clase.', 'Continuamos donde lo dejamos.', 'Te escucho.'], {
+        priority: 'low',
+    });
+}
 /** Huella de la muestra oficial: si cambia, el clon anterior deja de ser válido. */
 function sampleSha() {
     try {
@@ -174,6 +269,7 @@ function remember(key, value) {
             cache.delete(oldest);
     }
     cache.set(key, value);
+    writeDiskCache(key, value);
 }
 async function elevenLabsVoiceId() {
     if (config.voice.voiceId)
@@ -235,6 +331,9 @@ const XTTS_CONCURRENCY = 2;
 const xttsStates = new Map();
 const xttsBlockedUntil = new Map();
 let xttsActive = 0;
+// La cola atiende primero lo que el estudiante está esperando y deja el
+// prefetch para los huecos. Sin esto, preparar audio por adelantado podía
+// retrasar justo la frase que ya debía sonar.
 const xttsQueue = [];
 function xttsBase(space) {
     return space.replace(/\/+$/, '');
@@ -257,9 +356,12 @@ function xttsHeaders(extra = {}) {
     return headers;
 }
 /** Limita las síntesis simultáneas para no saturar la cola gratuita. */
-async function xttsSlot(work) {
+async function xttsSlot(work, priority = 'high') {
     if (xttsActive >= XTTS_CONCURRENCY) {
-        await new Promise((resolve) => xttsQueue.push(resolve));
+        await new Promise((resolve) => {
+            xttsQueue.push({ priority: priority === 'high' ? 0 : 1, run: resolve });
+            xttsQueue.sort((a, b) => a.priority - b.priority);
+        });
     }
     xttsActive += 1;
     try {
@@ -267,7 +369,7 @@ async function xttsSlot(work) {
     }
     finally {
         xttsActive -= 1;
-        xttsQueue.shift()?.();
+        xttsQueue.shift()?.run();
     }
 }
 /** Descubre el índice del evento «Generate Audio» (no expuesto por nombre). */
@@ -357,8 +459,10 @@ async function xttsOnce(space, text, timeoutMs) {
     const data = [
         text,
         'Spanish',
-        0.7,
-        1,
+        // Un poco más de expresividad y un ritmo algo más pausado: Hermes suena
+        // cálido y tranquilo, no apurado.
+        0.75,
+        0.95,
         file,
         'guzel_ses_rapide.wav',
         true,
@@ -443,7 +547,7 @@ async function xttsAttempt(space, text, timeoutMs) {
         return xttsOnce(space, text, timeoutMs);
     }
 }
-async function xtts(text) {
+async function xtts(text, options = {}) {
     const primary = xttsBase(config.voice.xttsSpace);
     const fallback = xttsBase(config.voice.xttsFallbackSpace);
     const spaces = [...new Set([primary, fallback].filter(Boolean))];
@@ -455,7 +559,7 @@ async function xtts(text) {
             // El espacio con GPU responde en segundos; el de CPU es el respaldo sin
             // cuota, más lento pero siempre disponible.
             const timeoutMs = index === 0 ? 120_000 : 240_000;
-            return await xttsSlot(() => xttsAttempt(space, text, timeoutMs));
+            return await xttsSlot(() => xttsAttempt(space, text, timeoutMs), options.priority ?? 'high');
         }
         catch (error) {
             lastError = error;
@@ -493,7 +597,7 @@ async function openai(text) {
     return { audio: Buffer.from(await response.arrayBuffer()), mime: 'audio/mpeg' };
 }
 /** Devuelve audio real o `null` cuando no hay proveedor configurado. */
-export async function synthesize(text) {
+export async function synthesize(text, options = {}) {
     if (!config.voice.configured)
         return null;
     // Asegura que el clon corresponda a la muestra oficial vigente.
@@ -506,19 +610,42 @@ export async function synthesize(text) {
     const identity = config.voice.voiceId || storedVoiceId() || 'auto';
     const key = crypto
         .createHash('sha1')
-        .update(`${config.voice.provider}:${identity}:${reference ?? 'sin-muestra'}:${text}`)
+        .update(`${config.voice.provider}:${identity}:${reference ?? 'sin-muestra'}:${clean}`)
         .digest('hex');
     const cached = cache.get(key);
     if (cached)
         return cached;
-    const result = config.voice.provider === 'elevenlabs'
-        ? await elevenLabs(clean)
-        : config.voice.provider === 'xtts'
-            ? await xtts(clean)
-            : await openai(clean);
-    if (result.audio.length === 0)
-        throw new Error('El proveedor de voz devolvió audio vacío.');
-    remember(key, result);
-    return result;
+    const onDisk = readDiskCache(key);
+    if (onDisk) {
+        // Se recupera del disco: disponible al instante tras un reinicio.
+        if (cache.size >= CACHE_LIMIT) {
+            const oldest = cache.keys().next().value;
+            if (oldest)
+                cache.delete(oldest);
+        }
+        cache.set(key, onDisk);
+        return onDisk;
+    }
+    const running = inflight.get(key);
+    if (running)
+        return running;
+    const job = (async () => {
+        const result = config.voice.provider === 'elevenlabs'
+            ? await elevenLabs(clean)
+            : config.voice.provider === 'xtts'
+                ? await xtts(clean, options)
+                : await openai(clean);
+        if (result.audio.length === 0)
+            throw new Error('El proveedor de voz devolvió audio vacío.');
+        remember(key, result);
+        return result;
+    })();
+    inflight.set(key, job);
+    try {
+        return await job;
+    }
+    finally {
+        inflight.delete(key);
+    }
 }
 //# sourceMappingURL=tts.js.map

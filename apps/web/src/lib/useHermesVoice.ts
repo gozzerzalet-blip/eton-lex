@@ -32,13 +32,33 @@ export function isSpeechRecognitionSupported() {
  */
 export function normalizeForSpeech(text: string): string {
   let out = text
-    .replace(/https?:\/\/\S+/g, ' ')
-    .replace(/\[[^\]]{0,80}\]/g, ' ')
-    .replace(/[*_`#>|~]/g, ' ')
-    .replace(/[«»""]/g, ' ')
-    .replace(/[•·]/g, ', ');
-
-  out = out
+    // Bloques de código, HTML y marcas de formato que el sintetizador leería
+    // como letras sueltas o símbolos sin significado.
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]*)`/g, ' $1 ')
+    .replace(/<[^>]{1,300}>/g, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/\bwww\.\S+/gi, ' ')
+    // Citas tipo [F1], [F2], [1] o [texto]: no deben pronunciarse.
+    .replace(/\[[^\]]{0,160}\]/g, ' ')
+    .replace(/\((?:f|fuente|ref)\.?\s*\d+\)/gi, ' ')
+    // Encabezados, viñetas y numeración de lista al inicio de línea.
+    .replace(/^[ \t]*#{1,6}[ \t]*/gm, '')
+    .replace(/^[ \t]*[-*•·●○◦▪▫■□][ \t]+/gm, '')
+    .replace(/^[ \t]*\d{1,3}[.)][ \t]+/gm, '')
+    // Énfasis markdown y comillas tipográficas.
+    .replace(/[*_~#>|^]/g, ' ')
+    .replace(/[«»""„‟‘’]/g, ' ')
+    // Símbolos que suenan mal o se leen como basura.
+    .replace(/[•·●○◦▪▫■□]/g, ', ')
+    .replace(/…/g, '. ')
+    .replace(/[–—]/g, ', ')
+    .replace(/→|⇒|➜/g, ' ')
+    .replace(/&/g, ' y ')
+    .replace(/%/g, ' por ciento ')
+    .replace(/\+/g, ' más ')
+    .replace(/=/g, ' igual a ')
+    // Abreviaturas frecuentes (antes de quitar la barra).
     .replace(/\bEE\.\s?UU\./gi, 'Estados Unidos')
     .replace(/\bN\.?\s?[º°]\s*/g, 'número ')
     .replace(/\b[Nn]úm\.\s*/g, 'número ')
@@ -64,9 +84,22 @@ export function normalizeForSpeech(text: string): string {
     .replace(/\bcap\.\s*/gi, 'capítulo ')
     .replace(/\btít\.\s*/gi, 'título ')
     .replace(/\bsecc?\.\s*/gi, 'sección ')
-    .replace(/\b[Aa]rtículo\s+(\d+)\s*[º°]/g, 'artículo $1')
+    .replace(/\b[Aa]rtículo\s+(\d+)\s*[º°]/g, ' artículo $1')
     .replace(/§\s*/g, 'sección ')
-    .replace(/\s*—\s*/g, ', ')
+    // Muletillas y risas que la IA a veces escribe y que la voz leería como
+    // letras sueltas o sonidos raros.
+    .replace(/\b(?:jaja(?:ja)*|jeje(?:je)*|jiji(?:ji)*|mmm+|eh+|em+)\b/gi, ' ')
+    .replace(/\b[fF]\d{1,2}\b/g, ' ')
+    // Cada salto de línea es una pausa de frase, no una letra pegada.
+    .replace(/\r?\n+/g, '. ')
+    // Puntuación repetida (.... ,,, ;;).
+    .replace(/([.,;:!?])\1+/g, '$1')
+    .replace(/\.{2,}/g, '.')
+    // Última barrera: solo letras, números y puntuación básica. Elimina
+    // emojis, flechas, barras y cualquier símbolo que haga tropezar la voz.
+    .replace(/[^\p{L}\p{N}\s.,;:!?¿¡]/gu, ' ')
+    .replace(/\s+([.,;:!?])/g, '$1')
+    .replace(/([¿¡])\s+/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -126,6 +159,15 @@ function splitForSpeech(text: string, max = 170): SpeechChunk[] {
   }
   if (current) push(current);
   return chunks;
+}
+
+/**
+ * Fragmentos para la voz neuronal. Son amplios a propósito: el clon gratuito
+ * cobra un costo fijo por petición, así que conviene pedir frases completas.
+ * El servidor acepta hasta 1200 caracteres; 900 deja margen.
+ */
+export function speechParts(text: string): SpeechChunk[] {
+  return splitForSpeech(text, 900);
 }
 
 export type SpeakOptions = {
@@ -200,6 +242,9 @@ export function useHermesVoice() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const pendingUrlRef = useRef<Promise<string> | null>(null);
+  // Permite que «Detener» corte también la petición de voz en curso, en vez de
+  // dejar al espacio gratuito generando audio que ya nadie va a escuchar.
+  const fetchAbortRef = useRef<AbortController | null>(null);
   const preparingRef = useRef(false);
   const speakingRef = useRef(false);
   const recognitionRef = useRef<any>(null);
@@ -288,6 +333,8 @@ export function useHermesVoice() {
 
   const stop = useCallback(() => {
     generationRef.current += 1;
+    fetchAbortRef.current?.abort();
+    fetchAbortRef.current = null;
     revokePending();
     if (supported) window.speechSynthesis.cancel();
     const recognition = recognitionRef.current;
@@ -399,6 +446,8 @@ export function useHermesVoice() {
       const generation = generationRef.current;
 
       revokePending();
+      fetchAbortRef.current?.abort();
+      fetchAbortRef.current = null;
       if (supported) window.speechSynthesis.cancel();
       cleanupAudio();
       setError(null);
@@ -475,10 +524,11 @@ export function useHermesVoice() {
           }
           if (generation !== generationRef.current) return;
 
-          // 240 caracteres: el primer audio llega pronto y cada fragmento dura
-          // lo suficiente para que la síntesis del siguiente no deje silencios,
-          // incluso con el respaldo de CPU del clon gratuito.
-          const parts = splitForSpeech(text, 240);
+          // Fragmentos amplios: el clon gratuito cobra un costo fijo por
+          // petición, así que conviene pedir frases completas. Se preparan
+          // TODOS antes de empezar a sonar: la voz nunca se detiene a mitad de
+          // una explicación esperando el siguiente fragmento.
+          const parts = speechParts(text);
           if (parts.length === 0) {
             preparingRef.current = false;
             speakingRef.current = false;
@@ -488,18 +538,29 @@ export function useHermesVoice() {
             return;
           }
 
-          // Cada fragmento se pide con un reintento. Si aun así falla, se
-          // conserva el resto de la explicación en vez de cortar todo el audio.
+          // Cada fragmento se pide con un reintento y un límite de tiempo. Si
+          // el servicio gratuito se queda colgado, se corta esa petición en
+          // vez de dejar la clase esperando para siempre.
           const fetchPart = (part: SpeechChunk): Promise<string> => {
             const cached = ttsCacheRef.current.get(part.text);
             if (cached) return Promise.resolve(cached);
             const promise = (async () => {
               let lastError: unknown = null;
               for (let attempt = 0; attempt < 2; attempt += 1) {
+                const controller = new AbortController();
+                fetchAbortRef.current = controller;
+                const timeout = window.setTimeout(
+                  () => controller.abort(),
+                  Math.min(180_000, Math.max(45_000, part.text.length * 300)),
+                );
                 try {
                   const response = await api<Response>(
                     '/hermes/tts',
-                    { method: 'POST', body: JSON.stringify({ text: part.text }) },
+                    {
+                      method: 'POST',
+                      body: JSON.stringify({ text: part.text }),
+                      signal: controller.signal,
+                    },
                     { raw: true },
                   );
                   if (!response.ok) throw new Error(`tts-${response.status}`);
@@ -518,45 +579,48 @@ export function useHermesVoice() {
                   return url;
                 } catch (err) {
                   lastError = err;
+                  // Si «Detener» abortó la petición, no se reintenta: sería
+                  // gastar el servicio gratuito en audio que ya no se usará.
+                  if (controller.signal.aborted || generation !== generationRef.current) break;
                   if (attempt === 0) await sleep(500);
+                } finally {
+                  window.clearTimeout(timeout);
+                  if (fetchAbortRef.current === controller) fetchAbortRef.current = null;
                 }
               }
               throw lastError instanceof Error ? lastError : new Error('tts');
             })();
-            // El error se maneja al reproducir el fragmento; esta marca evita
-            // que el navegador lo reporte como rechazo no controlado mientras
-            // todavía suena el fragmento anterior.
+            // El error se maneja al reproducir; esta marca evita que el
+            // navegador lo reporte como rechazo no controlado.
             void promise.catch(() => {});
             return promise;
           };
 
-          let pending: Promise<string> | null = fetchPart(parts[0]);
-          pendingUrlRef.current = pending;
-          let played = 0;
+          // El espacio gratuito sintetiza de una en una, así que se piden en
+          // serie y después se reproducen seguidas, sin pausas artificiales.
+          const urls: string[] = [];
           let failed = 0;
-
-          for (let index = 0; index < parts.length; index += 1) {
+          for (const part of parts) {
             if (generation !== generationRef.current) return;
-            if (!pending) break;
-            let url: string | null = null;
             try {
-              url = await pending;
+              const url = await fetchPart(part);
+              if (generation !== generationRef.current) {
+                if (![...ttsCacheRef.current.values()].includes(url)) URL.revokeObjectURL(url);
+                return;
+              }
+              urls.push(url);
             } catch {
               failed += 1;
             }
-            pendingUrlRef.current = null;
-            // Mientras se reproduce este fragmento, ya se pide el siguiente.
-            if (index + 1 < parts.length) {
-              pending = fetchPart(parts[index + 1]);
-              pendingUrlRef.current = pending;
-            } else {
-              pending = null;
-            }
-            if (!url) continue;
-            if (generation !== generationRef.current) {
-              if (![...ttsCacheRef.current.values()].includes(url)) URL.revokeObjectURL(url);
-              return;
-            }
+          }
+
+          if (generation !== generationRef.current) return;
+          if (urls.length === 0 && failed > 0) throw new Error('tts-no-audio');
+
+          let played = 0;
+          for (let index = 0; index < urls.length; index += 1) {
+            if (generation !== generationRef.current) return;
+            const url = urls[index];
             objectUrlRef.current = url;
             const audio = audioRef.current ?? new Audio();
             audioRef.current = audio;
@@ -593,7 +657,8 @@ export function useHermesVoice() {
             played += 1;
             cleanupAudio();
             if (generation !== generationRef.current) return;
-            if (index < parts.length - 1) await sleep(parts[index].pause);
+            // Solo una respiración breve entre fragmentos, nunca una espera.
+            if (index < urls.length - 1) await sleep(60);
           }
 
           if (generation !== generationRef.current) return;
@@ -672,6 +737,31 @@ export function useHermesVoice() {
   const repeat = useCallback(() => {
     if (lastTextRef.current) speak(lastTextRef.current, lastOptionsRef.current, true);
   }, [speak]);
+
+  /**
+   * Prepara el audio de frases que Hermes dirá pronto. No reproduce nada: solo
+   * calienta la caché del servidor para que el turno suene sin espera.
+   */
+  const prefetch = useCallback(
+    (texts: string[]) => {
+      if (engine === 'browser') return;
+      const parts = texts
+        .flatMap((text) => speechParts(text).map((part) => part.text))
+        .filter((text) => !ttsCacheRef.current.has(text));
+      const unique = [...new Set(parts)].slice(0, 4);
+      if (unique.length === 0) return;
+      void api('/hermes/tts/prefetch', {
+        method: 'POST',
+        body: JSON.stringify({ texts: unique }),
+      }).catch(() => {
+        /* el prefetch es una mejora, nunca un requisito */
+      });
+    },
+    [engine],
+  );
+
+  /** Verdadero mientras Hermes prepara o reproduce voz (para no cortarla). */
+  const isActive = useCallback(() => preparingRef.current || speakingRef.current, []);
 
   const listen = useCallback(
     (options: { lang?: string; timeoutMs?: number; onInterim?: (text: string) => void } = {}) =>
@@ -805,6 +895,8 @@ export function useHermesVoice() {
     pause,
     resume,
     repeat,
+    prefetch,
+    isActive,
     listen,
     cancelListen,
   };

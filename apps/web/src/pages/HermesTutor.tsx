@@ -8,8 +8,8 @@ import {
 import { toast } from 'sonner';
 import {
   hermes, hermesTutor, formatBytes,
-  type HermesDocument, type HermesExplainStep, type HermesTutorStage, type HermesTutorState,
-  type HermesTutorStatus,
+  type HermesDocument, type HermesExplainStep, type HermesTutorExplain, type HermesTutorStage,
+  type HermesTutorState, type HermesTutorStatus,
 } from '../lib/hermes';
 import { HermesTutorAvatar } from '../components/HermesTutorAvatar';
 import { type HermesState } from '../components/HermesAvatar';
@@ -147,6 +147,68 @@ export default function HermesTutor() {
   };
 
   const applyState = (next: HermesTutorState) => qc.setQueryData(['hermes', 'tutor', docId], next);
+
+  /** Texto exacto que Hermes pronuncia en cada etapa. Se usa igual para
+   *  prefabricar el audio y para hablarlo: así la caché siempre acierta. */
+  const stageSpeech = (
+    section: NonNullable<HermesTutorState['current']>,
+    stage: HermesTutorStage,
+  ) => {
+    if (stage === 'simple') {
+      return section.simple
+        ? `Apartado ${section.position + 1}: ${section.title}. ${section.simple}`
+        : '';
+    }
+    if (stage === 'legal') return section.legal ?? '';
+    if (stage === 'check') return section.question ?? '';
+    return section.memory
+      ? `${section.memory}\n\nPalabras clave: ${(section.keywords ?? []).join(', ')}`
+      : '';
+  };
+
+  // Al abrir la tutoría se adelanta la explicación del apartado actual y el
+  // audio de lo que Hermes dirá primero. El estudiante decide con calma
+  // mientras la voz se prepara; al pulsar, ya está lista.
+  const prewarmRef = useRef<{ key: string; promise: Promise<HermesTutorExplain> } | null>(null);
+  useEffect(() => {
+    if (!docId || !current || liveRef.current) return;
+    if (current.stage === 'simple' && !current.simple) {
+      const key = `${docId}:${current.id}`;
+      if (!prewarmRef.current || prewarmRef.current.key !== key) {
+        const promise = hermesTutor.explain(docId, { step: 'simple', sectionId: current.id });
+        prewarmRef.current = { key, promise };
+        void promise
+          .then((result) => {
+            if ('state' in result) {
+              applyState(result.state);
+              stateRef.current = result.state;
+            }
+          })
+          .catch(() => {
+            /* si falla, «Comenzar clase» lo reintenta */
+          });
+      }
+      return;
+    }
+    const texts = ['Empecemos la clase.', 'Continuamos donde lo dejamos.'];
+    // Solo la etapa actual: es lo próximo que Hermes dirá. Preparar etapas
+    // futuras gastaría el servicio gratuito en audio que quizá no se use.
+    const currentText = stageSpeech(current, current.stage);
+    if (currentText) texts.push(currentText);
+    voice.prefetch(texts);
+    // `voice.prefetch` es estable; los campos incluidos son los que cambian el texto.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    docId,
+    current?.id,
+    current?.stage,
+    current?.simple,
+    current?.legal,
+    current?.question,
+    current?.memory,
+    current?.keywords,
+    voice.prefetch,
+  ]);
 
   const explain = useMutation({
     mutationFn: (options: { sectionId?: string; step?: HermesExplainStep }) =>
@@ -303,7 +365,20 @@ export default function HermesTutor() {
         resolve();
       };
       stopSpeechRef.current = cancel;
-      watchdog = window.setTimeout(finish, Math.max(45_000, clean.length * 220));
+      // Red de seguridad: si el audio realmente se queda colgado, la clase no
+      // puede esperar para siempre. Pero mientras Hermes esté preparando o
+      // hablando, el plazo se renueva: nunca se corta una explicación a medias.
+      const startedAt = Date.now();
+      const guard = () => {
+        if (settled) return;
+        if (Date.now() - startedAt < 300_000 && voice.isActive()) {
+          watchdog = window.setTimeout(guard, 20_000);
+          return;
+        }
+        if (Date.now() - startedAt >= 300_000) voice.stop();
+        finish();
+      };
+      watchdog = window.setTimeout(guard, Math.max(20_000, clean.length * 260));
       try {
         voice.speak(
           clean,
@@ -653,21 +728,46 @@ export default function HermesTutor() {
       }
 
       if (mode === 'start') {
-        const target = st.current ?? st.weak[0] ?? null;
+        const target = st.current;
         if (!target) {
-          await speakLive('Ya aprendiste todos los apartados de este documento.', 'finished', token);
-          liveRef.current = false;
-          setLive(false);
-          setPhaseAndAvatar('finished');
-          return;
-        }
-        // Vuelve a la explicación sencilla del apartado elegido.
-        const reset = await explainLive('simple', target.id);
-        if ('done' in reset && reset.done) {
-          liveRef.current = false;
-          setLive(false);
-          setPhaseAndAvatar('idle');
-          return;
+          const weak = st.weak[0];
+          if (!weak) {
+            await speakLive('Ya aprendiste todos los apartados de este documento.', 'finished', token);
+            liveRef.current = false;
+            setLive(false);
+            setPhaseAndAvatar('finished');
+            return;
+          }
+          const reset = await explainLive('simple', weak.id);
+          if ('done' in reset && reset.done) {
+            liveRef.current = false;
+            setLive(false);
+            setPhaseAndAvatar('idle');
+            return;
+          }
+        } else if (!target.simple) {
+          // Vuelve a la explicación sencilla del apartado actual. Si ya está
+          // generada (se adelantó al abrir la página), se reutiliza tal cual:
+          // su audio ya está en caché y empieza a sonar sin esperar.
+          const key = `${docId}:${target.id}`;
+          const prewarm = prewarmRef.current;
+          let reset: HermesTutorExplain | null = null;
+          if (prewarm && prewarm.key === key) {
+            try {
+              reset = await prewarm.promise;
+              applyState(reset.state);
+              stateRef.current = reset.state;
+            } catch {
+              reset = null;
+            }
+          }
+          if (!reset) reset = await explainLive('simple', target.id);
+          if ('done' in reset && reset.done) {
+            liveRef.current = false;
+            setLive(false);
+            setPhaseAndAvatar('idle');
+            return;
+          }
         }
       }
 
@@ -932,7 +1032,11 @@ export default function HermesTutor() {
                                 : 'La clase sigue sola. Habla cuando Hermes termine.'
                           : 'Comenzar explica el apartado desde cero; Continuar retoma donde quedaste. En ambos Hermes habla y luego te escucha.'}
                       </p>
-                      {voice.preparing && <span className="text-[11px] text-fg/45">Preparando voz…</span>}
+                      {voice.preparing && (
+                        <span className="text-[11px] text-fg/45">
+                          Preparando tu voz clonada… puedes ir leyendo
+                        </span>
+                      )}
                     </div>
                     <p className="mt-3 text-center text-[10.5px] leading-relaxed text-fg/35">
                       Órdenes por voz: «más sencillo», «otro ejemplo», «repite», «siguiente», «detente».

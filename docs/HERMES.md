@@ -147,12 +147,26 @@ los campos siguen en la base de datos para no perder datos.
   voz: las respuestas se leen en pantalla y se puede escuchar la muestra. En
   Personalizar → Voz existe una casilla para permitir expresamente la voz del
   dispositivo mientras se activa la clonación.
-- **Tono alegre**: XTTS usa `temperature: 0.7`; ElevenLabs usa un estilo
-  expresivo (`style: 0.5`, `stability: 0.35`). Los prompts piden un tono cálido,
-  cercano y optimista, sin exagerar ni sonar infantil.
-- **Sin silencios entre frases**: mientras suena un fragmento, el navegador ya
-  está sintetizando el siguiente. Si se detiene o repite la respuesta, el audio
-  pendiente se descarta para no dejar blobs huérfanos en memoria.
+- **Tono alegre**: XTTS usa `temperature: 0.75` y `speed: 0.95` (algo más
+  pausado); ElevenLabs usa un estilo expresivo (`style: 0.5`,
+  `stability: 0.35`). Los prompts piden un tono cálido, cercano y optimista, sin
+  exagerar ni sonar infantil, y frases cortas (40–65 palabras) para que la
+  explicación se escuche con calma.
+- **Texto limpio para la voz**: antes de sintetizar se quitan emojis, símbolos,
+  marcas markdown, citas tipo `[F1]`, numeración de listas, risas (`jaja`) y
+  puntuación repetida. Solo quedan letras, números y `. , ; : ! ? ¿ ¡`, para que
+  la voz no se trabe leyendo caracteres sin significado.
+- **Sin silencios ni cortes**: Hermes prepara **todo** el audio del turno antes
+  de empezar a sonar y solo entonces lo reproduce de corrido. Nunca se corta una
+  explicación a la mitad: el límite de seguridad se renueva mientras la voz está
+  preparando o hablando, y únicamente actúa si el servicio se cuelga de verdad.
+- **Caché en disco y prefetch**: cada fragmento sintetizado se guarda en
+  `config.paths.data/tts-cache` (400 archivos como máximo). Una frase ya
+  generada suena al instante aunque el servidor se reinicie, y dos peticiones
+  simultáneas de la misma frase comparten una sola síntesis. La pantalla de
+  tutoría adelanta la explicación y su audio al abrirse, y el servidor
+  presintetiza las frases de apertura al arrancar (`warmVoice`). El endpoint
+  `POST /tts/prefetch` encola frases futuras sin bloquear la respuesta.
 - **Honestidad sobre la muestra**: `GET /tts/status` devuelve `exactVoice: true`
   solo con ElevenLabs. Con XTTS devuelve `cloned: true` y
   `approximate: true`: usa la muestra oficial, pero no afirma que sea idéntica.
@@ -177,6 +191,12 @@ los campos siguen en la base de datos para no perder datos.
    muestra WAV se envía a ese espacio público de Hugging Face; si prefieres no
    compartirla con terceros, usa `HERMES_TTS_PROVIDER=elevenlabs` (tu cuenta) o
    `none` (solo lectura en pantalla).
+   **Límite real del motor gratuito**: medido con `src/scripts/tts-latency-probe.ts`,
+   XTTS tarda ~9 s fijos más ~0,13 s por carácter y atiende las peticiones en
+   serie; 300 caracteres rondan los 45–50 s la primera vez. Por eso el audio se
+   prepara por adelantado y se cachea: la velocidad de generación no se puede
+   mejorar sin un servicio de pago, pero la espera solo se paga una vez por frase.
+   La reproducción exacta e instantánea de frases largas es de pago (ElevenLabs).
 2. **ElevenLabs (voz exacta, de pago)**: con `ELEVENLABS_API_KEY` y
    `HERMES_TTS_PROVIDER=elevenlabs`, la primera reproducción envía el MP3 a
    ElevenLabs, crea la voz y guarda su `voice_id` en `schema_meta` junto a la

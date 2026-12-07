@@ -193,3 +193,34 @@ test('la tutoría en vivo separa Comenzar y Continuar, y ambas hablan con la voz
   );
   assert.doesNotMatch(source, /window\.speechSynthesis/, 'la tutoría no debe elegir otra voz por su cuenta');
 });
+
+test('la voz prepara el turno completo, cachea el audio y limpia el texto antes de hablar', () => {
+  const hook = fs.readFileSync(path.join(webSrc, 'lib', 'useHermesVoice.ts'), 'utf8');
+  const tutor = fs.readFileSync(path.join(webSrc, 'pages', 'HermesTutor.tsx'), 'utf8');
+  const tts = fs.readFileSync(
+    path.join(repoRoot, 'apps', 'api', 'src', 'modules', 'hermes', 'tts.ts'),
+    'utf8',
+  );
+  const routes = fs.readFileSync(
+    path.join(repoRoot, 'apps', 'api', 'src', 'modules', 'hermes', 'hermes.routes.ts'),
+    'utf8',
+  );
+
+  // El texto se limpia de símbolos y marcas que la voz leería como basura.
+  assert.match(hook, /export function normalizeForSpeech/, 'falta la limpieza del texto hablado');
+  assert.match(hook, /\\p\{L\}\\p\{N\}/, 'la limpieza debe conservar solo letras, números y puntuación básica');
+  assert.match(hook, /jaja\(\?:ja\)\*/, 'las risas de la IA deben eliminarse antes de hablar');
+
+  // El audio se prepara por adelantado y se cachea; nunca se corta el turno.
+  assert.match(hook, /tts\/prefetch/, 'el frontend debe poder pedir audio por adelantado');
+  assert.match(hook, /export function speechParts/, 'el turno debe dividirse en fragmentos amplios y cacheables');
+  assert.match(tts, /tts-cache/, 'el servidor debe guardar el audio sintetizado en disco');
+  assert.match(tts, /export function warmVoice/, 'las frases de apertura deben presintetizarse al arrancar');
+  assert.match(tts, /const inflight = new Map/, 'dos peticiones de la misma frase deben compartir síntesis');
+  assert.match(routes, /'\/tts\/prefetch'/, 'falta el endpoint de prefetch');
+
+  // El watchdog ya no puede cortar una explicación a mitad de reproducción.
+  assert.doesNotMatch(tutor, /Math\.max\(45_000, clean\.length \* 220\)/, 'quedó el corte prematuro de la voz');
+  assert.match(tutor, /voice\.isActive\(\)/, 'el límite de seguridad debe renovarse mientras Hermes habla');
+  assert.match(tutor, /voice\.prefetch\(/, 'la tutoría debe adelantar el audio de lo que dirá');
+});

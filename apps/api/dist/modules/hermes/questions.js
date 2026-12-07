@@ -453,11 +453,11 @@ export async function buildLesson(input) {
                     'Devuelve SOLO un objeto JSON válido, sin texto antes ni después:\n' +
                     '{"simple":"...","legal":"...","questions":["...","..."],"keywords":["..."],"memory":"..."}\n' +
                     'Reglas obligatorias:\n' +
-                    '- simple: 70 a 120 palabras. Cero tecnicismos innecesarios. Empieza con una idea cotidiana o un ejemplo de la vida real, explica qué significa y por qué importa. No uses la palabra «artículo» salvo que el texto lo exija.\n' +
-                    '- legal: 70 a 120 palabras. Usa terminología jurídica correcta, definiciones y, si el texto lo permite, diferencias entre instituciones. Cita artículos SOLO si aparecen literalmente en el texto. Conecta cada término con la idea sencilla anterior.\n' +
+                    '- simple: 40 a 65 palabras. Cero tecnicismos innecesarios. Empieza con una idea cotidiana o un ejemplo de la vida real, explica qué significa y por qué importa. Frases cortas, para escucharlas en voz alta sin cansar. No uses la palabra «artículo» salvo que el texto lo exija.\n' +
+                    '- legal: 40 a 65 palabras. Usa terminología jurídica correcta y, si el texto lo permite, una diferencia breve entre instituciones. Cita artículos SOLO si aparecen literalmente en el texto. Conecta cada término con la idea sencilla anterior.\n' +
                     '- questions: exactamente 2 preguntas cortas, una sola idea cada una, de menor a mayor dificultad. Alterna comprensión («explícame con tus palabras») y aplicación a un caso cotidiano o comparación; no pidas listas ni varias tareas en una pregunta. La primera con palabras cotidianas; la segunda puede usar el término jurídico.\n' +
                     '- keywords: entre 4 y 6 palabras o frases clave para memorizar.\n' +
-                    '- memory: 50 a 90 palabras con una definición breve para recordar, los elementos que no debe olvidar y una frase modelo para un examen oral o escrito.\n' +
+                    '- memory: 30 a 50 palabras con una definición breve para recordar, los elementos que no debe olvidar y una frase modelo para un examen oral o escrito.\n' +
                     'Si el texto no contiene información suficiente para alguna parte, escribe una frase honesta que lo diga; no la rellenes con conocimiento externo.',
             },
             {
@@ -513,7 +513,7 @@ export async function simplifyLessonExplanation(input) {
                 role: 'system',
                 content: 'Eres Hermes, tutor humano de Derecho peruano. Reescribe ÚNICAMENTE la explicación sencilla de un apartado. ' +
                     'Habla solo del contenido del apartado: no menciones al profesor, al curso, a la universidad ni a la evaluación. ' +
-                    'Usa 60 a 100 palabras, español latinoamericano natural, frases cortas y un ejemplo nuevo de la vida real. ' +
+                    'Usa 35 a 55 palabras, español latinoamericano natural, frases cortas y un ejemplo nuevo de la vida real. ' +
                     'No cambies el significado jurídico, no inventes artículos ni datos, no añadas una segunda pregunta y no repitas literalmente la explicación anterior. ' +
                     'No empieces con «¡Muy bien!», «Claro» ni «A continuación». Devuelve solo la explicación, sin títulos ni comillas externas.',
             },
