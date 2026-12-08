@@ -15,7 +15,7 @@
  */
 import { db, uuid } from '../../db/index.js';
 import { bestQuote, contentTerms, fold, quote, splitSentences, } from './grounding.js';
-import { buildLesson, cleanTutorText, gradeOpenAnswer, simplifyLessonExplanation, } from './questions.js';
+import { buildLesson, cleanTutorText, gradeOpenAnswer, preserveSourceQuestions, simplifyLessonExplanation, } from './questions.js';
 const MAX_SECTION_CHARS = 2400;
 const LESSON_TIMEOUT_MS = 65_000;
 const GRADE_TIMEOUT_MS = 22_000;
@@ -366,7 +366,7 @@ async function materialFor(userId, doc, section, signal) {
             simple: section.simple_explanation,
             legal: section.legal_explanation,
             practice: section.practice_explanation ?? '',
-            questions: storedQuestions,
+            questions: preserveSourceQuestions(sourceTextOf(userId, section.id), storedQuestions),
             keywords: parseList(section.keywords_json),
             memory: section.memory_tip ?? '',
             fallback: false,

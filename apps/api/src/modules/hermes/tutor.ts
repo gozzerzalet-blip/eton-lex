@@ -27,6 +27,7 @@ import {
   buildLesson,
   cleanTutorText,
   gradeOpenAnswer,
+  preserveSourceQuestions,
   simplifyLessonExplanation,
   type LessonMaterial,
 } from './questions.js';
@@ -485,7 +486,7 @@ async function materialFor(
       simple: section.simple_explanation,
       legal: section.legal_explanation,
       practice: section.practice_explanation ?? '',
-      questions: storedQuestions,
+      questions: preserveSourceQuestions(sourceTextOf(userId, section.id), storedQuestions),
       keywords: parseList(section.keywords_json),
       memory: section.memory_tip ?? '',
       fallback: false,

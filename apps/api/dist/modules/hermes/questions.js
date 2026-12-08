@@ -574,9 +574,56 @@ function fallbackLesson(input) {
         fallback: true,
     };
 }
+/**
+ * Recupera las preguntas que ya vienen escritas en el apartado para no
+ * perderlas al generar el cuestionario. Solo toma líneas que son preguntas
+ * reales (con «?»), descarta numeración y avisos administrativos, y las coloca
+ * antes de las preguntas nuevas. Las heredadas nunca se eliminan.
+ */
+export function questionsFromText(text) {
+    const found = [];
+    for (const raw of text.split(/\r?\n/)) {
+        const line = raw.replace(/\s+/g, ' ').trim();
+        if (line.length < 12 || line.length > 320 || !line.includes('?'))
+            continue;
+        const clean = line
+            .replace(/^[-•*]\s*/, '')
+            .replace(/^\(?\d{1,2}[).\-]\s*/, '')
+            .trim();
+        if (clean.length < 12 || !clean.includes('?'))
+            continue;
+        if (/^(p[aá]gina|p[aá]g\.|unidad|cap[ií]tulo|semana|ciclo)\b/i.test(clean))
+            continue;
+        found.push(clean);
+    }
+    return found.slice(0, 8);
+}
+function questionKey(value) {
+    return value
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9 ]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+/** Une las preguntas del documento con las generadas, sin duplicar. */
+export function preserveSourceQuestions(text, questions) {
+    const seen = new Set();
+    const out = [];
+    for (const question of [...questionsFromText(text), ...questions]) {
+        const key = questionKey(question);
+        if (!key || seen.has(key))
+            continue;
+        seen.add(key);
+        out.push(question);
+    }
+    return out.slice(0, 14);
+}
 export async function buildLesson(input) {
     const title = input.title.trim() || 'este apartado';
     const safe = cleanLesson(fallbackLesson({ title, text: input.text }));
+    safe.questions = preserveSourceQuestions(input.text, safe.questions);
     if (!config.ai.configured)
         return safe;
     try {
@@ -620,7 +667,7 @@ export async function buildLesson(input) {
             simple,
             legal,
             practice: practice || safe.practice,
-            questions: questions.length ? questions : safe.questions,
+            questions: preserveSourceQuestions(input.text, questions.length ? questions : safe.questions),
             keywords: keywords.length ? keywords : safe.keywords,
             memory: memory || safe.memory,
             fallback: false,
