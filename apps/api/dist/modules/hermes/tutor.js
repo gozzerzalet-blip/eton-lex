@@ -766,4 +766,55 @@ export function skipFor(userId, documentId, sectionId) {
         state: tutorState(userId, documentId),
     };
 }
+/**
+ * Salta solo la pregunta actual. El subtema sigue abierto y queda anotado que
+ * esa pregunta no se respondió; si era la última, se pasa a la fijación.
+ */
+export function skipQuestionFor(userId, documentId, sectionId) {
+    const doc = ensureSections(userId, documentId);
+    if (!doc)
+        return null;
+    const sections = sectionsOf(userId, documentId);
+    const section = (sectionId ? sections.find((s) => s.id === sectionId) : null) ?? currentOf(sections);
+    if (!section)
+        return { done: true, state: tutorState(userId, documentId) };
+    const questions = parseList(section.check_questions_json);
+    const nextIndex = section.check_index + 1;
+    if (nextIndex < questions.length) {
+        const nextQuestion = questions[nextIndex];
+        db.prepare(`UPDATE hermes_tutor_sections
+          SET status = 'evaluating', stage = 'check', check_index = ?, check_attempts = 0,
+              last_verdict = 'skipped', last_question = ?, updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`).run(nextIndex, nextQuestion, section.id, userId);
+        addMessage(userId, documentId, section.id, 'assistant', `Saltaste esta pregunta. Siguiente pregunta: ${nextQuestion}`, 'check');
+        return {
+            done: false,
+            skipped: true,
+            stage: 'check',
+            question: nextQuestion,
+            checkIndex: nextIndex,
+            checkTotal: questions.length,
+            section: { id: section.id, title: section.title, position: section.position, status: 'evaluating' },
+            state: tutorState(userId, documentId),
+        };
+    }
+    db.prepare(`UPDATE hermes_tutor_sections
+        SET status = 'evaluating', stage = 'memory', check_index = ?, check_attempts = 0,
+            last_verdict = 'skipped', updated_at = datetime('now')
+      WHERE id = ? AND user_id = ?`).run(nextIndex, section.id, userId);
+    const memory = section.memory_tip ?? '';
+    const keywords = parseList(section.keywords_json);
+    addMessage(userId, documentId, section.id, 'assistant', `Saltaste la última pregunta.\n\n${memory}${keywords.length ? `\n\nPalabras clave: ${keywords.join(', ')}` : ''}`, 'memory');
+    return {
+        done: false,
+        skipped: true,
+        stage: 'memory',
+        memory,
+        keywords,
+        checkIndex: nextIndex,
+        checkTotal: questions.length,
+        section: { id: section.id, title: section.title, position: section.position, status: 'evaluating' },
+        state: tutorState(userId, documentId),
+    };
+}
 //# sourceMappingURL=tutor.js.map

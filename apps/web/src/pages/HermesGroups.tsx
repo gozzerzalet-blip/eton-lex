@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import {
-  ArrowLeft, ArrowRight, Check, Copy, GraduationCap, Loader2, Send, Sparkles, Users, X,
+  ArrowLeft, ArrowRight, Check, Copy, GraduationCap, Loader2, Send, Share2, Sparkles, Users, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -29,6 +29,7 @@ function moodFor(view: HermesGroupView | undefined, index: number): HermesState 
 export default function HermesGroups() {
   const [params, setParams] = useSearchParams();
   const groupId = params.get('group');
+  const codeParam = params.get('code') ?? '';
   const queryClient = useQueryClient();
 
   const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: hermes.documents });
@@ -51,6 +52,10 @@ export default function HermesGroups() {
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [avatar, setAvatar] = useState<HermesState>('idle');
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (codeParam) setJoinCode(codeParam.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6));
+  }, [codeParam]);
 
   useEffect(() => {
     setIndex(0);
@@ -146,6 +151,27 @@ export default function HermesGroups() {
     }
   };
 
+  const shareRoom = async () => {
+    if (!view.data) return;
+    const link = `${window.location.origin}/hermes/grupos?code=${view.data.session.joinCode}`;
+    const text = `Únete a mi tutoría «${view.data.session.title}» en Hermes. Código: ${view.data.session.joinCode}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'Tutoría en grupo · Hermes', text, url: link });
+        return;
+      }
+      await navigator.clipboard.writeText(`${text}\n${link}`);
+      toast.success('Enlace y código copiados. Compártelos con tu grupo.');
+    } catch {
+      try {
+        await navigator.clipboard.writeText(`${text}\n${link}`);
+        toast.success('Enlace y código copiados.');
+      } catch {
+        toast.error('No se pudo compartir. Copia el código a mano.');
+      }
+    }
+  };
+
   const leaderboard = useMemo(
     () => [...(view.data?.members ?? [])].sort((a, b) => b.score - a.score || b.answered - a.answered),
     [view.data?.members],
@@ -163,10 +189,10 @@ export default function HermesGroups() {
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
           <div className="card p-5">
             <h2 className="flex items-center gap-2 font-display text-lg text-fg/90">
-              <Sparkles size={16} /> Abrir una tutoría
+              <Sparkles size={16} /> Crear una sala
             </h2>
             <p className="mt-1 text-[11.5px] leading-relaxed text-fg/40">
-              Elige un documento listo. Hermes generará preguntas verificables y compartirá un código para invitar.
+              Elige un documento listo. Hermes generará las preguntas y te dará un código para invitar a tu grupo.
             </p>
             {readyDocs.length === 0 ? (
               <p className="mt-4 rounded-xl border border-dashed border-line px-3 py-4 text-[12px] text-fg/40">
@@ -212,7 +238,7 @@ export default function HermesGroups() {
                   onClick={() => create.mutate()}
                 >
                   {create.isPending ? <Loader2 size={14} className="animate-spin" /> : <Users size={14} />}
-                  Crear tutoría en grupo
+                  Crear sala y obtener código
                 </button>
               </div>
             )}
@@ -220,10 +246,10 @@ export default function HermesGroups() {
 
           <div className="card p-5">
             <h2 className="flex items-center gap-2 font-display text-lg text-fg/90">
-              <GraduationCap size={16} /> Unirme con un código
+              <GraduationCap size={16} /> Unirse a una sala
             </h2>
             <p className="mt-1 text-[11.5px] leading-relaxed text-fg/40">
-              Pide el código de 6 caracteres a quien abrió la tutoría. No necesitas ser amigo para entrar.
+              Pide el código de 6 caracteres a quien creó la sala. También puedes abrir el enlace que te comparta.
             </p>
             <div className="mt-4 flex gap-2">
               <input
@@ -304,9 +330,18 @@ export default function HermesGroups() {
           <ArrowLeft size={14} /> Mis tutorías
         </button>
         <span className="text-[11px] text-fg/30">{session.documentName}</span>
-        <button className="btn btn-sm ml-auto" onClick={() => void copyCode()}>
-          <Copy size={13} /> Código {session.joinCode}
-        </button>
+        <div className="ml-auto flex items-center gap-1.5">
+          <button
+            className="btn btn-sm font-mono tracking-[0.18em]"
+            onClick={() => void copyCode()}
+            title="Copiar el código de la sala"
+          >
+            <Copy size={13} /> {session.joinCode}
+          </button>
+          <button className="btn btn-sm" onClick={() => void shareRoom()}>
+            <Share2 size={13} /> Compartir
+          </button>
+        </div>
         {isHost && session.status === 'open' && (
           <button className="btn btn-sm" disabled={close.isPending} onClick={() => close.mutate()}>
             {close.isPending ? <Loader2 size={13} className="animate-spin" /> : <X size={13} />} Cerrar
@@ -448,6 +483,19 @@ export default function HermesGroups() {
                 </div>
               ))}
             </div>
+          </div>
+
+          <div className="card p-4">
+            <h2 className="flex items-center gap-2 text-[12px] font-semibold text-fg/70">
+              <Share2 size={14} /> Código de la sala
+            </h2>
+            <p className="mt-2 font-mono text-[22px] tracking-[0.28em] text-fg/90">{session.joinCode}</p>
+            <p className="mt-1 text-[11px] leading-relaxed text-fg/40">
+              Compártelo para que tus compañeros entren desde «Unirse a una sala».
+            </p>
+            <button className="btn btn-sm mt-2 w-full" onClick={() => void shareRoom()}>
+              <Share2 size={13} /> Compartir enlace
+            </button>
           </div>
 
           <div className="card p-4">

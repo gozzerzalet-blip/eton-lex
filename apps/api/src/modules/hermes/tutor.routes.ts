@@ -10,7 +10,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler, notFound } from '../../lib/http.js';
-import { answerFor, completeFor, explainFor, skipFor, tutorState } from './tutor.js';
+import { answerFor, completeFor, explainFor, skipFor, skipQuestionFor, tutorState } from './tutor.js';
 import {
   answerFinalExam,
   createFinalExam,
@@ -83,6 +83,18 @@ tutorRouter.post(
       .object({ sectionId: z.string().trim().max(80).optional() })
       .parse(req.body ?? {});
     const result = skipFor(req.user!.id, req.params.documentId, sectionId);
+    if (!result) throw notFound('Documento no encontrado.');
+    res.json(result);
+  }),
+);
+
+tutorRouter.post(
+  '/:documentId/skip-question',
+  asyncHandler(async (req, res) => {
+    const { sectionId } = z
+      .object({ sectionId: z.string().trim().max(80).optional() })
+      .parse(req.body ?? {});
+    const result = skipQuestionFor(req.user!.id, req.params.documentId, sectionId);
     if (!result) throw notFound('Documento no encontrado.');
     res.json(result);
   }),

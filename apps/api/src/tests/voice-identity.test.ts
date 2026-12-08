@@ -149,14 +149,16 @@ test('por defecto Hermes no sustituye la voz oficial por otra', () => {
   assert.match(hook, /!allowDevice/, 'el hook debe respetar la decisión de no usar otra voz');
 });
 
-test('todas las pantallas de Hermes trabajan solo con texto', () => {
+test('todas las pantallas de Hermes responden sin reproducir audio', () => {
   for (const page of ['HermesChat.tsx', 'HermesTutor.tsx', 'HermesExams.tsx', 'HermesGroups.tsx', 'HermesCustomize.tsx']) {
     const source = fs.readFileSync(path.join(webSrc, 'pages', page), 'utf8');
     assert.doesNotMatch(source, /useHermesVoice/, `${page} todavía usa el hook de voz`);
     assert.doesNotMatch(source, /window\.speechSynthesis/, `${page} todavía llama a speechSynthesis`);
-    assert.doesNotMatch(source, /voice\.(?:speak|listen|prefetch)\(/, `${page} todavía pide audio o dictado`);
-    assert.doesNotMatch(source, /<Mic[\s>]/, `${page} todavía muestra un botón de micrófono`);
+    assert.doesNotMatch(source, /voice\.(?:speak|listen|prefetch)\(/, `${page} todavía pide audio`);
     assert.doesNotMatch(source, /Volume2|VolumeX/, `${page} todavía muestra controles de volumen`);
+    if (/<Mic[\s>]/.test(source)) {
+      assert.match(source, /useDictation/, `${page} abre el micrófono sin el dictado controlado`);
+    }
   }
 });
 
@@ -174,14 +176,16 @@ test('la tutoría en vivo separa Comenzar y Continuar, y todo se lee en pantalla
   assert.doesNotMatch(source, /voice\.speak/, 'la tutoría ya no debe hablar');
 });
 
-test('el modo texto no prepara audio ni dictado en el frontend', () => {
+test('el modo texto no reproduce voz y el dictado se centraliza', () => {
   const pages = ['HermesChat.tsx', 'HermesTutor.tsx', 'HermesExams.tsx', 'HermesGroups.tsx'];
   for (const page of pages) {
     const source = fs.readFileSync(path.join(webSrc, 'pages', page), 'utf8');
     assert.doesNotMatch(source, /tts\/prefetch/, `${page} no debe pedir audio por adelantado`);
-    assert.doesNotMatch(source, /SpeechRecognition/, `${page} no debe abrir el micrófono`);
     assert.doesNotMatch(source, /speechSynthesis\.speak/, `${page} no debe reproducir voz`);
   }
+  const dictation = fs.readFileSync(path.join(webSrc, 'lib', 'useDictation.ts'), 'utf8');
+  assert.match(dictation, /SpeechRecognition/, 'el dictado debe vivir en un único módulo');
+  assert.doesNotMatch(dictation, /speechSynthesis/, 'el dictado no debe reproducir audio');
   const tutor = fs.readFileSync(path.join(webSrc, 'pages', 'HermesTutor.tsx'), 'utf8');
   // Abrir la página no debe reiniciar la etapa guardada.
   assert.doesNotMatch(

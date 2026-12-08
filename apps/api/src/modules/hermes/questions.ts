@@ -393,6 +393,70 @@ const ANSWER_CACHE_LIMIT = 80;
 const answerCache = new Map<string, { answer: string; citations: HermesCitation[]; at: number }>();
 
 /** Responde una duda usando solo los fragmentos recuperados del documento. */
+/**
+ * Conversación libre: el estudiante puede preguntar cualquier cosa, no solo
+ * sobre sus documentos. La respuesta se apoya en conocimiento general y se
+ * presenta como orientación de estudio, nunca como cita del material.
+ */
+export async function answerGeneral(input: {
+  question: string;
+  history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  signal?: AbortSignal;
+  onDelta?: (delta: string) => void;
+}): Promise<{ answer: string; citations: HermesCitation[]; fallback: boolean }> {
+  if (!config.ai.configured) {
+    return {
+      answer:
+        'La conversación libre necesita la IA configurada en el servidor. Mientras tanto puedes preguntarme sobre tus documentos en la pestaña «Mis documentos».',
+      citations: [],
+      fallback: true,
+    };
+  }
+
+  const history = input.history
+    .slice(-6)
+    .map((m) => `${m.role === 'user' ? 'Estudiante' : 'Hermes'}: ${m.content.slice(0, 700)}`)
+    .join('\n');
+
+  try {
+    const text = await askModel(
+      [
+        {
+          role: 'system',
+          content:
+            'Eres Hermes, un tutor académico cálido, claro y riguroso. Respondes cualquier pregunta del estudiante: Derecho, estudio, tareas, conceptos, actualidad o cultura general. ' +
+            'Explica con palabras sencillas, da ejemplos y, cuando sea útil, un paso a paso breve. ' +
+            'No inventes datos, fechas, artículos ni cifras: si no estás seguro, dilo con honestidad y explica qué conviene verificar. ' +
+            'No menciones al profesor, al curso, a la universidad ni a la evaluación. No uses muletillas de asistente automático. ' +
+            'Si la pregunta pide la respuesta de un examen en curso, no la entregues: ayuda a razonarla. ' +
+            'Responde en español latinoamericano natural, en 2 a 6 frases, sin títulos ni listas numeradas.',
+        },
+        {
+          role: 'user',
+          content: [
+            history ? `CONVERSACIÓN RECIENTE:\n${history}\n` : '',
+            `PREGUNTA DEL ESTUDIANTE: ${input.question}`,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        },
+      ],
+      input.signal,
+      input.onDelta,
+    );
+    const answer = text.trim();
+    if (!answer) throw new Error('respuesta vacía');
+    return { answer, citations: [], fallback: false };
+  } catch (err) {
+    console.warn('[hermes] conversación libre con IA no disponible:', (err as Error).message);
+    return {
+      answer: 'No pude completar la respuesta en este momento. Vuelve a intentarlo en unos segundos.',
+      citations: [],
+      fallback: true,
+    };
+  }
+}
+
 export async function answerWithSources(input: {
   question: string;
   sources: ChatSource[];
@@ -673,8 +737,8 @@ export async function buildLesson(input: {
             'Devuelve SOLO un objeto JSON válido, sin texto antes ni después:\n' +
             '{"simple":"...","legal":"...","questions":["...","..."],"keywords":["..."],"memory":"..."}\n' +
             'Reglas obligatorias:\n' +
-            '- simple: 90 a 150 palabras. Explica como un profesor particular: qué significa la idea, por qué existe, para qué sirve, cómo se relaciona con lo demás y un ejemplo cotidiano. Frases claras y paso a paso; cero tecnicismos innecesarios. No conviertas la explicación en un resumen telegráfico.\n' +
-            '- legal: 90 a 160 palabras. Desarrolla el mismo contenido con terminología jurídica: definición, fundamento, características, clasificación o diferencias y un ejemplo jurídico solo si el texto lo respalda. Conecta cada término con la explicación sencilla. Cita artículos SOLO si aparecen literalmente en el texto.\n' +
+            '- simple: 90 a 150 palabras, en este formato exacto con saltos de línea: "Concepto: …", "Qué significa: …", "Ejemplo: …", "Para qué sirve: …". Explica como un profesor particular: qué significa la idea, por qué existe, para qué sirve, cómo se relaciona con lo demás y un ejemplo cotidiano. Frases claras y paso a paso; cero tecnicismos innecesarios. No conviertas la explicación en un resumen telegráfico.\n' +
+            '- legal: 90 a 160 palabras, en este formato exacto: "Definición: …", "Fundamento: …", "Características: …", "Ejemplo jurídico: …" (incluye este último solo si el texto lo respalda). Desarrolla el mismo contenido con terminología jurídica y conecta cada término con la explicación sencilla. Cita artículos SOLO si aparecen literalmente en el texto.\n' +
             '- questions: entre 4 y 6 preguntas que exijan comprender y razonar, una sola idea cada una. Cubre, sin repetir: (1) definición con palabras propias; (2) por qué o para qué; (3) características o elementos; (4) diferencias o relaciones entre conceptos; (5) aplicación a un caso concreto; (6) consecuencias o interpretación. Prohibido preguntar por nombres, ciclos, títulos, páginas, números de apartado o datos administrativos. No pidas copiar el texto literal.\n' +
             '- keywords: entre 4 y 8 palabras o frases clave para memorizar.\n' +
             '- memory: 40 a 70 palabras con una definición breve, los elementos que no debe olvidar y una frase modelo para un examen oral o escrito.\n' +

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle, ArrowLeft, ArrowRight, BookOpen, Check, ChevronRight, FileText,
-  GraduationCap, Lightbulb, RotateCcw, SkipForward, Sparkles,
+  GraduationCap, Lightbulb, Mic, MicOff, RotateCcw, SkipForward, Sparkles,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -15,6 +15,7 @@ import {
 import { HermesTutorAvatar } from '../components/HermesTutorAvatar';
 import { type HermesState } from '../components/HermesAvatar';
 import { SectionHeader, Skeleton } from '../components/ui';
+import { useDictation } from '../lib/useDictation';
 import { cn } from '../lib/utils';
 
 const STATUS_LABEL: Record<HermesTutorStatus, string> = {
@@ -101,6 +102,10 @@ export default function HermesTutor() {
   const [examChoice, setExamChoice] = useState<number | null>(null);
   const [examBusy, setExamBusy] = useState(false);
   const answerRef = useRef<HTMLTextAreaElement | null>(null);
+  const answerBaseRef = useRef('');
+  const dictation = useDictation((text) => {
+    setAnswer([answerBaseRef.current, text].filter(Boolean).join(' ').trim());
+  });
 
   useEffect(() => {
     if (docId) localStorage.setItem('hermes-tutor-doc', docId);
@@ -243,8 +248,26 @@ export default function HermesTutor() {
     onError: (error) => toast.error((error as Error).message),
   });
 
+  const skipQuestion = useMutation({
+    mutationFn: () => hermesTutor.skipQuestion(docId, current?.id),
+    onMutate: () => setAvatar('thinking'),
+    onSuccess: (result) => {
+      applyState(result.state);
+      setFeedback(null);
+      setAnswer('');
+      setAvatar('idle');
+      setNotice(
+        result.stage === 'memory'
+          ? 'Saltaste la última pregunta. Puedes repasar la fijación del subtema.'
+          : 'Pregunta saltada. Sigue con la siguiente cuando quieras.',
+      );
+    },
+    onError: (error) => toast.error((error as Error).message),
+  });
+
   const busy =
-    explain.isPending || answerMutation.isPending || complete.isPending || skip.isPending || examBusy;
+    explain.isPending || answerMutation.isPending || complete.isPending || skip.isPending ||
+    skipQuestion.isPending || examBusy;
 
   const startExam = async () => {
     if (!docId || examBusy) return;
@@ -571,11 +594,14 @@ export default function HermesTutor() {
                       {STATUS_LABEL[current.status]}
                     </span>
                     <span className="text-[11px] text-fg/40">
-                      Subtema {current.position + 1} de {progress.total}
+                      Tema: {state.document.name} · Subtema {current.position + 1} de {progress.total}
                       {current.page ? ` · página ${current.page}` : ''}
                     </span>
                   </div>
-                  <h2 className="mt-2 font-display text-xl leading-tight text-fg">{current.title}</h2>
+                  <p className="mt-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-fg/35">
+                    Concepto
+                  </p>
+                  <h2 className="mt-0.5 font-display text-xl leading-tight text-fg">{current.title}</h2>
 
                   <ol className="mt-3 flex flex-wrap gap-1.5">
                     {STAGES.map((step, index) => {
@@ -732,6 +758,35 @@ export default function HermesTutor() {
                           </button>
                           <button
                             type="button"
+                            className={cn('btn btn-sm', dictation.listening && '!border-fg/30 !bg-fg/[.06] !text-fg')}
+                            onClick={() => {
+                              if (dictation.listening) {
+                                dictation.stop();
+                                return;
+                              }
+                              answerBaseRef.current = answer;
+                              dictation.start();
+                            }}
+                            disabled={busy || !dictation.supported}
+                            title={
+                              dictation.supported
+                                ? 'Dictar tu respuesta por voz'
+                                : 'Tu navegador no permite dictado por voz'
+                            }
+                          >
+                            {dictation.listening ? <MicOff size={13} /> : <Mic size={13} />}
+                            {dictation.listening ? 'Detener dictado' : 'Dictar respuesta'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm !text-amber-700 dark:!text-amber-300"
+                            onClick={() => skipQuestion.mutate()}
+                            disabled={busy}
+                          >
+                            <SkipForward size={13} /> Saltar pregunta
+                          </button>
+                          <button
+                            type="button"
                             className="btn btn-sm"
                             onClick={() => explain.mutate({ sectionId: current.id, step: 'simpler' })}
                             disabled={busy}
@@ -747,6 +802,11 @@ export default function HermesTutor() {
                             <Sparkles size={13} /> Otro ejemplo
                           </button>
                         </div>
+                        <p className="text-[10.5px] text-fg/35">
+                          {dictation.supported
+                            ? 'Puedes escribir tu respuesta o dictarla con el micrófono.'
+                            : 'El dictado por voz no está disponible en este navegador: escribe tu respuesta.'}
+                        </p>
                       </form>
 
                       {feedback && (

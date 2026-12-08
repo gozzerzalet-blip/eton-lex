@@ -660,6 +660,21 @@ export const hermesTutor = {
       method: 'POST',
       body: JSON.stringify({ sectionId }),
     }),
+  skipQuestion: (documentId: string, sectionId?: string) =>
+    api<{
+      done: boolean;
+      skipped?: boolean;
+      stage?: HermesTutorStage;
+      question?: string;
+      checkIndex?: number;
+      checkTotal?: number;
+      memory?: string;
+      keywords?: string[];
+      state: HermesTutorState;
+    }>(`/hermes/tutor/${documentId}/skip-question`, {
+      method: 'POST',
+      body: JSON.stringify({ sectionId }),
+    }),
 
   finalExam: (documentId: string) =>
     api<{ view: HermesFinalExamView | null }>(`/hermes/tutor/${documentId}/final-exam`),

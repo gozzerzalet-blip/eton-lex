@@ -12,7 +12,7 @@ import { requireAuth } from '../../lib/auth.js';
 import { asyncHandler, badRequest, conflict, notFound } from '../../lib/http.js';
 import { chunkDocument, extractDocument, safeUnlink, uploader } from '../../lib/files.js';
 import { chunkToCitation, fold, queryTerms, quote, } from './grounding.js';
-import { answerWithSources, generateQuestions, gradeOpenAnswer, NO_INFO_ANSWER } from './questions.js';
+import { answerGeneral, answerWithSources, generateQuestions, gradeOpenAnswer, NO_INFO_ANSWER } from './questions.js';
 import { tutorRouter } from './tutor.routes.js';
 export const hermesRouter = Router();
 hermesRouter.use(requireAuth);
@@ -765,6 +765,7 @@ function searchChunks(userId, documentId, question, limit = 6) {
 const chatSchema = z.object({
     message: z.string().trim().min(2).max(2000),
     documentId: z.string().uuid().nullable().optional(),
+    mode: z.enum(['document', 'general']).optional(),
     voice: z.boolean().optional(),
 });
 function chatContext(userId, documentId, message) {
@@ -798,6 +799,19 @@ hermesRouter.post('/chat', asyncHandler(async (req, res) => {
     if (data.documentId)
         ownDocument(userId, data.documentId);
     const documentId = data.documentId ?? null;
+    if (data.mode === 'general') {
+        const { history } = chatContext(userId, documentId, data.message);
+        const response = await answerGeneral({ question: data.message, history });
+        saveChatExchange(userId, documentId, data.message, response);
+        res.json({
+            answer: response.answer,
+            citations: response.citations,
+            fallback: response.fallback,
+            noInfo: false,
+            documentId,
+        });
+        return;
+    }
     const { history, sources, documentName } = chatContext(userId, documentId, data.message);
     const response = await answerWithSources({
         question: data.message,
@@ -840,18 +854,28 @@ hermesRouter.post('/chat/stream', asyncHandler(async (req, res) => {
     let streamed = false;
     try {
         const { history, sources, documentName } = chatContext(userId, documentId, data.message);
-        const response = await answerWithSources({
-            question: data.message,
-            sources,
-            history,
-            documentName,
-            cacheKey: `${userId}:${documentId ?? 'todos'}`,
-            signal: controller.signal,
-            onDelta: (delta) => {
-                streamed = true;
-                send('delta', { text: delta });
-            },
-        });
+        const response = data.mode === 'general'
+            ? await answerGeneral({
+                question: data.message,
+                history,
+                signal: controller.signal,
+                onDelta: (delta) => {
+                    streamed = true;
+                    send('delta', { text: delta });
+                },
+            })
+            : await answerWithSources({
+                question: data.message,
+                sources,
+                history,
+                documentName,
+                cacheKey: `${userId}:${documentId ?? 'todos'}`,
+                signal: controller.signal,
+                onDelta: (delta) => {
+                    streamed = true;
+                    send('delta', { text: delta });
+                },
+            });
         if (!streamed)
             send('delta', { text: response.answer });
         saveChatExchange(userId, documentId, data.message, response);

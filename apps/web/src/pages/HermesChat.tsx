@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
-  AlertTriangle, BookOpen, Loader2, Send,
+  AlertTriangle, BookOpen, Globe2, Loader2, Mic, MicOff, Send,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { hermes, type HermesChatMessage, type HermesCitation } from '../lib/hermes';
@@ -9,6 +9,7 @@ import { api } from '../lib/api';
 import { type HermesState } from '../components/HermesAvatar';
 import { HermesTutorAvatar } from '../components/HermesTutorAvatar';
 import { Badge, SectionHeader, Skeleton } from '../components/ui';
+import { useDictation } from '../lib/useDictation';
 import { cn } from '../lib/utils';
 
 const STATE_LABEL: Record<HermesState, string> = {
@@ -26,12 +27,18 @@ const STATE_LABEL: Record<HermesState, string> = {
 };
 
 export default function HermesChat() {
+  const [mode, setMode] = useState<'document' | 'general'>('document');
   const [documentId, setDocumentId] = useState<string>('');
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<HermesChatMessage[]>([]);
   const [sending, setSending] = useState(false);
   const [avatarState, setAvatarState] = useState<HermesState>('idle');
   const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const dictationBaseRef = useRef('');
+  const dictation = useDictation((text) => {
+    setInput([dictationBaseRef.current, text].filter(Boolean).join(' ').trim());
+  });
 
   const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: hermes.documents });
   const history = useQuery({
@@ -70,7 +77,7 @@ export default function HermesChat() {
         '/hermes/chat/stream',
         {
           method: 'POST',
-          body: JSON.stringify({ message: text, documentId: documentId || null }),
+          body: JSON.stringify({ message: text, documentId: documentId || null, mode }),
         },
         { raw: true },
       );
@@ -154,36 +161,87 @@ export default function HermesChat() {
     <div className="w-full max-w-5xl">
       <SectionHeader
         eyebrow="Hermes"
-        title="Consultar a Hermes"
-        description="Pregúntale por tu material: responde solo con lo que está en tus documentos y cada afirmación lleva su fuente. Todo por escrito."
+        title="Conversar con Hermes"
+        description="Pregúntale lo que quieras: tus documentos o cualquier tema de estudio. Todo por escrito, con respuestas claras y sin inventar datos."
       />
 
-      <div className="card mt-4 grid gap-4 p-4 sm:grid-cols-[150px_1fr] sm:p-5">
+      <div className="mt-4 grid gap-2 sm:grid-cols-2">
+        <button
+          type="button"
+          onClick={() => setMode('document')}
+          className={cn(
+            'flex items-start gap-3 rounded-2xl border p-3.5 text-left transition-colors',
+            mode === 'document'
+              ? 'border-fg/30 bg-fg/[.05]'
+              : 'border-line/70 hover:bg-fg/[.03]',
+          )}
+        >
+          <BookOpen size={17} className="mt-0.5 shrink-0 text-fg/60" />
+          <span className="min-w-0">
+            <span className="block text-[13px] font-semibold text-fg/85">Sobre mis documentos</span>
+            <span className="mt-0.5 block text-[11px] leading-relaxed text-fg/45">
+              Responde con el texto de tus archivos y cita la página exacta.
+            </span>
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode('general')}
+          className={cn(
+            'flex items-start gap-3 rounded-2xl border p-3.5 text-left transition-colors',
+            mode === 'general'
+              ? 'border-fg/30 bg-fg/[.05]'
+              : 'border-line/70 hover:bg-fg/[.03]',
+          )}
+        >
+          <Globe2 size={17} className="mt-0.5 shrink-0 text-fg/60" />
+          <span className="min-w-0">
+            <span className="block text-[13px] font-semibold text-fg/85">Pregunta libre</span>
+            <span className="mt-0.5 block text-[11px] leading-relaxed text-fg/45">
+              Cualquier tema: conceptos, tareas, dudas de clase o cultura general.
+            </span>
+          </span>
+        </button>
+      </div>
+
+      <div className="card mt-3 grid gap-4 p-4 sm:grid-cols-[150px_1fr] sm:p-5">
         <div className="flex flex-col items-center gap-2">
           <HermesTutorAvatar size={140} state={avatarState} />
           <p className="text-[11px] uppercase tracking-[0.14em] text-fg/40">{STATE_LABEL[avatarState]}</p>
         </div>
         <div className="min-w-0">
-          <label className="label" htmlFor="hermes-doc">Documento de consulta</label>
-          <select
-            id="hermes-doc"
-            className="input"
-            value={documentId}
-            onChange={(event) => setDocumentId(event.target.value)}
-          >
-            <option value="">Todos mis documentos</option>
-            {readyDocs.map((doc) => (
-              <option key={doc.id} value={doc.id}>
-                {doc.name} ({doc.format})
-              </option>
-            ))}
-          </select>
-          {documents.isLoading && <Skeleton className="mt-2 h-4 w-2/3" />}
-          {!documents.isLoading && readyDocs.length === 0 && (
-            <p className="mt-2 flex items-start gap-1.5 text-[12px] text-amber-700 dark:text-amber-300">
-              <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-              No tienes documentos con texto. Sube uno en «Mis documentos» para que Hermes pueda responderte.
-            </p>
+          {mode === 'document' ? (
+            <>
+              <label className="label" htmlFor="hermes-doc">Documento de consulta</label>
+              <select
+                id="hermes-doc"
+                className="input"
+                value={documentId}
+                onChange={(event) => setDocumentId(event.target.value)}
+              >
+                <option value="">Todos mis documentos</option>
+                {readyDocs.map((doc) => (
+                  <option key={doc.id} value={doc.id}>
+                    {doc.name} ({doc.format})
+                  </option>
+                ))}
+              </select>
+              {documents.isLoading && <Skeleton className="mt-2 h-4 w-2/3" />}
+              {!documents.isLoading && readyDocs.length === 0 && (
+                <p className="mt-2 flex items-start gap-1.5 text-[12px] text-amber-700 dark:text-amber-300">
+                  <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                  No tienes documentos con texto. Sube uno en «Mis documentos» o usa «Pregunta libre».
+                </p>
+              )}
+            </>
+          ) : (
+            <div className="rounded-xl border border-line/70 bg-fg/[.02] px-3.5 py-3">
+              <p className="text-[12.5px] font-medium text-fg/75">Pregunta libre</p>
+              <p className="mt-1 text-[11.5px] leading-relaxed text-fg/45">
+                Hermes responde con conocimiento general y te avisa cuando algo conviene verificarlo. No
+                necesita que elijas un documento.
+              </p>
+            </div>
           )}
         </div>
       </div>
@@ -194,10 +252,13 @@ export default function HermesChat() {
           {!history.isLoading && messages.length === 0 && (
             <div className="flex h-full flex-col items-center justify-center gap-2 py-12 text-center">
               <BookOpen size={22} className="text-fg/25" />
-              <p className="text-[13px] text-fg/60">Pregúntame algo sobre tu documento.</p>
+              <p className="text-[13px] text-fg/60">
+                {mode === 'general' ? 'Pregúntame lo que quieras.' : 'Pregúntame algo sobre tu documento.'}
+              </p>
               <p className="max-w-md text-[11.5px] text-fg/40">
-                Por ejemplo: «¿Cuáles son los requisitos que menciona el texto?», «Explícame esta definición con
-                palabras sencillas» o «¿Qué diferencia hay entre estos dos conceptos según el documento?».
+                {mode === 'general'
+                  ? 'Por ejemplo: «Explícame la diferencia entre dolo y culpa», «¿Cómo hago un resumen para estudiar?» o «¿Qué es la prescripción adquisitiva?».'
+                  : 'Por ejemplo: «¿Cuáles son los requisitos que menciona el texto?», «Explícame esta definición con palabras sencillas» o «¿Qué diferencia hay entre estos dos conceptos según el documento?».'}
               </p>
             </div>
           )}
@@ -208,7 +269,8 @@ export default function HermesChat() {
 
           {sending && (
             <div className="flex items-center gap-2 text-[12px] text-fg/40">
-              <Loader2 size={14} className="animate-spin" /> Hermes está buscando en tus documentos…
+              <Loader2 size={14} className="animate-spin" />{' '}
+              {mode === 'general' ? 'Hermes está pensando…' : 'Hermes está buscando en tus documentos…'}
             </div>
           )}
           <div ref={bottomRef} />
@@ -217,10 +279,11 @@ export default function HermesChat() {
         <div className="border-t border-line/70 p-3 sm:p-4">
           <div className="flex items-end gap-2">
             <textarea
+              ref={inputRef}
               className="input min-h-[46px] max-h-40 resize-y py-2.5"
               rows={1}
               value={input}
-              placeholder="Escribe tu pregunta…"
+              placeholder={mode === 'general' ? 'Escribe tu pregunta libre…' : 'Escribe tu pregunta sobre el documento…'}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) {
@@ -229,11 +292,29 @@ export default function HermesChat() {
                 }
               }}
             />
+            <button
+              type="button"
+              className={cn('btn btn-sm h-[46px] px-3', dictation.listening && '!border-fg/30 !bg-fg/[.06] !text-fg')}
+              onClick={() => {
+                if (dictation.listening) {
+                  dictation.stop();
+                  return;
+                }
+                dictationBaseRef.current = input;
+                dictation.start();
+                inputRef.current?.focus();
+              }}
+              disabled={sending || !dictation.supported}
+              title={dictation.supported ? 'Dictar tu pregunta' : 'Tu navegador no permite dictado por voz'}
+            >
+              {dictation.listening ? <MicOff size={15} /> : <Mic size={15} />}
+            </button>
             <button className="btn btn-primary btn-sm h-[46px] px-4" onClick={() => void send()} disabled={sending || !input.trim()}>
               {sending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
             </button>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-fg/35">
+            <span>{dictation.listening ? 'Escuchando… dicta tu pregunta.' : 'Puedes escribir o dictar tu pregunta.'}</span>
             <span className="ml-auto">Enter envía · Shift+Enter salta de línea</span>
           </div>
         </div>
