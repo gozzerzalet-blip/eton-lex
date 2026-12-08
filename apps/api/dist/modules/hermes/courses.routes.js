@@ -64,7 +64,7 @@ coursesRouter.patch('/:id', asyncHandler(async (req, res) => {
     if (duplicate)
         throw badRequest('Ya tienes un curso con ese nombre.');
     db.prepare("UPDATE ai_courses SET name = ?, updated_at = datetime('now') WHERE id = ?").run(name, course.id);
-    res.json({ course: { ...course, name } });
+    res.json({ ok: true, name });
 }));
 coursesRouter.delete('/:id', asyncHandler(async (req, res) => {
     const course = ownCourse(req.user.id, req.params.id);

@@ -77,7 +77,7 @@ coursesRouter.patch(
       .get(req.user!.id, name, course.id);
     if (duplicate) throw badRequest('Ya tienes un curso con ese nombre.');
     db.prepare("UPDATE ai_courses SET name = ?, updated_at = datetime('now') WHERE id = ?").run(name, course.id);
-    res.json({ course: { ...course, name } });
+    res.json({ ok: true, name });
   }),
 );
 

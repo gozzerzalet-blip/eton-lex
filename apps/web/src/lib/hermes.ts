@@ -330,7 +330,7 @@ export const hermes = {
   createCourse: (name: string) =>
     api<{ course: HermesCourse }>('/hermes/courses', { method: 'POST', body: JSON.stringify({ name }) }),
   renameCourse: (id: string, name: string) =>
-    api<{ course: HermesCourse }>(`/hermes/courses/${id}`, {
+    api<{ ok: true; name: string }>(`/hermes/courses/${id}`, {
       method: 'PATCH',
       body: JSON.stringify({ name }),
     }),

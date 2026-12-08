@@ -63,6 +63,7 @@ export default function HermesDocuments() {
       queryClient.invalidateQueries({ queryKey: ['hermes', 'documents'] });
       queryClient.invalidateQueries({ queryKey: ['hermes', 'progress'] });
       queryClient.invalidateQueries({ queryKey: ['hermes', 'exams'] });
+      queryClient.invalidateQueries({ queryKey: ['hermes', 'courses'] });
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -81,6 +82,7 @@ export default function HermesDocuments() {
       toast.success(`${doc?.name ?? 'Documento'} reemplazado`, { description: doc?.note ?? undefined });
       queryClient.invalidateQueries({ queryKey: ['hermes', 'documents'] });
       queryClient.invalidateQueries({ queryKey: ['hermes', 'progress'] });
+      queryClient.invalidateQueries({ queryKey: ['hermes', 'courses'] });
     },
     onError: (err: Error) => toast.error(err.message),
     onSettled: () => setReplaceId(null),
