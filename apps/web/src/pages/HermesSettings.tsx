@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, Download, LogOut, Moon, Palette, ShieldCheck, Smartphone, Sun, Volume2 } from 'lucide-react';
+import { Check, Download, LogOut, Moon, Palette, ShieldCheck, Smartphone, Sun } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../lib/store';
 import { SectionHeader } from '../components/ui';
@@ -107,15 +107,12 @@ export default function HermesSettings() {
 
       <section className="card mt-4 p-5">
         <h2 className="flex items-center gap-2 font-display text-lg text-fg">
-          <Volume2 size={17} /> Voz de Hermes
+          <ShieldCheck size={17} /> Modo texto
         </h2>
         <p className="mt-1 text-[12px] leading-relaxed text-fg/45">
-          Elige la voz, la velocidad y el tono con los que Hermes te habla. También puedes probarla antes de
-          guardar.
+          Hermes ya no habla ni reproduce audios: todas las explicaciones, preguntas y correcciones aparecen
+          por escrito en la pantalla para que las leas a tu ritmo.
         </p>
-        <button onClick={() => navigate('/hermes/personalizar')} className="btn btn-sm mt-3">
-          <Volume2 size={14} /> Abrir personalización de voz
-        </button>
       </section>
 
       <section className="card mt-4 p-5">

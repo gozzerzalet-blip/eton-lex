@@ -106,6 +106,17 @@ export default function HermesTutor() {
     if (docId) localStorage.setItem('hermes-tutor-doc', docId);
   }, [docId]);
 
+  // Si el documento guardado ya no existe (o es de otra cuenta), se limpia para
+  // no dejar la página cargando para siempre.
+  useEffect(() => {
+    if (!docId || !documents.data) return;
+    const exists = documents.data.documents.some((doc) => doc.id === docId);
+    if (!exists) {
+      setDocId('');
+      localStorage.removeItem('hermes-tutor-doc');
+    }
+  }, [docId, documents.data]);
+
   const stateQuery = useQuery({
     queryKey: ['hermes', 'tutor', docId],
     queryFn: () => hermesTutor.state(docId),
@@ -326,7 +337,17 @@ export default function HermesTutor() {
         />
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           {documents.isLoading && <Skeleton className="h-24 w-full" />}
-          {!documents.isLoading && ready.length === 0 && (
+          {documents.isError && (
+            <div className="card col-span-full p-6 text-center">
+              <p className="text-[13px] text-fg/60">
+                No pudimos cargar tus documentos. {(documents.error as Error)?.message}
+              </p>
+              <button className="btn btn-sm mt-3" onClick={() => void documents.refetch()}>
+                <RotateCcw size={14} /> Reintentar
+              </button>
+            </div>
+          )}
+          {!documents.isLoading && !documents.isError && ready.length === 0 && (
             <div className="card col-span-full p-6 text-center">
               <p className="text-[13px] text-fg/60">Todavía no tienes documentos con texto.</p>
               <Link to="/hermes/documentos" className="btn btn-primary btn-sm mt-3 inline-flex">
@@ -357,11 +378,74 @@ export default function HermesTutor() {
     );
   }
 
+  if (stateQuery.isError) {
+    return (
+      <div>
+        <SectionHeader
+          eyebrow="Tutoría de estudio"
+          title="No pudimos abrir la tutoría"
+          description="El documento guardado ya no está disponible o tu sesión expiró. Elige otro documento o vuelve a intentarlo."
+        />
+        <div className="card mt-4 p-6">
+          <p className="text-[13px] leading-relaxed text-fg/60">
+            {(stateQuery.error as Error)?.message || 'Vuelve a intentarlo.'}
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button className="btn btn-primary btn-sm" onClick={() => void stateQuery.refetch()}>
+              <RotateCcw size={14} /> Reintentar
+            </button>
+            <button
+              className="btn btn-sm"
+              onClick={() => {
+                setDocId('');
+                localStorage.removeItem('hermes-tutor-doc');
+              }}
+            >
+              <FileText size={14} /> Elegir otro documento
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (stateQuery.isLoading || !state) {
     return (
       <div className="space-y-3">
         <Skeleton className="h-64 w-full" />
         <Skeleton className="h-40 w-full" />
+      </div>
+    );
+  }
+
+  if (state.sections.length === 0) {
+    return (
+      <div>
+        <SectionHeader
+          eyebrow="Tutoría de estudio"
+          title={state.document.name}
+          description="Este documento todavía no tiene texto legible para estudiar."
+        />
+        <div className="card mt-4 p-6">
+          <p className="text-[13px] leading-relaxed text-fg/60">
+            Vuelve a subir el archivo como PDF con texto seleccionable (no escaneado) o como documento de
+            Word. También puedes probar con otro archivo.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Link to="/hermes/documentos" className="btn btn-primary btn-sm inline-flex">
+              <FileText size={14} /> Ir a mis documentos
+            </Link>
+            <button
+              className="btn btn-sm"
+              onClick={() => {
+                setDocId('');
+                localStorage.removeItem('hermes-tutor-doc');
+              }}
+            >
+              <RotateCcw size={14} /> Elegir otro documento
+            </button>
+          </div>
+        </div>
       </div>
     );
   }

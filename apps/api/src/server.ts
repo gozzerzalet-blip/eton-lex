@@ -9,7 +9,6 @@ import { db } from './db/index.js';
 import { initRealtime } from './realtime.js';
 import { ingestNews } from './modules/news/ingest.js';
 import { ingestOfficialUpdates } from './modules/updates/ingest.js';
-import { warmVoice } from './modules/hermes/tts.js';
 
 const app = createApp();
 const server = http.createServer(app);
@@ -65,9 +64,6 @@ server.listen(config.port, () => {
   console.log(`  Base de datos: ${config.paths.db}`);
   console.log(`  ETON AI: ${config.ai.configured ? `${config.ai.provider} / ${config.ai.model}` : 'NO CONFIGURADA'}`);
   console.log(`  Web permitida: ${config.webOrigin.join(', ')}\n`);
-  // Prepara en segundo plano las frases de apertura de la tutoría: cuando el
-  // estudiante pulse «Comenzar» o «Continuar», ya sonarán al instante.
-  warmVoice();
 });
 
 const shutdown = () => {

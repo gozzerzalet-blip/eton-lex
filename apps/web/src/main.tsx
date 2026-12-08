@@ -27,6 +27,14 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 // y permite instalar ETON LEX como aplicación. En desarrollo se omite para
 // no interferir con el HMR de Vite.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  // Cuando el service worker nuevo toma el control, se recarga una sola vez
+  // para que el estudiante vea de inmediato la versión publicada.
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading) return;
+    reloading = true;
+    window.location.reload();
+  });
   window.addEventListener('load', () => {
     navigator.serviceWorker
       .register('/sw.js')

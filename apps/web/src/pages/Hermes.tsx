@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  ArrowRight, BookOpenCheck, FileText, Flame, GraduationCap, Mic, Palette, Sparkles, Upload, UsersRound,
+  ArrowRight, BookOpenCheck, FileText, Flame, GraduationCap, MessageSquare, Mic, Palette, Sparkles, Upload, UsersRound,
 } from 'lucide-react';
 import { hermes, MODE_INFO, type HermesStudyMode } from '../lib/hermes';
 import { HermesTutorAvatar } from '../components/HermesTutorAvatar';
@@ -29,7 +29,7 @@ export default function Hermes() {
             <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-fg/40">Tu tutor académico</p>
             <h1 className="mt-2 font-display text-3xl leading-tight text-fg sm:text-[2.6rem]">Hola, soy Hermes.</h1>
             <p className="mt-3 max-w-xl text-sm leading-relaxed text-fg/60">
-              Estudio tus documentos y te examino solo sobre lo que está escrito en ellos. Te pregunto, escucho
+              Estudio tus documentos y te examino solo sobre lo que está escrito en ellos. Te pregunto, leo
               tus respuestas, te corrijo y te indico la página exacta para que lo compruebes tú mismo.
             </p>
             <div className="mt-5 flex flex-wrap gap-2">
@@ -37,7 +37,7 @@ export default function Hermes() {
                 <Upload size={14} /> Subir un documento
               </Link>
               <Link to="/hermes/hablar" className="btn btn-sm">
-                <Mic size={14} /> Hablar con Hermes
+                <MessageSquare size={14} /> Conversar con Hermes
               </Link>
               <Link to="/hermes/cuestionarios" className="btn btn-sm">
                 <GraduationCap size={14} /> Crear un examen
@@ -165,7 +165,7 @@ export default function Hermes() {
             ))}
           </div>
           <Link to="/hermes/personalizar" className="mt-4 flex items-center gap-2 rounded-xl border border-line/60 px-3 py-2.5 text-[12px] text-fg/60 hover:bg-fg/[.03]">
-            <Palette size={14} /> Personaliza los accesorios y la voz de Hermes
+            <Palette size={14} /> Personaliza los accesorios de Hermes
             <ArrowRight size={12} className="ml-auto" />
           </Link>
         </div>

@@ -13,59 +13,23 @@ import { asyncHandler, badRequest, conflict, notFound } from '../../lib/http.js'
 import { chunkDocument, extractDocument, safeUnlink, uploader } from '../../lib/files.js';
 import { chunkToCitation, fold, queryTerms, quote, } from './grounding.js';
 import { answerWithSources, generateQuestions, gradeOpenAnswer, NO_INFO_ANSWER } from './questions.js';
-import { prefetch, synthesize, ttsStatus, voiceSample } from './tts.js';
 import { tutorRouter } from './tutor.routes.js';
 export const hermesRouter = Router();
 hermesRouter.use(requireAuth);
 hermesRouter.use('/tutor', tutorRouter);
-/** Estado real de la voz: neuronal configurada o voz del navegador. */
-hermesRouter.get('/tts/status', asyncHandler(async (_req, res) => {
-    res.json(ttsStatus());
-}));
 /**
- * Muestra de voz original enviada por el estudiante. Sirve para compararla
- * con la voz que Hermes puede reproducir hoy, sin fingir que ya está clonada.
+ * La voz está desactivada: Hermes solo responde por texto en pantalla.
+ * Se conservan las rutas para que un cliente antiguo reciba una respuesta
+ * clara en vez de un error de red.
  */
-hermesRouter.get('/tts/sample', asyncHandler(async (_req, res) => {
-    const sample = voiceSample();
-    if (!sample) {
-        res.status(404).json({ error: 'VOICE_SAMPLE_NOT_FOUND' });
-        return;
-    }
-    res.setHeader('content-type', sample.mime);
-    res.setHeader('cache-control', 'private, max-age=3600');
-    res.send(sample.audio);
-}));
-/**
- * Audio natural de Hermes. Si no hay proveedor configurado responde 503 y el
- * frontend usa la voz del navegador; nunca se devuelve un audio simulado.
- */
-hermesRouter.post('/tts', asyncHandler(async (req, res) => {
-    const { text } = z.object({ text: z.string().trim().min(1).max(1200) }).parse(req.body);
-    const audio = await synthesize(text);
-    if (!audio) {
-        res.status(503).json({
-            error: 'TTS_NOT_CONFIGURED',
-            message: 'La voz neuronal no está configurada; se usará la voz del navegador.',
+for (const voicePath of ['/tts', '/tts/status', '/tts/sample', '/tts/prefetch']) {
+    hermesRouter.all(voicePath, (_req, res) => {
+        res.status(410).json({
+            error: 'VOICE_DISABLED',
+            message: 'La voz está desactivada. Hermes responde únicamente por texto en pantalla.',
         });
-        return;
-    }
-    res.setHeader('content-type', audio.mime);
-    res.setHeader('cache-control', 'private, max-age=3600');
-    res.send(audio.audio);
-}));
-/**
- * Prepara el audio de frases que Hermes dirá en los próximos segundos. La
- * respuesta es inmediata; la síntesis sigue en segundo plano y se guarda en
- * caché. Así la clase no espera cuando llega el turno.
- */
-hermesRouter.post('/tts/prefetch', asyncHandler(async (req, res) => {
-    const { texts } = z
-        .object({ texts: z.array(z.string().trim().min(1).max(900)).max(4) })
-        .parse(req.body);
-    prefetch(texts);
-    res.status(202).json({ queued: texts.length });
-}));
+    });
+}
 const KINDS = ['multiple', 'truefalse', 'cloze', 'open', 'definition', 'reasoning', 'match'];
 const MODES = ['socratico', 'examen', 'repaso', 'memorizacion', 'profesor', 'dificil', 'aleatorio'];
 function parseJson(value, fallback) {
