@@ -18,6 +18,7 @@ export default function HermesDocuments() {
   const [replaceId, setReplaceId] = useState<string | null>(null);
 
   const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: () => hermes.documents() });
+  const courses = useQuery({ queryKey: ['hermes', 'courses'], queryFn: hermes.courses });
   const preview = useQuery({
     queryKey: ['hermes', 'documents', previewId, 'preview'],
     queryFn: () => hermes.preview(previewId as string),
@@ -43,6 +44,17 @@ export default function HermesDocuments() {
     onError: (err: Error) => toast.error(err.message),
   });
 
+  const move = useMutation({
+    mutationFn: (input: { id: string; courseId: string | null }) =>
+      hermes.moveDocument(input.id, input.courseId),
+    onSuccess: () => {
+      toast.success('Documento organizado por curso.');
+      queryClient.invalidateQueries({ queryKey: ['hermes', 'documents'] });
+      queryClient.invalidateQueries({ queryKey: ['hermes', 'courses'] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
   const remove = useMutation({
     mutationFn: (id: string) => hermes.removeDocument(id),
     onSuccess: () => {
@@ -58,7 +70,7 @@ export default function HermesDocuments() {
   const replace = useMutation({
     mutationFn: async (file: File) => {
       const target = replaceTarget.current;
-      const created = await hermes.upload([file]);
+      const created = await hermes.upload([file], target?.courseId ?? null);
       const doc = created.documents.find((d) => !d.error);
       if (!doc?.id) throw new Error(created.documents[0]?.error ?? 'No se pudo procesar el archivo nuevo.');
       if (target) await hermes.removeDocument(target.id);
@@ -190,6 +202,24 @@ export default function HermesDocuments() {
                     <AlertCircle size={13} className="mt-0.5 shrink-0" />
                     No se detectó texto. Si es un PDF escaneado necesitas OCR, que no está configurado en el servidor; Hermes no inventará su contenido.
                   </p>
+                )}
+                {(courses.data?.courses.length ?? 0) > 0 && (
+                  <label className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-fg/45">
+                    Curso
+                    <select
+                      className="input h-8 w-auto max-w-[240px] py-0 text-[11.5px]"
+                      value={doc.courseId ?? ''}
+                      disabled={move.isPending}
+                      onChange={(event) => move.mutate({ id: doc.id, courseId: event.target.value || null })}
+                    >
+                      <option value="">Sin curso</option>
+                      {(courses.data?.courses ?? []).map((course) => (
+                        <option key={course.id} value={course.id}>
+                          {course.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 )}
               </div>
               <div className="flex shrink-0 flex-wrap gap-1.5">

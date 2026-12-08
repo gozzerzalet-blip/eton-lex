@@ -8,7 +8,7 @@ import {
 import { toast } from 'sonner';
 import { hermes, formatBytes, type HermesCourse, type HermesDocument } from '../lib/hermes';
 import { EmptyState, SectionHeader, Skeleton } from '../components/ui';
-import { timeAgo } from '../lib/utils';
+import { timeAgo, cn } from '../lib/utils';
 
 export default function HermesCourses() {
   const [params, setParams] = useSearchParams();
@@ -91,6 +91,28 @@ export default function HermesCourses() {
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
+  const replaceDoc = async (doc: HermesDocument, file: File) => {
+    if (!window.confirm(`¿Reemplazar «${doc.name}» por «${file.name}»? El avance de tutoría y exámenes de ese archivo se reiniciará.`)) {
+      return;
+    }
+    setUploading(true);
+    try {
+      const result = await hermes.upload([file], doc.courseId ?? selectedId);
+      const created = result.documents.find((item) => !item.error && item.id);
+      if (!created?.id) {
+        const failed = result.documents.find((item) => item.error);
+        throw new Error(failed?.error || 'No se pudo subir el archivo nuevo.');
+      }
+      await hermes.removeDocument(doc.id);
+      invalidate();
+      toast.success('Archivo reemplazado.');
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setUploading(false);
     }
   };
 
@@ -213,6 +235,22 @@ export default function HermesCourses() {
                 ) : (
                   <span className="text-[11px] text-amber-700 dark:text-amber-300">Sin texto legible</span>
                 )}
+                <label
+                  className={cn('btn btn-ghost btn-sm cursor-pointer', uploading && 'pointer-events-none opacity-50')}
+                  title="Reemplazar este archivo por otro"
+                >
+                  <Upload size={13} /> Reemplazar
+                  <input
+                    type="file"
+                    className="hidden"
+                    accept=".pdf,.doc,.docx,.txt,.md"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.currentTarget.value = '';
+                      if (file) void replaceDoc(doc, file);
+                    }}
+                  />
+                </label>
                 <button
                   className="btn btn-ghost btn-sm !text-rose-600 dark:!text-rose-400"
                   title="Eliminar archivo"
