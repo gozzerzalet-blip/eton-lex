@@ -11,6 +11,7 @@ import { db, uuid } from '../../db/index.js';
 import { requireAuth } from '../../lib/auth.js';
 import { asyncHandler, badRequest, conflict, notFound } from '../../lib/http.js';
 import { chunkDocument, extractDocument, safeUnlink, uploader } from '../../lib/files.js';
+import { safeFileName } from '../../lib/filenames.js';
 import {
   citationFor,
   chunkToCitation,
@@ -26,11 +27,17 @@ import {
 import { answerGeneral, answerWithSources, generateQuestions, gradeOpenAnswer, NO_INFO_ANSWER } from './questions.js';
 import { coursesRouter } from './courses.routes.js';
 import { tutorRouter } from './tutor.routes.js';
+import { analysisRouter } from './analysis.routes.js';
+import { gamesRouter } from './games.routes.js';
+import { meRouter } from './me.routes.js';
 
 export const hermesRouter = Router();
 hermesRouter.use(requireAuth);
 hermesRouter.use('/courses', coursesRouter);
 hermesRouter.use('/tutor', tutorRouter);
+hermesRouter.use('/analysis', analysisRouter);
+hermesRouter.use('/games', gamesRouter);
+hermesRouter.use('/me', meRouter);
 
 /**
  * La voz está desactivada: Hermes solo responde por texto en pantalla.
@@ -421,7 +428,7 @@ hermesRouter.post('/documents', uploader('ai').array('files', 3), asyncHandler(a
     }
     const extracted = await extractDocument(file.path, file.mimetype);
     const id = uuid();
-    const name = file.originalname.slice(0, 200);
+    const name = safeFileName(file.originalname);
     db.prepare(
       `INSERT INTO ai_documents (id, user_id, conversation_id, course_id, name, mime, size, path, extracted, pages)
        VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
@@ -940,16 +947,20 @@ const chatSchema = z.object({
   voice: z.boolean().optional(),
 });
 
-function chatContext(userId: string, documentId: string | null, message: string) {
+function recentHistory(userId: string, documentId: string | null) {
   const historyRows = db
     .prepare(
       `SELECT role, content FROM hermes_chat_messages
        WHERE user_id = ? AND (? IS NULL OR document_id = ?) ORDER BY created_at DESC LIMIT 6`,
     )
     .all(userId, documentId, documentId) as any[];
-  const history = historyRows
+  return historyRows
     .reverse()
     .map((r) => ({ role: r.role as 'user' | 'assistant', content: r.content }));
+}
+
+function chatContext(userId: string, documentId: string | null, message: string) {
+  const history = recentHistory(userId, documentId);
 
   const chunks = searchChunks(userId, documentId, message, 6);
   const documentName = documentId
@@ -988,7 +999,7 @@ hermesRouter.post('/chat', asyncHandler(async (req, res) => {
 
   const documentId = data.documentId ?? null;
   if (data.mode === 'general') {
-    const { history } = chatContext(userId, documentId, data.message);
+    const history = recentHistory(userId, documentId);
     const response = await answerGeneral({ question: data.message, history });
     saveChatExchange(userId, documentId, data.message, response);
     res.json({
@@ -1049,30 +1060,33 @@ hermesRouter.post('/chat/stream', asyncHandler(async (req, res) => {
 
   let streamed = false;
   try {
-    const { history, sources, documentName } = chatContext(userId, documentId, data.message);
-    const response =
-      data.mode === 'general'
-        ? await answerGeneral({
-            question: data.message,
-            history,
-            signal: controller.signal,
-            onDelta: (delta) => {
-              streamed = true;
-              send('delta', { text: delta });
-            },
-          })
-        : await answerWithSources({
-            question: data.message,
-            sources,
-            history,
-            documentName,
-            cacheKey: `${userId}:${documentId ?? 'todos'}`,
-            signal: controller.signal,
-            onDelta: (delta) => {
-              streamed = true;
-              send('delta', { text: delta });
-            },
-          });
+    const general = data.mode === 'general';
+    const context = general
+      ? { history: recentHistory(userId, documentId), sources: [], documentName: '' }
+      : chatContext(userId, documentId, data.message);
+    const response = general
+      ? await answerGeneral({
+          question: data.message,
+          history: context.history,
+          signal: controller.signal,
+          onStatus: (text) => send('status', { text }),
+          onDelta: (delta) => {
+            streamed = true;
+            send('delta', { text: delta });
+          },
+        })
+      : await answerWithSources({
+          question: data.message,
+          sources: context.sources,
+          history: context.history,
+          documentName: context.documentName,
+          cacheKey: `${userId}:${documentId ?? 'todos'}`,
+          signal: controller.signal,
+          onDelta: (delta) => {
+            streamed = true;
+            send('delta', { text: delta });
+          },
+        });
     if (!streamed) send('delta', { text: response.answer });
     saveChatExchange(userId, documentId, data.message, response);
     send('done', {

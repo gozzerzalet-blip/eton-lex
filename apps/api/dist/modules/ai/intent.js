@@ -15,7 +15,7 @@ export const INTENT_LABEL = {
     general: 'Consulta general',
 };
 /** Dominios oficiales o institucionales que se ordenan primero. */
-const OFFICIAL_DOMAINS = [
+export const OFFICIAL_DOMAINS = [
     'elperuano.pe',
     'diariooficial.elperuano.pe',
     'spij.minjus.gob.pe',

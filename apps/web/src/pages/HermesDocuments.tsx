@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertCircle, CheckCircle2, Eye, FileText, Loader2, RefreshCw, Trash2, Upload,
+  AlertCircle, BookOpen, CheckCircle2, Eye, FileText, Gamepad2, Loader2, Network, RefreshCw, Trash2, Upload,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatBytes, hermes, type HermesDocument } from '../lib/hermes';
@@ -229,9 +229,20 @@ export default function HermesDocuments() {
                   <Eye size={13} /> Ver texto
                 </button>
                 {doc.status === 'ready' && (
-                  <Link to={`/hermes/cuestionarios?document=${doc.id}`} className="btn btn-sm">
-                    <CheckCircle2 size={13} /> Estudiar
-                  </Link>
+                  <>
+                    <Link to={`/hermes/tutoria?document=${doc.id}`} className="btn btn-ghost btn-sm" title="Estudiar con tutoría">
+                      <BookOpen size={13} /> Tutoría
+                    </Link>
+                    <Link to={`/hermes/cuestionarios?document=${doc.id}`} className="btn btn-sm" title="Crear un examen de este archivo">
+                      <CheckCircle2 size={13} /> Examen
+                    </Link>
+                    <Link to={`/hermes/juegos?document=${doc.id}`} className="btn btn-ghost btn-sm" title="Jugar con este archivo">
+                      <Gamepad2 size={13} /> Jugar
+                    </Link>
+                    <Link to={`/hermes/esquema?document=${doc.id}`} className="btn btn-ghost btn-sm" title="Ver el esquema jerárquico">
+                      <Network size={13} /> Esquema
+                    </Link>
+                  </>
                 )}
                 <button
                   className="btn btn-ghost btn-sm"

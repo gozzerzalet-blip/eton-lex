@@ -75,11 +75,15 @@ export type HermesCourse = {
 export type HermesCitation = {
   ref: string;
   label: string;
+  kind: 'userdoc' | 'web';
+  url: string | null;
   documentId: string;
   documentName: string;
   page: number | null;
   section: string | null;
   chunkIndex: number;
+  official?: boolean | null;
+  publishedAt?: string | null;
 };
 
 export type HermesQuestionKind =
@@ -316,6 +320,200 @@ export type HermesProgress = {
   }>;
 };
 
+export type HermesConcept = {
+  id: string;
+  term: string;
+  definition: string;
+  category: string;
+  page: number | null;
+  quote: string;
+};
+
+export type HermesOutlineNode = {
+  id: string;
+  title: string;
+  summary: string;
+  page: number | null;
+  children: HermesOutlineNode[];
+};
+
+export type HermesAnalysis = {
+  documentId: string;
+  documentName: string;
+  concepts: HermesConcept[];
+  outline: HermesOutlineNode;
+  generatedBy: 'ai' | 'fallback';
+  updatedAt: string;
+};
+
+export type HermesGameType = 'wordsearch' | 'sudoku' | 'quiz' | 'crossword' | 'whoami' | 'mystery';
+
+export type HermesGameProgress = {
+  answered: number;
+  total: number;
+  score: number;
+  percent: number;
+  completed: boolean;
+};
+
+export type HermesGameQuestion = {
+  id: string;
+  kind?: HermesQuestionKind;
+  prompt: string;
+  options: string[];
+  page: number | null;
+  section?: string | null;
+  citations: HermesCitation[];
+};
+
+export type HermesGameWord = {
+  id: string;
+  display: string;
+  guess: string;
+  question: string;
+  page: number | null;
+};
+
+export type HermesGamePayload =
+  | {
+      kind: 'wordsearch';
+      size: number;
+      grid: string[][];
+      words: HermesGameWord[];
+      note: string;
+    }
+  | {
+      kind: 'sudoku';
+      size: number;
+      givens: Array<Array<number | null>>;
+      symbols: Array<{ key: number; label: string; term: string; definition: string; page: number | null }>;
+      note: string;
+    }
+  | {
+      kind: 'quiz';
+      questions: HermesGameQuestion[];
+      generatedBy: 'ai' | 'fallback';
+    }
+  | {
+      kind: 'crossword';
+      rows: number;
+      cols: number;
+      cells: Array<Array<{ number: number | null } | null>>;
+      entries: Array<{
+        id: string;
+        number: number;
+        direction: 'across' | 'down';
+        clue: string;
+        length: number;
+        row: number;
+        col: number;
+      }>;
+      note: string;
+    }
+  | {
+      kind: 'whoami';
+      questions: HermesGameQuestion[];
+    }
+  | {
+      kind: 'mystery';
+      cases: HermesGameQuestion[];
+    };
+
+export type HermesGame = {
+  id: string;
+  type: HermesGameType;
+  document: { id: string; name: string; courseId: string | null; courseName: string | null };
+  payload: HermesGamePayload;
+  progress: HermesGameProgress;
+  results: Record<string, { score: number; verdict: HermesVerdict; feedback: string }>;
+  createdAt: string;
+  completedAt: string | null;
+};
+
+export type HermesGameCheck = {
+  verdict: HermesVerdict;
+  score: number;
+  feedback: string;
+  expected: string | null;
+  explanation: string | null;
+  progress: HermesGameProgress;
+};
+
+export type HermesGameHistoryItem = {
+  id: string;
+  type: HermesGameType;
+  score: number;
+  total: number;
+  percent: number;
+  completed: boolean;
+  documentName: string;
+  courseId: string | null;
+  courseName: string | null;
+  completedAt: string | null;
+  createdAt: string;
+};
+
+export type HermesProfileOverview = {
+  user: { name: string; email: string; avatarUrl: string | null; memberSince: string | null };
+  summary: {
+    courses: number;
+    documents: number;
+    documentsWithText: number;
+    examsCompleted: number;
+    averageScore: number | null;
+    bestScore: number | null;
+    answers: number;
+    correctRate: number | null;
+    tutorSections: number;
+    tutorMastered: number;
+    tutorPending: number;
+    gamesCompleted: number;
+    gameAccuracy: number | null;
+    studyDays: number;
+    streak: number;
+    activities: number;
+  };
+  courses: Array<{
+    id: string | null;
+    name: string;
+    documents: number;
+    examsCompleted: number;
+    averageScore: number | null;
+    bestScore: number | null;
+    answers: number;
+    correctRate: number | null;
+    tutorSections: number;
+    tutorMastered: number;
+    tutorPending: number;
+    gamesCompleted: number;
+    gameAccuracy: number | null;
+    activities: number;
+    lastActivity: string | null;
+  }>;
+  evolution: Array<{ id: string; date: string; score: number; documentName: string; format: 'written' | 'oral' }>;
+  strengths: Array<{ section: string; courseName: string; total: number; score: number }>;
+  weaknesses: Array<{ section: string; courseName: string; total: number; score: number }>;
+  insights: string[];
+  recentGames: Array<{
+    id: string;
+    type: HermesGameType;
+    score: number;
+    total: number;
+    percent: number;
+    documentName: string;
+    courseName: string;
+    completedAt: string | null;
+  }>;
+  recentExams: Array<{
+    id: string;
+    score: number;
+    format: 'written' | 'oral';
+    documentName: string;
+    courseName: string;
+    completedAt: string | null;
+  }>;
+};
+
 export const hermes = {
   profile: () => api<{ profile: HermesProfile }>('/hermes/profile'),
   saveProfile: (patch: Partial<HermesProfile>) =>
@@ -437,6 +635,29 @@ export const hermes = {
     api<{ messages: HermesChatMessage[] }>(
       `/hermes/chat/history${documentId ? `?documentId=${encodeURIComponent(documentId)}` : ''}`,
     ),
+  analysis: (documentId: string) =>
+    api<{ analysis: HermesAnalysis }>(`/hermes/analysis/${documentId}`),
+  refreshAnalysis: (documentId: string) =>
+    api<{ analysis: HermesAnalysis }>(`/hermes/analysis/${documentId}/refresh`, { method: 'POST' }),
+  startGame: (documentId: string, type: HermesGameType) =>
+    api<{ game: HermesGame }>('/hermes/games', {
+      method: 'POST',
+      body: JSON.stringify({ documentId, type }),
+    }),
+  game: (id: string) => api<{ game: HermesGame }>(`/hermes/games/${id}`),
+  checkGame: (
+    id: string,
+    input: {
+      itemId?: string;
+      text?: string;
+      index?: number | null;
+      grid?: Array<Array<number | null>>;
+      letters?: string[][];
+    },
+  ) => api<HermesGameCheck>(`/hermes/games/${id}/check`, { method: 'POST', body: JSON.stringify(input) }),
+  games: () => api<{ games: HermesGameHistoryItem[] }>('/hermes/games'),
+  profileOverview: () => api<HermesProfileOverview>('/hermes/me/overview'),
+  removeAvatar: () => api<{ ok: true; avatarUrl: null }>('/users/me/avatar', { method: 'DELETE' }),
   progress: () => api<HermesProgress>('/hermes/progress'),
 };
 

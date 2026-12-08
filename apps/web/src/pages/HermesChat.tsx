@@ -32,6 +32,7 @@ export default function HermesChat() {
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<HermesChatMessage[]>([]);
   const [sending, setSending] = useState(false);
+  const [status, setStatus] = useState('');
   const [avatarState, setAvatarState] = useState<HermesState>('idle');
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -69,6 +70,7 @@ export default function HermesChat() {
     setMessages((prev) => [...prev, userMessage]);
     setInput('');
     setSending(true);
+    setStatus('');
     setAvatarState('thinking');
     const assistantId = `local-a-${Date.now()}`;
     let answer = '';
@@ -121,6 +123,8 @@ export default function HermesChat() {
             );
           } else if (event === 'done') {
             donePayload = payload;
+          } else if (event === 'status' && typeof payload.text === 'string') {
+            setStatus(payload.text);
           } else if (event === 'error') {
             throw new Error(payload.message || 'No se pudo completar la respuesta.');
           }
@@ -152,6 +156,7 @@ export default function HermesChat() {
       ]);
     } finally {
       setSending(false);
+      setStatus('');
     }
   };
 
@@ -270,7 +275,7 @@ export default function HermesChat() {
           {sending && (
             <div className="flex items-center gap-2 text-[12px] text-fg/40">
               <Loader2 size={14} className="animate-spin" />{' '}
-              {mode === 'general' ? 'Hermes está pensando…' : 'Hermes está buscando en tus documentos…'}
+              {status || (mode === 'general' ? 'Hermes está pensando…' : 'Hermes está buscando en tus documentos…')}
             </div>
           )}
           <div ref={bottomRef} />
@@ -352,11 +357,24 @@ export function CitationList({ citations }: { citations: HermesCitation[] }) {
   if (!citations || citations.length === 0) return null;
   return (
     <div className="flex flex-wrap gap-1.5 print:hidden">
-      {citations.map((citation) => (
-        <Badge key={`${citation.ref}-${citation.chunkIndex}`} tone="neutral">
-          {citation.label}
-        </Badge>
-      ))}
+      {citations.map((citation) =>
+        citation.url ? (
+          <a
+            key={`${citation.ref}-${citation.chunkIndex}-${citation.url}`}
+            href={citation.url}
+            target="_blank"
+            rel="noreferrer"
+            className="rounded-full border border-line/70 px-2 py-0.5 text-[10.5px] text-fg/55 transition-colors hover:border-fg/30 hover:text-fg"
+            title={citation.url}
+          >
+            {citation.label}
+          </a>
+        ) : (
+          <Badge key={`${citation.ref}-${citation.chunkIndex}`} tone="neutral">
+            {citation.label}
+          </Badge>
+        ),
+      )}
     </div>
   );
 }

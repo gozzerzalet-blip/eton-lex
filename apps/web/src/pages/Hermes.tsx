@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  ArrowRight, BookOpenCheck, FileText, Flame, FolderOpen, GraduationCap, MessageSquare, Mic, Palette, Sparkles, Upload, UsersRound,
+  ArrowRight, BookOpenCheck, FileText, Flame, FolderOpen, Gamepad2, GraduationCap, MessageSquare, Mic, Network, Palette, Sparkles, Upload, UsersRound,
 } from 'lucide-react';
 import { hermes, MODE_INFO, type HermesStudyMode } from '../lib/hermes';
 import { HermesTutorAvatar } from '../components/HermesTutorAvatar';
@@ -127,6 +127,26 @@ export default function Hermes() {
             <span className="min-w-0 flex-1">
               <span className="block text-[13px] font-medium text-fg">Hablar con Hermes</span>
               <span className="block text-[11px] text-fg/45">Preguntas libres sobre cualquier tema.</span>
+            </span>
+            <ArrowRight size={14} className="text-fg/25 group-hover:text-fg/50" />
+          </Link>
+          <Link to="/hermes/juegos" className="card group flex items-center gap-3 p-4 transition-colors hover:bg-fg/[.03]">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-fg/[.05] text-fg/60">
+              <Gamepad2 size={18} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-medium text-fg">Jugando con Hermes</span>
+              <span className="block text-[11px] text-fg/45">Sopa de letras, crucigramas, casos y más.</span>
+            </span>
+            <ArrowRight size={14} className="text-fg/25 group-hover:text-fg/50" />
+          </Link>
+          <Link to="/hermes/esquema" className="card group flex items-center gap-3 p-4 transition-colors hover:bg-fg/[.03]">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-fg/[.05] text-fg/60">
+              <Network size={18} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-medium text-fg">Esquema jerárquico</span>
+              <span className="block text-[11px] text-fg/45">Temas, subtemas y conceptos del archivo.</span>
             </span>
             <ArrowRight size={14} className="text-fg/25 group-hover:text-fg/50" />
           </Link>

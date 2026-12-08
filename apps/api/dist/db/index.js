@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { config } from '../config.js';
+import { repairMojibake } from '../lib/filenames.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 fs.mkdirSync(path.dirname(config.paths.db), { recursive: true });
 export const db = new DatabaseSync(config.paths.db);
@@ -203,6 +204,28 @@ export function migrate() {
       WHERE voice_uri IS NULL AND voice_rate = 0.98 AND voice_pitch = 0.9
     `);
         db.prepare("INSERT INTO schema_meta (key) VALUES ('hermes_voice_natural')").run();
+    }
+    // Nombres guardados antes de corregir la codificación de subida. Solo se
+    // actualiza el nombre visible; la ruta física aleatoria no cambia.
+    const fixNames = (table, column) => {
+        const rows = db.prepare(`SELECT rowid AS rid, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL`).all();
+        const update = db.prepare(`UPDATE ${table} SET ${column} = ? WHERE rowid = ?`);
+        for (const row of rows) {
+            const fixed = repairMojibake(row.value);
+            if (fixed !== row.value)
+                update.run(fixed, row.rid);
+        }
+    };
+    try {
+        fixNames('ai_documents', 'name');
+        fixNames('ai_courses', 'name');
+        fixNames('document_chunks', 'label');
+        fixNames('hermes_exams', 'title');
+        fixNames('hermes_tutor_sections', 'title');
+        fixNames('users', 'name');
+    }
+    catch (err) {
+        console.warn('[db] no se pudieron reparar nombres con codificación antigua:', err.message);
     }
 }
 export const now = () => new Date().toISOString().replace('T', ' ').slice(0, 19);

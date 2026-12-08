@@ -847,6 +847,39 @@ CREATE TABLE IF NOT EXISTS hermes_tutor_messages (
 CREATE INDEX IF NOT EXISTS idx_hermes_tutor_messages
   ON hermes_tutor_messages(user_id, document_id, created_at);
 
+-- Análisis reutilizable de cada documento: conceptos y esquema jerárquico.
+-- Se calcula una sola vez por contenido y se comparte entre juegos, esquema y
+-- tutoría para no volver a procesar el mismo archivo.
+CREATE TABLE IF NOT EXISTS hermes_document_analyses (
+  document_id    TEXT PRIMARY KEY REFERENCES ai_documents(id) ON DELETE CASCADE,
+  user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  content_hash   TEXT NOT NULL,
+  concepts_json  TEXT NOT NULL DEFAULT '[]',
+  outline_json   TEXT NOT NULL DEFAULT '{}',
+  generated_by   TEXT NOT NULL DEFAULT 'fallback',
+  updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Partidas de «Jugando con Hermes». El enunciado público se guarda aparte de
+-- las soluciones para no revelar las respuestas antes del intento.
+CREATE TABLE IF NOT EXISTS hermes_games (
+  id             TEXT PRIMARY KEY,
+  user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  document_id    TEXT NOT NULL REFERENCES ai_documents(id) ON DELETE CASCADE,
+  type           TEXT NOT NULL,
+  payload_json   TEXT NOT NULL,
+  solution_json  TEXT NOT NULL DEFAULT '{}',
+  results_json   TEXT NOT NULL DEFAULT '{}',
+  score          INTEGER NOT NULL DEFAULT 0,
+  total          INTEGER NOT NULL DEFAULT 0,
+  completed_at   TEXT,
+  created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_hermes_games_user
+  ON hermes_games(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_hermes_games_doc
+  ON hermes_games(document_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id         TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

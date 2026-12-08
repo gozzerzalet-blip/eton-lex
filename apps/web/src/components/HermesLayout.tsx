@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  FileText, FolderOpen, GraduationCap, Home, LineChart, LogOut, Menu, MessageSquare, Moon, Palette, Settings, Sun, UserRound, Users, UsersRound, X, BookOpen,
+  FileText, FolderOpen, Gamepad2, GraduationCap, Home, LineChart, LogOut, Menu, MessageSquare, Moon, Network, Palette, Settings, Sun, UserRound, Users, UsersRound, X, BookOpen,
 } from 'lucide-react';
 import { useAuth } from '../lib/store';
 import { cn } from '../lib/utils';
@@ -14,6 +14,8 @@ const NAV = [
   { to: '/hermes/tutoria', label: 'Tutoría de estudio', icon: BookOpen },
   { to: '/hermes/grupos', label: 'Tutoría en grupo', icon: UsersRound },
   { to: '/hermes/hablar', label: 'Conversar con Hermes', icon: MessageSquare },
+  { to: '/hermes/juegos', label: 'Jugando con Hermes', icon: Gamepad2 },
+  { to: '/hermes/esquema', label: 'Esquema jerárquico', icon: Network },
   { to: '/hermes/cuestionarios', label: 'Cuestionarios', icon: GraduationCap },
   { to: '/hermes/progreso', label: 'Mi progreso', icon: LineChart },
   { to: '/hermes/comunidad', label: 'Comunidad', icon: Users },
@@ -41,6 +43,8 @@ const TITLES: Record<string, { title: string; subtitle: string }> = {
   '/hermes/hablar': { title: 'Conversar con Hermes', subtitle: 'Conversación por texto' },
   '/hermes/cuestionarios': { title: 'Cuestionarios', subtitle: 'Exámenes escritos' },
   '/hermes/progreso': { title: 'Mi progreso', subtitle: 'Lo que ya dominas' },
+  '/hermes/juegos': { title: 'Jugando con Hermes', subtitle: 'Aprende jugando' },
+  '/hermes/esquema': { title: 'Esquema jerárquico', subtitle: 'Temas y subtemas del archivo' },
   '/hermes/comunidad': { title: 'Comunidad', subtitle: 'Estudia con otras personas' },
   '/hermes/mensajes': { title: 'Mensajes', subtitle: 'Conversaciones privadas' },
   '/hermes/perfil': { title: 'Mi perfil', subtitle: 'Tu identidad académica' },

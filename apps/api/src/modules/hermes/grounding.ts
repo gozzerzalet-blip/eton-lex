@@ -21,15 +21,15 @@ export type HermesChunk = {
 export type HermesCitation = {
   ref: string;
   label: string;
-  kind: 'userdoc';
-  url: null;
+  kind: 'userdoc' | 'web';
+  url: string | null;
   normId: null;
   articleId: null;
   newsId: null;
   slug: null;
   articleNumber: null;
-  official: null;
-  publishedAt: null;
+  official: boolean | null;
+  publishedAt: string | null;
   documentId: string;
   documentName: string;
   page: number | null;

@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import multer from 'multer';
 import { config } from '../config.js';
 import { ApiError } from './http.js';
+import { repairMojibake } from './filenames.js';
 const ALLOWED = new Map([
     ['application/pdf', '.pdf'],
     ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.docx'],
@@ -30,8 +31,39 @@ export function storageFor(subdir) {
         },
     });
 }
+function decodeNames(req) {
+    const single = (req.file ? [req.file] : []);
+    const multiple = Array.isArray(req.files)
+        ? req.files
+        : req.files
+            ? (Object.values(req.files).flat())
+            : [];
+    for (const file of [...single, ...multiple]) {
+        file.originalname = repairMojibake(file.originalname);
+    }
+}
+/**
+ * Envuelve un middleware de multer para corregir la codificación del nombre
+ * original. Busboy entrega el nombre como latin-1 aunque el navegador lo envíe
+ * en UTF-8; sin esta corrección se guardaría «SESIÃ“N» en la base de datos.
+ */
+function withDecodedNames(middleware) {
+    return (req, res, next) => {
+        middleware(req, res, (err) => {
+            if (!err) {
+                try {
+                    decodeNames(req);
+                }
+                catch {
+                    /* un nombre no válido no debe impedir la subida */
+                }
+            }
+            next(err);
+        });
+    };
+}
 export function uploader(subdir) {
-    return multer({
+    const instance = multer({
         storage: storageFor(subdir),
         limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 5 },
         fileFilter: (_req, file, cb) => {
@@ -42,6 +74,11 @@ export function uploader(subdir) {
             cb(null, true);
         },
     });
+    return {
+        single: (field) => withDecodedNames(instance.single(field)),
+        array: (field, maxCount) => withDecodedNames(instance.array(field, maxCount)),
+        fields: (fields) => withDecodedNames(instance.fields(fields)),
+    };
 }
 export async function extractText(filePath, mime) {
     try {

@@ -130,6 +130,15 @@ documentsRouter.post('/users/me/avatar', requireAuth, uploader('avatars').single
   res.json({ avatarUrl: url });
 }));
 
+documentsRouter.delete('/users/me/avatar', requireAuth, asyncHandler(async (req, res) => {
+  const previous = db.prepare('SELECT avatar_url FROM users WHERE id = ?').get(req.user!.id) as { avatar_url: string | null };
+  if (previous.avatar_url?.startsWith('/api/files/avatar/')) {
+    safeUnlink(path.join(config.paths.uploads, 'avatars', path.basename(previous.avatar_url)));
+  }
+  db.prepare("UPDATE users SET avatar_url = NULL, updated_at = datetime('now') WHERE id = ?").run(req.user!.id);
+  res.json({ ok: true, avatarUrl: null });
+}));
+
 documentsRouter.post('/users/me/cover', requireAuth, uploader('covers').single('cover'), asyncHandler(async (req, res) => {
   if (!req.file) throw notFound('No se recibió imagen.');
   const previous = db.prepare('SELECT cover_url FROM users WHERE id = ?').get(req.user!.id) as { cover_url: string | null };

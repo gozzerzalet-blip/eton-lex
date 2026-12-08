@@ -14,9 +14,12 @@
 import { config } from '../../config.js';
 import crypto from 'node:crypto';
 import { streamChat, type ChatMessage } from '../ai/providers.js';
+import { researchWeb, type WebSource } from '../ai/web.js';
+import { OFFICIAL_DOMAINS } from '../ai/intent.js';
 import {
   buildExtractiveQuestions,
   contentTerms,
+  fold,
   gradeWithDocument,
   normalizeModelQuestion,
   parseJsonArray,
@@ -398,11 +401,42 @@ const answerCache = new Map<string, { answer: string; citations: HermesCitation[
  * sobre sus documentos. La respuesta se apoya en conocimiento general y se
  * presenta como orientación de estudio, nunca como cita del material.
  */
+/** Preguntas que dependen de información actualizada o de fuentes oficiales. */
+function needsWebResearch(question: string): boolean {
+  const folded = fold(question);
+  return /(actual|hoy|ahora|vigente|ultim|reciente|noticia|precio|202[4-9]|sentencia|casacion|ley\s+[0-9]|decreto|publicad|entro en vigor|derogad|congreso|tribunal|pleno|spij|el peruano)/.test(
+    folded,
+  );
+}
+
+function webCitations(sources: WebSource[]): HermesCitation[] {
+  return sources.map((source, index) => ({
+    ref: `W${index + 1}`,
+    label: `${source.title || source.domain} — ${source.domain}`,
+    kind: 'web',
+    url: source.url,
+    normId: null,
+    articleId: null,
+    newsId: null,
+    slug: null,
+    articleNumber: null,
+    official: source.official,
+    publishedAt: source.publishedAt,
+    documentId: '',
+    documentName: source.title || source.domain,
+    page: null,
+    charOffset: 0,
+    section: null,
+    chunkIndex: index,
+  }));
+}
+
 export async function answerGeneral(input: {
   question: string;
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
   signal?: AbortSignal;
   onDelta?: (delta: string) => void;
+  onStatus?: (text: string) => void;
 }): Promise<{ answer: string; citations: HermesCitation[]; fallback: boolean }> {
   if (!config.ai.configured) {
     return {
@@ -413,28 +447,73 @@ export async function answerGeneral(input: {
     };
   }
 
+  // El historial se recorta a lo imprescindible: el hilo reciente, no toda la
+  // conversación. Así la primera palabra llega antes y el contexto no crece.
   const history = input.history
     .slice(-6)
-    .map((m) => `${m.role === 'user' ? 'Estudiante' : 'Hermes'}: ${m.content.slice(0, 700)}`)
+    .map((m) => `${m.role === 'user' ? 'Estudiante' : 'Hermes'}: ${m.content.slice(0, 520)}`)
     .join('\n');
+
+  let sources: WebSource[] = [];
+  let searchNote = '';
+  if (config.webResearch.enabled && needsWebResearch(input.question)) {
+    input.onStatus?.('Verificando en fuentes oficiales…');
+    try {
+      const researched = await researchWeb(input.question, {
+        officialDomains: OFFICIAL_DOMAINS,
+        maxSources: config.webResearch.maxSources,
+        timeoutMs: Math.min(config.webResearch.timeoutMs, 12_000),
+        maxChars: 1800,
+        signal: input.signal,
+      });
+      sources = researched.sources.filter((source) => source.fetched || source.snippet).slice(0, 4);
+      if (sources.length === 0) {
+        searchNote = 'No se pudo abrir una fuente externa; no se afirmará nada como verificado.';
+      }
+    } catch {
+      searchNote = 'La búsqueda externa no respondió; no se afirmará nada como verificado.';
+    }
+  }
+
+  const sourcesText = sources
+    .map((source, index) => {
+      return [
+        `[W${index + 1}] ${source.title || source.domain} (${source.domain})${source.official ? ' · fuente oficial' : ''}`,
+        source.url,
+        source.publishedAt ? `Publicado: ${source.publishedAt}` : '',
+        quote(source.text || source.snippet, 1200),
+      ]
+        .filter(Boolean)
+        .join('\n');
+    })
+    .join('\n\n');
+
+  const system =
+    'Eres Hermes, un asistente académico de alto nivel: claro, cálido, riguroso y natural. ' +
+    'Comprendes preguntas informales, con errores de ortografía o incompletas, y respondes lo que la persona realmente quiere saber. ' +
+    'Razona internamente antes de responder, pero no muestres tu razonamiento: entrega solo la respuesta. ' +
+    'Adapta la profundidad: sé breve en preguntas simples y desarrolla paso a paso cuando el problema lo exige. ' +
+    'No repitas la pregunta del usuario ni empieces todas tus respuestas con la misma frase. ' +
+    'Usa párrafos cortos y listas solo cuando ayuden a comparar o enumerar. Evita tecnicismos innecesarios. ' +
+    'Si hay ambigüedad que cambia la respuesta, haz una pregunta breve y concreta; si ya tienes suficiente información, responde sin preguntar. ' +
+    'No inventes datos, cifras, leyes, artículos, autores, sentencias ni fuentes. ' +
+    'Distingue con claridad entre información comprobada, interpretación y opinión. Si no sabes algo, dilo y explica cómo verificarlo. ' +
+    'En Derecho peruano prioriza El Peruano, SPIJ, Congreso de la República, Tribunal Constitucional, Poder Judicial y entidades públicas competentes. ' +
+    (sourcesText
+      ? 'Usa SOLO las fuentes [W#] incluidas para los datos actuales. Cita con [W1], [W2]… después de cada afirmación que provenga de ellas y termina con una sección «Fuentes» con el título y el enlace. Si las fuentes no alcanzan para responder, dilo.'
+      : 'No afirmes que algo está verificado si no lo has comprobado. Si la pregunta requiere información de hoy, aclara que no tienes acceso a una fuente actual en esta respuesta.') +
+    (searchNote ? ` ${searchNote}` : '') +
+    ' Responde en español latinoamericano natural.';
 
   try {
     const text = await askModel(
       [
-        {
-          role: 'system',
-          content:
-            'Eres Hermes, un tutor académico cálido, claro y riguroso. Respondes cualquier pregunta del estudiante: Derecho, estudio, tareas, conceptos, actualidad o cultura general. ' +
-            'Explica con palabras sencillas, da ejemplos y, cuando sea útil, un paso a paso breve. ' +
-            'No inventes datos, fechas, artículos ni cifras: si no estás seguro, dilo con honestidad y explica qué conviene verificar. ' +
-            'No menciones al profesor, al curso, a la universidad ni a la evaluación. No uses muletillas de asistente automático. ' +
-            'Si la pregunta pide la respuesta de un examen en curso, no la entregues: ayuda a razonarla. ' +
-            'Responde en español latinoamericano natural, en 2 a 6 frases, sin títulos ni listas numeradas.',
-        },
+        { role: 'system', content: system },
         {
           role: 'user',
           content: [
             history ? `CONVERSACIÓN RECIENTE:\n${history}\n` : '',
+            sourcesText ? `FUENTES EXTERNAS:\n${sourcesText}\n` : '',
             `PREGUNTA DEL ESTUDIANTE: ${input.question}`,
           ]
             .filter(Boolean)
@@ -446,7 +525,13 @@ export async function answerGeneral(input: {
     );
     const answer = text.trim();
     if (!answer) throw new Error('respuesta vacía');
-    return { answer, citations: [], fallback: false };
+    const used = new Set([...answer.matchAll(/\[(W\d+)\]/gi)].map((match) => match[1].toUpperCase()));
+    const citations = webCitations(sources);
+    return {
+      answer,
+      citations: used.size > 0 ? citations.filter((citation) => used.has(citation.ref.toUpperCase())) : citations,
+      fallback: false,
+    };
   } catch (err) {
     console.warn('[hermes] conversación libre con IA no disponible:', (err as Error).message);
     return {
