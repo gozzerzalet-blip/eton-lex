@@ -24,10 +24,12 @@ import {
   type HermesQuestionKind,
 } from './grounding.js';
 import { answerGeneral, answerWithSources, generateQuestions, gradeOpenAnswer, NO_INFO_ANSWER } from './questions.js';
+import { coursesRouter } from './courses.routes.js';
 import { tutorRouter } from './tutor.routes.js';
 
 export const hermesRouter = Router();
 hermesRouter.use(requireAuth);
+hermesRouter.use('/courses', coursesRouter);
 hermesRouter.use('/tutor', tutorRouter);
 
 /**
@@ -356,14 +358,24 @@ hermesRouter.put('/profile', asyncHandler(async (req, res) => {
 
 // ── Documentos de estudio ─────────────────────────────────────
 hermesRouter.get('/documents', asyncHandler(async (req, res) => {
+  const courseId = typeof req.query.courseId === 'string' && req.query.courseId.trim()
+    ? req.query.courseId.trim()
+    : null;
+  if (courseId) {
+    const own = db.prepare('SELECT id FROM ai_courses WHERE id = ? AND user_id = ?').get(courseId, req.user!.id);
+    if (!own) throw notFound('Curso no encontrado.');
+  }
   const rows = db
     .prepare(
-      `SELECT d.id, d.name, d.mime, d.size, d.pages, d.created_at,
+      `SELECT d.id, d.name, d.mime, d.size, d.pages, d.created_at, d.course_id,
+              c.name AS course_name,
               LENGTH(COALESCE(d.extracted,'')) AS chars,
-              (SELECT COUNT(*) FROM document_chunks c WHERE c.document_id = d.id) AS chunks
-       FROM ai_documents d WHERE d.user_id = ? ORDER BY d.created_at DESC LIMIT 100`,
+              (SELECT COUNT(*) FROM document_chunks ch WHERE ch.document_id = d.id) AS chunks
+       FROM ai_documents d LEFT JOIN ai_courses c ON c.id = d.course_id
+       WHERE d.user_id = ? AND (? IS NULL OR d.course_id = ?)
+       ORDER BY d.created_at DESC LIMIT 100`,
     )
-    .all(req.user!.id) as any[];
+    .all(req.user!.id, courseId, courseId) as any[];
   res.json({
     documents: rows.map((d) => ({
       id: d.id,
@@ -373,6 +385,8 @@ hermesRouter.get('/documents', asyncHandler(async (req, res) => {
       pages: d.pages,
       chars: d.chars,
       chunks: d.chunks,
+      courseId: d.course_id,
+      courseName: d.course_name,
       createdAt: d.created_at,
       status: d.chars > 0 ? 'ready' : 'empty',
       format: d.mime === 'application/pdf'
@@ -389,6 +403,15 @@ hermesRouter.get('/documents', asyncHandler(async (req, res) => {
 hermesRouter.post('/documents', uploader('ai').array('files', 3), asyncHandler(async (req, res) => {
   const files = (req.files ?? []) as Express.Multer.File[];
   if (files.length === 0) throw badRequest('No se recibió ningún archivo.');
+  const requestedCourse = typeof req.body?.courseId === 'string' ? req.body.courseId.trim() : '';
+  let courseId: string | null = null;
+  if (requestedCourse) {
+    const course = db
+      .prepare('SELECT id FROM ai_courses WHERE id = ? AND user_id = ?')
+      .get(requestedCourse, req.user!.id);
+    if (!course) throw badRequest('El curso seleccionado no existe.');
+    courseId = requestedCourse;
+  }
   const out = [];
   for (const file of files) {
     if (!/pdf|wordprocessingml|msword|text\/plain|text\/markdown/.test(file.mimetype)) {
@@ -400,9 +423,9 @@ hermesRouter.post('/documents', uploader('ai').array('files', 3), asyncHandler(a
     const id = uuid();
     const name = file.originalname.slice(0, 200);
     db.prepare(
-      `INSERT INTO ai_documents (id, user_id, conversation_id, name, mime, size, path, extracted, pages)
-       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
-    ).run(id, req.user!.id, name, file.mimetype, file.size, file.path, extracted?.text ?? null, extracted?.pages ?? null);
+      `INSERT INTO ai_documents (id, user_id, conversation_id, course_id, name, mime, size, path, extracted, pages)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, req.user!.id, courseId, name, file.mimetype, file.size, file.path, extracted?.text ?? null, extracted?.pages ?? null);
 
     const chunks = extracted ? chunkDocument(extracted) : [];
     const insert = db.prepare(
@@ -425,6 +448,7 @@ hermesRouter.post('/documents', uploader('ai').array('files', 3), asyncHandler(a
       pages: extracted?.pages ?? null,
       chars: extracted?.text.length ?? 0,
       chunks: chunks.length,
+      courseId,
       status: extracted?.text ? 'ready' : 'empty',
       note: extracted?.text
         ? chunks.length > 0
@@ -468,6 +492,28 @@ hermesRouter.get('/documents/:id/preview', asyncHandler(async (req, res) => {
     })),
     totalChunks: chunks.length,
   });
+}));
+
+hermesRouter.patch('/documents/:id/course', asyncHandler(async (req, res) => {
+  const { courseId } = z
+    .object({ courseId: z.string().uuid().nullable() })
+    .parse(req.body ?? {});
+  const doc = db
+    .prepare('SELECT id FROM ai_documents WHERE id = ? AND user_id = ?')
+    .get(req.params.id, req.user!.id);
+  if (!doc) throw notFound('Documento no encontrado.');
+  if (courseId) {
+    const course = db
+      .prepare('SELECT id FROM ai_courses WHERE id = ? AND user_id = ?')
+      .get(courseId, req.user!.id);
+    if (!course) throw badRequest('El curso seleccionado no existe.');
+  }
+  db.prepare('UPDATE ai_documents SET course_id = ? WHERE id = ? AND user_id = ?').run(
+    courseId,
+    req.params.id,
+    req.user!.id,
+  );
+  res.json({ ok: true, courseId });
 }));
 
 hermesRouter.delete('/documents/:id', asyncHandler(async (req, res) => {

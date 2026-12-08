@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle, ArrowRight, BookOpen, CheckCircle2, ChevronRight, CircleHelp, FileText, Loader2,
-  RotateCcw, SkipForward, Sparkles, XCircle,
+  Mic, MicOff, RotateCcw, SkipForward, Sparkles, XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -15,6 +15,7 @@ import { type HermesState } from '../components/HermesAvatar';
 import { HermesTutorAvatar } from '../components/HermesTutorAvatar';
 import { Badge, EmptyState, SectionHeader, Skeleton } from '../components/ui';
 import { CitationList } from './HermesChat';
+import { useDictation } from '../lib/useDictation';
 import { cn } from '../lib/utils';
 
 type Screen = 'setup' | 'run' | 'result' | 'all';
@@ -27,6 +28,7 @@ export default function HermesExams() {
   const queryClient = useQueryClient();
   const examId = searchParams.get('exam');
   const presetDocument = searchParams.get('document') ?? '';
+  const presetFormat = searchParams.get('formato') === 'oral' ? 'oral' : searchParams.get('formato') === 'escrito' ? 'written' : null;
 
   const [screen, setScreen] = useState<Screen>('setup');
   const [exam, setExam] = useState<HermesExamView | null>(null);
@@ -40,11 +42,15 @@ export default function HermesExams() {
   const [result, setResult] = useState<HermesResult | null>(null);
   const [loadingExam, setLoadingExam] = useState(false);
 
-  const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: hermes.documents });
+  const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: () => hermes.documents() });
   const exams = useQuery({ queryKey: ['hermes', 'exams'], queryFn: hermes.exams });
 
   const [avatarState, setAvatarState] = useState<HermesState>('idle');
   const [answerText, setAnswerText] = useState('');
+  const answerBaseRef = useRef('');
+  const dictation = useDictation((text) => {
+    setAnswerText([answerBaseRef.current, text].filter(Boolean).join(' ').trim());
+  });
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -286,6 +292,7 @@ export default function HermesExams() {
         <SetupForm
           readyDocs={readyDocs}
           presetDocument={presetDocument}
+          presetFormat={presetFormat}
           loadingDocs={documents.isLoading}
           creating={createExam.isPending}
           onCreate={(input, presentation) => {
@@ -389,9 +396,9 @@ export default function HermesExams() {
                     ))}
                   </div>
                 ) : (
-                  <label className="block">
+                  <div className="block">
                     <span className="label">
-                      {exam.exam.format === 'oral' ? 'Transcripción de tu respuesta (revísala antes de enviar)' : 'Tu respuesta'}
+                      {exam.exam.format === 'oral' ? 'Tu respuesta oral (puedes dictarla o escribirla)' : 'Tu respuesta'}
                     </span>
                     <textarea
                       className="input min-h-[130px] resize-y text-[13px] leading-relaxed"
@@ -401,7 +408,29 @@ export default function HermesExams() {
                       }}
                       placeholder="Responde con tus propias palabras. Hermes evalúa el significado, no la redacción literal."
                     />
-                  </label>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        className={cn('btn btn-sm', dictation.listening && '!border-fg/30 !bg-fg/[.06] !text-fg')}
+                        onClick={() => {
+                          if (dictation.listening) {
+                            dictation.stop();
+                            return;
+                          }
+                          answerBaseRef.current = answerText;
+                          dictation.start();
+                        }}
+                        disabled={submitting || !dictation.supported}
+                        title={dictation.supported ? 'Dictar tu respuesta' : 'Tu navegador no permite dictado por voz'}
+                      >
+                        {dictation.listening ? <MicOff size={13} /> : <Mic size={13} />}
+                        {dictation.listening ? 'Detener dictado' : 'Dictar respuesta'}
+                      </button>
+                      <span className="text-[10.5px] text-fg/35">
+                        {dictation.supported ? 'Revisa la transcripción antes de enviar.' : 'Escribe tu respuesta.'}
+                      </span>
+                    </div>
+                  </div>
                 )}
 
                 {notice && (
@@ -439,8 +468,8 @@ export default function HermesExams() {
 
                 {exam.exam.format === 'oral' && (
                   <p className="mt-3 rounded-lg bg-fg/[.04] px-2.5 py-2 text-[11.5px] text-fg/50">
-                    El examen oral se responde por escrito: escribe tu respuesta como la dirías y Hermes la evaluará
-                    por su significado.
+                    Examen oral: responde una pregunta por turno. Puedes dictar tu respuesta con el micrófono o
+                    escribirla; Hermes la evalúa por su significado.
                   </p>
                 )}
               </div>
@@ -477,14 +506,16 @@ export default function HermesExams() {
 function SetupForm({
   readyDocs,
   presetDocument,
+  presetFormat,
   loadingDocs,
   creating,
   onCreate,
   exams,
   onOpen,
 }: {
-  readyDocs: Array<{ id: string; name: string; format: string; pages: number | null; chunks: number }>;
+  readyDocs: Array<{ id: string; name: string; format: string; pages: number | null; chunks: number; courseId: string | null; courseName: string | null }>;
   presetDocument: string;
+  presetFormat: 'written' | 'oral' | null;
   loadingDocs: boolean;
   creating: boolean;
   onCreate: (input: {
@@ -504,7 +535,7 @@ function SetupForm({
   onOpen: (id: string) => void;
 }) {
   const [documentId, setDocumentId] = useState(presetDocument);
-  const [format] = useState<'written' | 'oral'>('written');
+  const [format, setFormat] = useState<'written' | 'oral'>(presetFormat ?? 'written');
   const [studyMode, setStudyMode] = useState<HermesStudyMode>('repaso');
   const [difficulty, setDifficulty] = useState<'facil' | 'intermedio' | 'dificil'>('intermedio');
   const [questionCount, setQuestionCount] = useState(8);
@@ -512,12 +543,16 @@ function SetupForm({
   const [section, setSection] = useState('');
   const [scope, setScope] = useState<'all' | 'random'>('all');
   const [presentation, setPresentation] = useState<'one' | 'all'>('one');
+  const [courseFilter, setCourseFilter] = useState('');
+  const courses = useQuery({ queryKey: ['hermes', 'courses'], queryFn: hermes.courses });
+
+  const visibleDocs = readyDocs.filter((doc) => !courseFilter || doc.courseId === courseFilter);
 
   useEffect(() => {
     if (presetDocument && readyDocs.some((doc) => doc.id === presetDocument)) setDocumentId(presetDocument);
   }, [presetDocument, readyDocs]);
 
-  const selectedDoc = readyDocs.find((doc) => doc.id === documentId) ?? readyDocs[0] ?? null;
+  const selectedDoc = visibleDocs.find((doc) => doc.id === documentId) ?? visibleDocs[0] ?? null;
 
   const toggleType = (kind: HermesQuestionKind) => {
     setTypes((current) =>
@@ -557,24 +592,65 @@ function SetupForm({
       ) : (
         <div className="card p-4 sm:p-5">
           <div className="grid gap-4 sm:grid-cols-2">
+            {(courses.data?.courses.length ?? 0) > 0 && (
+              <label className="block sm:col-span-2">
+                <span className="label">Curso</span>
+                <select
+                  className="input"
+                  value={courseFilter}
+                  onChange={(event) => {
+                    setCourseFilter(event.target.value);
+                    setDocumentId('');
+                  }}
+                >
+                  <option value="">Todos los cursos</option>
+                  {(courses.data?.courses ?? []).map((course) => (
+                    <option key={course.id} value={course.id}>
+                      {course.name} ({course.ready} listo(s))
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
             <label className="block sm:col-span-2">
               <span className="label">Documento</span>
               <select className="input" value={selectedDoc?.id ?? ''} onChange={(event) => setDocumentId(event.target.value)}>
-                {readyDocs.map((doc) => (
+                {visibleDocs.map((doc) => (
                   <option key={doc.id} value={doc.id}>
                     {doc.name} · {doc.format} · {doc.chunks} fragmento(s)
                   </option>
                 ))}
               </select>
+              {visibleDocs.length === 0 && (
+                <p className="mt-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+                  Este curso no tiene documentos con texto. Sube uno en «Mis cursos» o elige otro curso.
+                </p>
+              )}
             </label>
 
             <div>
               <span className="label">Formato</span>
-              <p className="mt-2 rounded-xl border border-line/70 bg-fg/[.02] px-3 py-2 text-[12.5px] text-fg/65">
-                Escrito, en pantalla
-              </p>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFormat('written')}
+                  className={cn('btn btn-sm', format === 'written' && 'btn-primary')}
+                >
+                  <FileText size={13} /> Escrito
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFormat('oral')}
+                  className={cn('btn btn-sm', format === 'oral' && 'btn-primary')}
+                >
+                  <Mic size={13} /> Oral
+                </button>
+              </div>
               <p className="mt-1.5 text-[11px] text-fg/40">
-                Preguntas en pantalla, con corrección y explicación por pregunta. Hermes no habla ni escucha.
+                {format === 'oral'
+                  ? 'Una pregunta por turno; puedes dictar tu respuesta con el micrófono.'
+                  : 'Preguntas en pantalla, con corrección y explicación por pregunta.'}
               </p>
             </div>
 

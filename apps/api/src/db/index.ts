@@ -171,10 +171,20 @@ export function migrate(): void {
     ['check_attempts', 'INTEGER NOT NULL DEFAULT 0'],
     ['keywords_json', "TEXT NOT NULL DEFAULT '[]'"],
     ['memory_tip', 'TEXT'],
+    ['practice_explanation', 'TEXT'],
   ];
   for (const [name, ddl] of tutorAdditions) {
     if (!tutorColumns.has(name)) db.exec(`ALTER TABLE hermes_tutor_sections ADD COLUMN ${name} ${ddl}`);
   }
+  // Los documentos pueden pertenecer a un curso. Las bases antiguas no tenían
+  // esa columna; se agrega sin mover ni borrar ningún archivo existente.
+  const documentColumns = new Set(
+    (db.prepare('PRAGMA table_info(ai_documents)').all() as Array<{ name: string }>).map((c) => c.name),
+  );
+  if (!documentColumns.has('course_id')) {
+    db.exec('ALTER TABLE ai_documents ADD COLUMN course_id TEXT REFERENCES ai_courses(id) ON DELETE SET NULL');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_ai_documents_course ON ai_documents(course_id)');
   // Las secciones creadas antes de esta etapa guardaban una sola explicación y
   // una sola pregunta. Se reutilizan como primera etapa para no perder avance.
   db.exec(`

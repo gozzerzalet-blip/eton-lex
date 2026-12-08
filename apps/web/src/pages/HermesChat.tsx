@@ -40,7 +40,7 @@ export default function HermesChat() {
     setInput([dictationBaseRef.current, text].filter(Boolean).join(' ').trim());
   });
 
-  const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: hermes.documents });
+  const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: () => hermes.documents() });
   const history = useQuery({
     queryKey: ['hermes', 'chat', documentId || 'all'],
     queryFn: () => hermes.history(documentId || null),

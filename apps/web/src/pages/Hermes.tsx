@@ -1,14 +1,15 @@
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  ArrowRight, BookOpenCheck, FileText, Flame, GraduationCap, MessageSquare, Mic, Palette, Sparkles, Upload, UsersRound,
+  ArrowRight, BookOpenCheck, FileText, Flame, FolderOpen, GraduationCap, MessageSquare, Mic, Palette, Sparkles, Upload, UsersRound,
 } from 'lucide-react';
 import { hermes, MODE_INFO, type HermesStudyMode } from '../lib/hermes';
 import { HermesTutorAvatar } from '../components/HermesTutorAvatar';
 import { Badge, Skeleton } from '../components/ui';
 
 export default function Hermes() {
-  const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: hermes.documents });
+  const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: () => hermes.documents() });
+  const courses = useQuery({ queryKey: ['hermes', 'courses'], queryFn: hermes.courses });
   const progress = useQuery({ queryKey: ['hermes', 'progress'], queryFn: hermes.progress });
   const exams = useQuery({ queryKey: ['hermes', 'exams'], queryFn: hermes.exams });
 
@@ -81,6 +82,77 @@ export default function Hermes() {
           value={summary ? String(summary.studyDays) : '—'}
           hint={summary ? `Racha actual: ${summary.streak} día(s)` : 'Sin actividad todavía'}
         />
+      </section>
+
+      <section className="mt-8">
+        <div className="mb-3">
+          <h2 className="font-display text-xl text-fg">¿Qué quieres hacer?</h2>
+          <p className="mt-1 text-[12px] text-fg/45">Elige una actividad. Tus cursos mantienen el material y el avance separados.</p>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <Link to="/hermes/tutoria" className="card group flex items-center gap-3 p-4 transition-colors hover:bg-fg/[.03]">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-fg/[.05] text-fg/60">
+              <BookOpenCheck size={18} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-medium text-fg">Tutoría</span>
+              <span className="block text-[11px] text-fg/45">Aprende el documento subtema por subtema.</span>
+            </span>
+            <ArrowRight size={14} className="text-fg/25 group-hover:text-fg/50" />
+          </Link>
+          <Link to="/hermes/cuestionarios?formato=oral" className="card group flex items-center gap-3 p-4 transition-colors hover:bg-fg/[.03]">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-fg/[.05] text-fg/60">
+              <Mic size={18} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-medium text-fg">Examen oral</span>
+              <span className="block text-[11px] text-fg/45">Una pregunta por turno; responde dictando.</span>
+            </span>
+            <ArrowRight size={14} className="text-fg/25 group-hover:text-fg/50" />
+          </Link>
+          <Link to="/hermes/cuestionarios?formato=escrito" className="card group flex items-center gap-3 p-4 transition-colors hover:bg-fg/[.03]">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-fg/[.05] text-fg/60">
+              <GraduationCap size={18} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-medium text-fg">Examen escrito</span>
+              <span className="block text-[11px] text-fg/45">Preguntas organizadas, nota y recomendaciones.</span>
+            </span>
+            <ArrowRight size={14} className="text-fg/25 group-hover:text-fg/50" />
+          </Link>
+          <Link to="/hermes/hablar" className="card group flex items-center gap-3 p-4 transition-colors hover:bg-fg/[.03]">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-fg/[.05] text-fg/60">
+              <MessageSquare size={18} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-medium text-fg">Hablar con Hermes</span>
+              <span className="block text-[11px] text-fg/45">Preguntas libres sobre cualquier tema.</span>
+            </span>
+            <ArrowRight size={14} className="text-fg/25 group-hover:text-fg/50" />
+          </Link>
+          <Link to="/hermes/cursos" className="card group flex items-center gap-3 p-4 transition-colors hover:bg-fg/[.03]">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-fg/[.05] text-fg/60">
+              <FolderOpen size={18} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-medium text-fg">Mis cursos</span>
+              <span className="block text-[11px] text-fg/45">
+                {courses.data ? `${courses.data.courses.length} curso(s) · ${ready.length} archivo(s) listo(s)` : 'Organiza tus materias y archivos.'}
+              </span>
+            </span>
+            <ArrowRight size={14} className="text-fg/25 group-hover:text-fg/50" />
+          </Link>
+          <Link to="/hermes/grupos" className="card group flex items-center gap-3 p-4 transition-colors hover:bg-fg/[.03]">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-fg/[.05] text-fg/60">
+              <UsersRound size={18} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-medium text-fg">Tutoría en grupo</span>
+              <span className="block text-[11px] text-fg/45">Crea una sala o entra con un código.</span>
+            </span>
+            <ArrowRight size={14} className="text-fg/25 group-hover:text-fg/50" />
+          </Link>
+        </div>
       </section>
 
       <section className="mt-8">

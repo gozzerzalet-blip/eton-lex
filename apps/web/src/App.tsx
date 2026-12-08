@@ -13,6 +13,7 @@ import AiChat from './pages/AiChat';
 import Tutor from './pages/Tutor';
 import Hermes from './pages/Hermes';
 import HermesDocuments from './pages/HermesDocuments';
+import HermesCourses from './pages/HermesCourses';
 import HermesChat from './pages/HermesChat';
 import HermesTutor from './pages/HermesTutor';
 import HermesGroups from './pages/HermesGroups';
@@ -39,6 +40,7 @@ const PUBLIC_PATHS = new Set(['/login', '/registro', '/acerca', '/privacidad', '
 const HERMES_TITLES: Record<string, string> = {
   '/hermes': 'Hermes — Tu tutor de estudio',
   '/hermes/documentos': 'Mis documentos — Hermes',
+  '/hermes/cursos': 'Mis cursos — Hermes',
   '/hermes/hablar': 'Hablar con Hermes',
   '/hermes/tutoria': 'Tutoría de estudio — Hermes',
   '/hermes/grupos': 'Tutoría en grupo — Hermes',
@@ -217,6 +219,7 @@ export default function App() {
       >
         <Route path="/hermes" element={<Hermes />} />
         <Route path="/hermes/documentos" element={<HermesDocuments />} />
+        <Route path="/hermes/cursos" element={<HermesCourses />} />
         <Route path="/hermes/hablar" element={<HermesChat />} />
         <Route path="/hermes/tutoria" element={<HermesTutor />} />
         <Route path="/hermes/grupos" element={<HermesGroups />} />

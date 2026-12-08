@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle, ArrowLeft, ArrowRight, BookOpen, Check, ChevronRight, FileText,
   GraduationCap, Lightbulb, Mic, MicOff, RotateCcw, SkipForward, Sparkles,
@@ -52,11 +52,18 @@ const AVATAR_LABEL: Record<HermesState, string> = {
 const STAGES: Array<{ id: HermesTutorStage; label: string; hint: string }> = [
   { id: 'simple', label: 'Entender', hint: 'Desde cero' },
   { id: 'legal', label: 'Lenguaje jurídico', hint: 'Términos correctos' },
+  { id: 'practice', label: 'Aplicación práctica', hint: 'Caso real' },
   { id: 'check', label: 'Comprobar', hint: 'Una pregunta a la vez' },
   { id: 'memory', label: 'Memorizar', hint: 'Para el examen' },
 ];
 
-const STAGE_INDEX: Record<HermesTutorStage, number> = { simple: 0, legal: 1, check: 2, memory: 3 };
+const STAGE_INDEX: Record<HermesTutorStage, number> = {
+  simple: 0,
+  legal: 1,
+  practice: 2,
+  check: 3,
+  memory: 4,
+};
 
 const VERDICT_LABEL: Record<HermesVerdict, string> = {
   correct: 'Correcto',
@@ -81,14 +88,27 @@ type Feedback = {
 
 export default function HermesTutor() {
   const qc = useQueryClient();
-  const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: hermes.documents });
+  const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: () => hermes.documents() });
+  const courses = useQuery({ queryKey: ['hermes', 'courses'], queryFn: hermes.courses });
+  const [courseFilter, setCourseFilter] = useState('');
 
   const ready = useMemo(
-    () => (documents.data?.documents ?? []).filter((doc) => doc.status === 'ready'),
-    [documents.data],
+    () =>
+      (documents.data?.documents ?? []).filter(
+        (doc) => doc.status === 'ready' && (!courseFilter || doc.courseId === courseFilter),
+      ),
+    [documents.data, courseFilter],
   );
 
   const [docId, setDocId] = useState(() => localStorage.getItem('hermes-tutor-doc') ?? '');
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    const requested = params.get('document');
+    if (requested && ready.some((doc) => doc.id === requested)) {
+      setDocId(requested);
+      setParams({}, { replace: true });
+    }
+  }, [params, ready, setParams]);
   const [answer, setAnswer] = useState('');
   const [avatar, setAvatar] = useState<HermesState>('idle');
   const [showIndex, setShowIndex] = useState(false);
@@ -356,8 +376,30 @@ export default function HermesTutor() {
         <SectionHeader
           eyebrow="Hermes"
           title="Tutoría de estudio"
-          description="Hermes te enseña el documento completo, subtema por subtema: primero desde cero, luego con términos jurídicos, después comprueba que entendiste y al final te ayuda a memorizarlo. Todo por escrito."
+          description="Hermes te enseña el documento completo, subtema por subtema: primero desde cero, luego con términos jurídicos, después la aplicación práctica y las preguntas. Todo por escrito."
         />
+        {(courses.data?.courses.length ?? 0) > 0 && (
+          <div className="card mt-4 flex flex-wrap items-end gap-2 p-4">
+            <label className="block min-w-[220px] flex-1">
+              <span className="label">Curso</span>
+              <select
+                className="input"
+                value={courseFilter}
+                onChange={(event) => setCourseFilter(event.target.value)}
+              >
+                <option value="">Todos los cursos</option>
+                {(courses.data?.courses ?? []).map((course) => (
+                  <option key={course.id} value={course.id}>
+                    {course.name} ({course.ready} listo(s))
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Link to="/hermes/cursos" className="btn btn-sm">
+              <FileText size={14} /> Administrar cursos
+            </Link>
+          </div>
+        )}
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           {documents.isLoading && <Skeleton className="h-24 w-full" />}
           {documents.isError && (
@@ -700,10 +742,10 @@ export default function HermesTutor() {
                         <div className="mt-3 flex flex-wrap gap-2">
                           <button
                             className="btn btn-primary btn-sm"
-                            onClick={() => explain.mutate({ sectionId: current.id, step: 'check' })}
+                            onClick={() => explain.mutate({ sectionId: current.id, step: 'practice' })}
                             disabled={busy}
                           >
-                            Comenzar las preguntas <ChevronRight size={13} />
+                            Ver aplicación práctica <ChevronRight size={13} />
                           </button>
                           <button
                             className="btn btn-sm"
@@ -715,6 +757,45 @@ export default function HermesTutor() {
                         </div>
                       )}
                     </div>
+                  )}
+
+                  {current.practice && (current.stage === 'practice' || current.stage === 'check' || current.stage === 'memory') && (
+                    <div className="mt-3 rounded-2xl border border-violet-500/20 bg-violet-500/[.04] p-4">
+                      <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-violet-700/80 dark:text-violet-300/80">
+                        Aplicación práctica
+                      </p>
+                      <p className="mt-1.5 whitespace-pre-wrap text-[13.5px] leading-relaxed text-fg/80">
+                        {current.practice}
+                      </p>
+                      {current.stage === 'practice' && (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => explain.mutate({ sectionId: current.id, step: 'check' })}
+                            disabled={busy}
+                          >
+                            Comenzar las preguntas <ChevronRight size={13} />
+                          </button>
+                          <button
+                            className="btn btn-sm"
+                            onClick={() => explain.mutate({ sectionId: current.id, step: 'legal' })}
+                            disabled={busy}
+                          >
+                            <RotateCcw size={13} /> Repasar lo jurídico
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {current.stage === 'practice' && !current.practice && (
+                    <button
+                      className="btn btn-primary btn-sm mt-3"
+                      onClick={() => explain.mutate({ sectionId: current.id, step: 'practice' })}
+                      disabled={busy}
+                    >
+                      <BookOpen size={13} /> Preparar aplicación práctica
+                    </button>
                   )}
 
                   {current.stage === 'legal' && !current.legal && (

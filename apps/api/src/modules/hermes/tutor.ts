@@ -36,7 +36,7 @@ const LESSON_TIMEOUT_MS = 65_000;
 const GRADE_TIMEOUT_MS = 22_000;
 const RETEACH_TIMEOUT_MS = 40_000;
 
-export type TutorStage = 'simple' | 'legal' | 'check' | 'memory';
+export type TutorStage = 'simple' | 'legal' | 'practice' | 'check' | 'memory';
 export type TutorSectionStatus = 'pending' | 'evaluating' | 'understood' | 'needs_review' | 'skipped';
 export type ExplainStep = TutorStage | 'reinforce' | 'simpler' | 'example';
 
@@ -54,6 +54,7 @@ type SectionRow = {
   check_attempts: number;
   simple_explanation: string | null;
   legal_explanation: string | null;
+  practice_explanation: string | null;
   check_questions_json: string;
   keywords_json: string;
   memory_tip: string | null;
@@ -440,6 +441,7 @@ export function tutorState(userId: string, documentId: string) {
           attempts: current.attempts,
           simple: current.simple_explanation ? cleanTutorText(current.simple_explanation) : null,
           legal: current.legal_explanation ? cleanTutorText(current.legal_explanation) : null,
+          practice: current.practice_explanation ? cleanTutorText(current.practice_explanation) : null,
           question: cleanTutorText(questionAt(current) || '') || null,
           checkIndex: current.check_index,
           checkTotal: questions.length,
@@ -482,6 +484,7 @@ async function materialFor(
     return {
       simple: section.simple_explanation,
       legal: section.legal_explanation,
+      practice: section.practice_explanation ?? '',
       questions: storedQuestions,
       keywords: parseList(section.keywords_json),
       memory: section.memory_tip ?? '',
@@ -508,7 +511,7 @@ async function materialFor(
     // reiniciar «Continuar clase» ni simular un intento del estudiante.
     db.prepare(
       `UPDATE hermes_tutor_sections
-          SET simple_explanation = ?, legal_explanation = ?, check_questions_json = ?,
+          SET simple_explanation = ?, legal_explanation = ?, practice_explanation = ?, check_questions_json = ?,
               keywords_json = ?, memory_tip = ?,
               status = CASE WHEN status = 'pending' THEN 'evaluating' ELSE status END,
               updated_at = datetime('now')
@@ -516,6 +519,7 @@ async function materialFor(
     ).run(
       material.simple,
       material.legal,
+      material.practice,
       JSON.stringify(material.questions),
       JSON.stringify(material.keywords),
       material.memory,
@@ -578,6 +582,7 @@ export async function explainFor(
     () => ({
       simple: section.simple_explanation ?? '',
       legal: section.legal_explanation ?? '',
+      practice: section.practice_explanation ?? '',
       questions: parseList(section.check_questions_json),
       keywords: parseList(section.keywords_json),
       memory: section.memory_tip ?? '',
@@ -588,8 +593,21 @@ export async function explainFor(
   // explicación antigua tampoco menciona al profesor ni numera apartados.
   lesson.simple = cleanTutorText(lesson.simple);
   lesson.legal = cleanTutorText(lesson.legal);
+  lesson.practice = cleanTutorText(lesson.practice);
   lesson.memory = cleanTutorText(lesson.memory);
   lesson.questions = lesson.questions.map((question) => cleanTutorText(question));
+
+  // Las secciones creadas antes de la etapa práctica no tienen ese texto. Se
+  // construye una aplicación práctica con el texto literal, sin inventar nada.
+  if (!lesson.practice) {
+    const source = sourceTextOf(userId, section.id);
+    lesson.practice = cleanTutorText(
+      `Caso práctico: piensa en una situación real relacionada con «${section.title}». ` +
+        `El documento dice: «${quote(source, 500)}». ` +
+        'Identifica el problema jurídico, la regla que lo resuelve y la consecuencia. ' +
+        'Explícalo con tus palabras usando solo lo que dice el texto.',
+    );
+  }
 
   if (step === 'simpler' || step === 'example' || step === 'reinforce') {
     const previous = cleanTutorText(section.simple_explanation || lesson.simple);
@@ -645,6 +663,24 @@ export async function explainFor(
       stage: 'legal' as const,
       section: { id: section.id, title: section.title, page: section.page, position: section.position },
       legal: lesson.legal,
+      fallback: lesson.fallback,
+      state: tutorState(userId, documentId),
+    };
+  }
+
+  if (step === 'practice') {
+    db.prepare(
+      `UPDATE hermes_tutor_sections
+          SET stage = 'practice', status = 'evaluating', practice_explanation = ?, last_explanation = ?,
+              updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`,
+    ).run(lesson.practice, lesson.practice, section.id, userId);
+    addMessage(userId, documentId, section.id, 'assistant', lesson.practice, 'practice');
+    return {
+      done: false as const,
+      stage: 'practice' as const,
+      section: { id: section.id, title: section.title, page: section.page, position: section.position },
+      practice: lesson.practice,
       fallback: lesson.fallback,
       state: tutorState(userId, documentId),
     };

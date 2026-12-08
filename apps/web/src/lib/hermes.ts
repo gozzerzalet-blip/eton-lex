@@ -56,9 +56,20 @@ export type HermesDocument = {
   pages: number | null;
   chars: number;
   chunks: number;
+  courseId: string | null;
+  courseName: string | null;
   createdAt: string;
   status: 'ready' | 'empty';
   format: string;
+};
+
+export type HermesCourse = {
+  id: string;
+  name: string;
+  documents: number;
+  ready: number;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type HermesCitation = {
@@ -315,15 +326,34 @@ export const hermes = {
   voiceStatus: () => api<HermesVoiceStatus>('/hermes/tts/status'),
   voiceSample: () => api<Response>('/hermes/tts/sample', {}, { raw: true }),
 
-  documents: () => api<{ documents: HermesDocument[] }>('/hermes/documents'),
-  upload: (files: File[]) => {
+  courses: () => api<{ courses: HermesCourse[] }>('/hermes/courses'),
+  createCourse: (name: string) =>
+    api<{ course: HermesCourse }>('/hermes/courses', { method: 'POST', body: JSON.stringify({ name }) }),
+  renameCourse: (id: string, name: string) =>
+    api<{ course: HermesCourse }>(`/hermes/courses/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    }),
+  removeCourse: (id: string) => api<{ ok: true }>(`/hermes/courses/${id}`, { method: 'DELETE' }),
+
+  documents: (courseId?: string | null) =>
+    api<{ documents: HermesDocument[] }>(
+      `/hermes/documents${courseId ? `?courseId=${encodeURIComponent(courseId)}` : ''}`,
+    ),
+  upload: (files: File[], courseId?: string | null) => {
     const body = new FormData();
     files.forEach((file) => body.append('files', file));
+    if (courseId) body.append('courseId', courseId);
     return api<{ documents: Array<Partial<HermesDocument> & { note?: string; error?: string }> }>(
       '/hermes/documents',
       { method: 'POST', body },
     );
   },
+  moveDocument: (id: string, courseId: string | null) =>
+    api<{ ok: true; courseId: string | null }>(`/hermes/documents/${id}/course`, {
+      method: 'PATCH',
+      body: JSON.stringify({ courseId }),
+    }),
   preview: (id: string) =>
     api<{
       document: HermesDocument & { ocrNote: string | null };
@@ -468,7 +498,7 @@ export function formatBytes(bytes: number): string {
 export type HermesTutorStatus = 'pending' | 'evaluating' | 'understood' | 'needs_review' | 'skipped';
 
 /** Orden obligatorio de la tutoría: entender → jurídico → comprobar → memorizar. */
-export type HermesTutorStage = 'simple' | 'legal' | 'check' | 'memory';
+export type HermesTutorStage = 'simple' | 'legal' | 'practice' | 'check' | 'memory';
 export type HermesExplainStep = HermesTutorStage | 'reinforce' | 'simpler' | 'example';
 
 export type HermesTutorSection = {
@@ -496,6 +526,7 @@ export type HermesTutorState = {
     attempts: number;
     simple: string | null;
     legal: string | null;
+    practice: string | null;
     question: string | null;
     checkIndex: number;
     checkTotal: number;
@@ -531,6 +562,7 @@ export type HermesTutorExplain =
       section: { id: string; title: string; page: number | null; position: number };
       simple?: string;
       legal?: string;
+      practice?: string;
       question?: string;
       checkIndex?: number;
       checkTotal?: number;

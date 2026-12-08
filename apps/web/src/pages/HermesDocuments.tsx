@@ -17,7 +17,7 @@ export default function HermesDocuments() {
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [replaceId, setReplaceId] = useState<string | null>(null);
 
-  const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: hermes.documents });
+  const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: () => hermes.documents() });
   const preview = useQuery({
     queryKey: ['hermes', 'documents', previewId, 'preview'],
     queryFn: () => hermes.preview(previewId as string),

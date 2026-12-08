@@ -503,10 +503,21 @@ CREATE TABLE IF NOT EXISTS ai_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_aimsg_conv ON ai_messages(conversation_id, created_at);
 
+-- Cursos del estudiante: agrupan documentos por materia sin mezclar archivos.
+CREATE TABLE IF NOT EXISTS ai_courses (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ai_courses_user ON ai_courses(user_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS ai_documents (
   id              TEXT PRIMARY KEY,
   user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   conversation_id TEXT REFERENCES ai_conversations(id) ON DELETE CASCADE,
+  course_id       TEXT REFERENCES ai_courses(id) ON DELETE SET NULL,
   name            TEXT NOT NULL,
   mime            TEXT NOT NULL,
   size            INTEGER NOT NULL,
@@ -808,6 +819,7 @@ CREATE TABLE IF NOT EXISTS hermes_tutor_sections (
   stage            TEXT NOT NULL DEFAULT 'simple',
   simple_explanation TEXT,
   legal_explanation  TEXT,
+  practice_explanation TEXT,
   check_questions_json TEXT NOT NULL DEFAULT '[]',
   check_index      INTEGER NOT NULL DEFAULT 0,
   check_attempts   INTEGER NOT NULL DEFAULT 0,

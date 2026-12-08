@@ -32,7 +32,7 @@ export default function HermesGroups() {
   const codeParam = params.get('code') ?? '';
   const queryClient = useQueryClient();
 
-  const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: hermes.documents });
+  const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: () => hermes.documents() });
   const groups = useQuery({ queryKey: ['hermes', 'groups'], queryFn: hermes.groups });
   const view = useQuery({
     queryKey: ['hermes', 'group', groupId],

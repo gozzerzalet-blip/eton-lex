@@ -607,6 +607,7 @@ export async function answerWithSources(input: {
 export type LessonMaterial = {
   simple: string;
   legal: string;
+  practice: string;
   questions: string[];
   keywords: string[];
   memory: string;
@@ -672,6 +673,7 @@ function cleanLesson(material: LessonMaterial): LessonMaterial {
     ...material,
     simple: cleanTutorText(material.simple),
     legal: cleanTutorText(material.legal),
+    practice: cleanTutorText(material.practice),
     memory: cleanTutorText(material.memory),
     questions: material.questions.map((question) => cleanTutorText(question)),
   };
@@ -701,6 +703,11 @@ function fallbackLesson(input: {
       `En lenguaje jurídico, este apartado sobre «${input.title}» establece: «${literal}». ` +
       'Identifica la definición, su fundamento y las características que el texto menciona. ' +
       'Esa es la formulación que debes conservar y poder explicar con tus propias palabras.',
+    practice:
+      `Aplicación práctica: imagina un caso real relacionado con «${input.title}». ` +
+      `El documento da esta base: «${literal}». ` +
+      'Pregúntate qué problema jurídico aparece, qué regla del texto lo resuelve y qué consecuencia tendría. ' +
+      'Responde con tus palabras; no añadas hechos que el documento no mencione.',
     questions: [
       `Con tus palabras, ¿qué significa «${input.title}» y por qué es importante según el documento?`,
       `¿Qué características o elementos del documento definen «${input.title}»?`,
@@ -735,11 +742,12 @@ export async function buildLesson(input: {
             'Hablas en español latinoamericano natural, como una persona alegre y cercana conversando con calma, no como un asistente automático. ' +
             'No uses muletillas repetidas ni frases de relleno como «¡Muy bien!», «Excelente», «Por supuesto» o «A continuación». ' +
             'Devuelve SOLO un objeto JSON válido, sin texto antes ni después:\n' +
-            '{"simple":"...","legal":"...","questions":["...","..."],"keywords":["..."],"memory":"..."}\n' +
+            '{"simple":"...","legal":"...","practice":"...","questions":["...","..."],"keywords":["..."],"memory":"..."}\n' +
             'Reglas obligatorias:\n' +
             '- simple: 90 a 150 palabras, en este formato exacto con saltos de línea: "Concepto: …", "Qué significa: …", "Ejemplo: …", "Para qué sirve: …". Explica como un profesor particular: qué significa la idea, por qué existe, para qué sirve, cómo se relaciona con lo demás y un ejemplo cotidiano. Frases claras y paso a paso; cero tecnicismos innecesarios. No conviertas la explicación en un resumen telegráfico.\n' +
             '- legal: 90 a 160 palabras, en este formato exacto: "Definición: …", "Fundamento: …", "Características: …", "Ejemplo jurídico: …" (incluye este último solo si el texto lo respalda). Desarrolla el mismo contenido con terminología jurídica y conecta cada término con la explicación sencilla. Cita artículos SOLO si aparecen literalmente en el texto.\n' +
-            '- questions: entre 4 y 6 preguntas que exijan comprender y razonar, una sola idea cada una. Cubre, sin repetir: (1) definición con palabras propias; (2) por qué o para qué; (3) características o elementos; (4) diferencias o relaciones entre conceptos; (5) aplicación a un caso concreto; (6) consecuencias o interpretación. Prohibido preguntar por nombres, ciclos, títulos, páginas, números de apartado o datos administrativos. No pidas copiar el texto literal.\n' +
+            '- practice: 50 a 90 palabras. "Caso práctico: …" con una situación real o hipotética, el problema jurídico y una pregunta para que el estudiante proponga la solución usando solo el texto. Si el documento menciona casaciones o jurisprudencia verificable, incluye su número y el criterio; si no, no inventes ninguno.\n' +
+            '- questions: entre 4 y 6 preguntas que exijan comprender y razonar, una sola idea cada una. Cubre, sin repetir: (1) definición con palabras propias; (2) por qué o para qué; (3) características o elementos; (4) diferencias o relaciones entre conceptos; (5) aplicación a un caso concreto; (6) consecuencias o interpretación. Si el apartado ya trae preguntas o un cuestionario, CONSÉRVALOS todos con su contenido y añade las de razonamiento que falten. Prohibido preguntar por nombres, ciclos, títulos, páginas, números de apartado o datos administrativos. No pidas copiar el texto literal.\n' +
             '- keywords: entre 4 y 8 palabras o frases clave para memorizar.\n' +
             '- memory: 40 a 70 palabras con una definición breve, los elementos que no debe olvidar y una frase modelo para un examen oral o escrito.\n' +
             'Si el texto no contiene información suficiente para alguna parte, escribe una frase honesta que lo diga; no la rellenes con conocimiento externo.',
@@ -759,6 +767,7 @@ export async function buildLesson(input: {
     const data = parseJsonObject(text) as Record<string, unknown> | null;
     const simple = typeof data?.simple === 'string' ? data.simple.trim() : '';
     const legal = typeof data?.legal === 'string' ? data.legal.trim() : '';
+    const practice = typeof data?.practice === 'string' ? data.practice.trim() : '';
     const questions = stringList(data?.questions, 6).filter((q) => q.length > 8);
     const keywords = stringList(data?.keywords, 8);
     const memory = typeof data?.memory === 'string' ? data.memory.trim() : '';
@@ -766,6 +775,7 @@ export async function buildLesson(input: {
     return cleanLesson({
       simple,
       legal,
+      practice: practice || safe.practice,
       questions: questions.length ? questions : safe.questions,
       keywords: keywords.length ? keywords : safe.keywords,
       memory: memory || safe.memory,

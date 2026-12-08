@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  FileText, GraduationCap, Home, LineChart, LogOut, Menu, MessageSquare, Moon, Palette, Settings, Sun, UserRound, Users, UsersRound, X, BookOpen,
+  FileText, FolderOpen, GraduationCap, Home, LineChart, LogOut, Menu, MessageSquare, Moon, Palette, Settings, Sun, UserRound, Users, UsersRound, X, BookOpen,
 } from 'lucide-react';
 import { useAuth } from '../lib/store';
 import { cn } from '../lib/utils';
@@ -9,6 +9,7 @@ import { Avatar } from './ui';
 
 const NAV = [
   { to: '/hermes', label: 'Inicio', icon: Home, end: true },
+  { to: '/hermes/cursos', label: 'Mis cursos', icon: FolderOpen },
   { to: '/hermes/documentos', label: 'Mis documentos', icon: FileText },
   { to: '/hermes/tutoria', label: 'Tutoría de estudio', icon: BookOpen },
   { to: '/hermes/grupos', label: 'Tutoría en grupo', icon: UsersRound },
@@ -24,7 +25,7 @@ const NAV = [
 
 const MOBILE_NAV = [
   { to: '/hermes', label: 'Inicio', icon: Home, end: true },
-  { to: '/hermes/documentos', label: 'Archivos', icon: FileText },
+  { to: '/hermes/cursos', label: 'Cursos', icon: FolderOpen },
   { to: '/hermes/tutoria', label: 'Tutoría', icon: BookOpen },
   { to: '/hermes/hablar', label: 'Conversar', icon: MessageSquare },
   { to: '/hermes/cuestionarios', label: 'Exámenes', icon: GraduationCap },
@@ -34,6 +35,7 @@ const MOBILE_NAV = [
 const TITLES: Record<string, { title: string; subtitle: string }> = {
   '/hermes': { title: 'Inicio', subtitle: 'Tu tutor de estudio' },
   '/hermes/documentos': { title: 'Mis documentos', subtitle: 'Estudiar con archivos' },
+  '/hermes/cursos': { title: 'Mis cursos', subtitle: 'Tus materias y archivos' },
   '/hermes/tutoria': { title: 'Tutoría de estudio', subtitle: 'Aprende todo el documento' },
   '/hermes/grupos': { title: 'Tutoría en grupo', subtitle: 'Hermes pregunta a varios' },
   '/hermes/hablar': { title: 'Conversar con Hermes', subtitle: 'Conversación por texto' },
