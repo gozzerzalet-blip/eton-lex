@@ -57,6 +57,15 @@ const normalizeLetters = (value: string) =>
 
 const shortTerm = (value: string, max = 18) => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
 
+/** Recorta una definición en un límite de frase para que la opción se lea bien. */
+const optionText = (value: string, max = 170) => {
+  const clean = value.replace(/\s+/g, ' ').trim();
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(0, max);
+  const stop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('; '), cut.lastIndexOf(': '));
+  return stop >= 60 ? cut.slice(0, stop + 1) : `${cut.trimEnd()}…`;
+};
+
 const redactTerm = (definition: string, term: string) => {
   const words = term.split(/\s+/).filter((word) => word.length >= 4);
   let out = definition;
@@ -94,11 +103,23 @@ function buildWordSearch(concepts: ConceptCard[], difficulty: GameDifficulty) {
       concept,
       answer: normalizeLetters(concept.term),
     }))
-    .filter((item) => item.answer.length >= minLength && item.answer.length <= maxLength);
+    .filter((item) => item.answer.length >= minLength && item.answer.length <= maxLength)
+    // La respuesta correcta debe nombrar el término en el texto visible de la
+    // opción; así la pregunta del documento tiene una única respuesta clara.
+    .filter((item) => {
+      const position = fold(item.concept.definition).indexOf(fold(item.concept.term));
+      return position >= 0 && position < 140;
+    });
 
   const unique = new Map<string, { concept: ConceptCard; answer: string }>();
+  const seenDefinitions = new Set<string>();
   for (const item of candidates) {
-    if (!unique.has(item.answer)) unique.set(item.answer, item);
+    if (unique.has(item.answer)) continue;
+    // Preguntas distintas: no repetir el mismo concepto con otra palabra.
+    const definitionKey = fold(item.concept.definition).slice(0, 60);
+    if (definitionKey && seenDefinitions.has(definitionKey)) continue;
+    if (definitionKey) seenDefinitions.add(definitionKey);
+    unique.set(item.answer, item);
     if (unique.size >= maxWords) break;
   }
   if (unique.size < 4) {
@@ -165,19 +186,55 @@ function buildWordSearch(concepts: ConceptCard[], difficulty: GameDifficulty) {
 
   const items: SolutionItem[] = placed.map((entry) => {
     const concept = entry.concept;
-    return {
-      kind: 'open',
-      prompt: `Encontraste «${concept.term}». Explica con tus palabras qué significa según el documento.`,
-      options: [],
-      correctIndex: null,
+    const correctOption = optionText(concept.definition);
+    const blocked = new Set([fold(concept.term), fold(correctOption).slice(0, 50)]);
+    const distractors: string[] = [];
+    for (const other of shuffle(concepts.filter((item) => fold(item.term) !== fold(concept.term)))) {
+      const option = optionText(other.definition);
+      const key = fold(option);
+      if (!key || key.length < 40 || blocked.has(key)) continue;
+      if (blocked.has(key.slice(0, 50))) continue;
+      // Un distractor no debe contener el término preguntado: delataría la respuesta.
+      if (key.includes(fold(concept.term))) continue;
+      blocked.add(key);
+      blocked.add(key.slice(0, 50));
+      distractors.push(option);
+      if (distractors.length >= 3) break;
+    }
+
+    const where = concept.page ? `El documento lo ubica en la página ${concept.page} y lo respalda así` : 'El documento lo respalda así';
+    const explanation = `${where}: «${concept.quote}».`;
+    const base = {
       expected: concept.definition,
-      explanation: `El documento lo explica así: «${concept.quote}».`,
+      explanation,
       sourceText: concept.quote,
       page: concept.page,
       section: concept.category,
-      citations: [],
+      citations: [] as HermesCitation[],
       term: concept.term,
       definition: concept.definition,
+    };
+
+    if (distractors.length === 3) {
+      const options = shuffle([correctOption, ...distractors]);
+      const correctIndex = options.findIndex((option) => fold(option) === fold(correctOption));
+      return {
+        ...base,
+        kind: 'multiple' as const,
+        prompt:
+          `Encontraste «${concept.term}». Para demostrar que lo comprendiste, ` +
+          `según el documento, ¿cuál de estas ideas corresponde a «${concept.term}»?`,
+        options,
+        correctIndex,
+      };
+    }
+
+    return {
+      ...base,
+      kind: 'open' as const,
+      prompt: `Encontraste «${concept.term}». Explica con tus palabras qué significa según el documento.`,
+      options: [],
+      correctIndex: null,
     };
   });
 
@@ -191,9 +248,10 @@ function buildWordSearch(concepts: ConceptCard[], difficulty: GameDifficulty) {
         display: entry.display,
         guess: entry.word,
         question: items[index].prompt,
+        options: items[index].options,
         page: entry.concept.page,
       })),
-      note: 'Arrastra o toca la primera y la última letra de cada palabra. Sin tildes.',
+      note: 'Toca la primera y la última letra de cada palabra. Al encontrarla, responderás una pregunta del documento.',
     },
     solution: {
       positions: placed.map((entry) => ({ id: entry.id, cells: entry.cells })),

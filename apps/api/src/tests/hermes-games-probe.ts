@@ -126,7 +126,31 @@ assert.equal(crosswordCheck.progress.completed, false, 'un crucigrama sin resolv
 const wordsearch = await startGame(userId, documentId, 'wordsearch');
 assert.equal(wordsearch.payload.kind, 'wordsearch');
 assert.ok((wordsearch as any).payload.grid.length >= 12);
-assert.ok((wordsearch as any).payload.words.length >= 4);
+const words = (wordsearch as any).payload.words as Array<{
+  id: string;
+  display: string;
+  question: string;
+  options: string[];
+}>;
+assert.ok(words.length >= 4);
+
+// Cada palabra encontrada plantea una pregunta elaborada y anclada al
+// documento, no el texto genérico «explica con tus palabras».
+for (const word of words) {
+  assert.ok(word.question.length > 60, `pregunta elaborada para «${word.display}»`);
+  assert.ok(
+    word.question.replace(/\s+/g, ' ').toLowerCase().includes(word.display.toLowerCase()),
+    `la pregunta menciona «${word.display}»`,
+  );
+  if (word.options.length > 0) {
+    assert.equal(word.options.length, 4, 'cuatro opciones por pregunta');
+    const hits = word.options.filter((option) => option.toLowerCase().includes(word.display.toLowerCase()));
+    assert.equal(hits.length, 1, 'solo la opción correcta nombra el término');
+    const correctIndex = word.options.indexOf(hits[0]);
+    const answer = checkGame(userId, wordsearch.id, { itemId: word.id, index: correctIndex });
+    assert.equal(answer.verdict, 'correct', 'la opción correcta se califica bien');
+  }
+}
 
 // 5. Aislamiento: otra cuenta no puede abrir la partida.
 const otherId = uuid();

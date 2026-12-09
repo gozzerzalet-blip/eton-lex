@@ -284,6 +284,7 @@ function WordSearchGame({ game, onCheck }: { game: HermesGame; onCheck: (input: 
   const [foundCells, setFoundCells] = useState<Set<string>>(new Set());
   const [active, setActive] = useState<HermesGameWord | null>(null);
   const [answer, setAnswer] = useState('');
+  const [choice, setChoice] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [sending, setSending] = useState(false);
 
@@ -316,19 +317,26 @@ function WordSearchGame({ game, onCheck }: { game: HermesGame; onCheck: (input: 
     setFoundCells((prev) => new Set([...prev, ...cells.map(([r, c]) => `${r},${c}`)]));
     setActive(word);
     setAnswer('');
+    setChoice(null);
     setFeedback(null);
   };
 
   const submit = async () => {
-    if (!active || answer.trim().length < 2) return;
+    if (!active) return;
+    const isChoice = (active.options?.length ?? 0) > 0;
+    if (isChoice && choice === null) return;
+    if (!isChoice && answer.trim().length < 2) return;
     setSending(true);
     try {
-      const result = await onCheck({ itemId: active.id, text: answer });
+      const result = isChoice
+        ? await onCheck({ itemId: active.id, index: choice })
+        : await onCheck({ itemId: active.id, text: answer });
       const ok = result.verdict === 'correct' || result.verdict === 'partial';
       setFeedback({ ok, text: result.feedback });
       if (ok) {
         setActive(null);
         setAnswer('');
+        setChoice(null);
       }
     } catch (error) {
       toast.error((error as Error).message);
@@ -376,14 +384,39 @@ function WordSearchGame({ game, onCheck }: { game: HermesGame; onCheck: (input: 
       {active && (
         <div className="mt-4 rounded-xl border border-line/70 bg-fg/[.02] p-3">
           <p className="text-[12.5px] font-medium text-fg/80">{active.question}</p>
-          <textarea
-            className="input mt-2 min-h-[70px] text-[12.5px]"
-            value={answer}
-            onChange={(event) => setAnswer(event.target.value)}
-            placeholder="Responde con tus palabras…"
-          />
+          {(active.options?.length ?? 0) > 0 ? (
+            <div className="mt-2 grid gap-1.5">
+              {active.options!.map((option, index) => (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => setChoice(index)}
+                  className={cn(
+                    'flex items-start gap-2 rounded-lg border px-3 py-2 text-left text-[12px] transition-colors',
+                    choice === index
+                      ? 'border-fg/40 bg-fg/[.06] text-fg'
+                      : 'border-line/70 text-fg/70 hover:bg-fg/[.04]',
+                  )}
+                >
+                  <span className="mt-0.5 font-semibold text-fg/50">{String.fromCharCode(65 + index)}.</span>
+                  <span className="min-w-0 flex-1">{option}</span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <textarea
+              className="input mt-2 min-h-[70px] text-[12.5px]"
+              value={answer}
+              onChange={(event) => setAnswer(event.target.value)}
+              placeholder="Responde con tus palabras…"
+            />
+          )}
           <div className="mt-2 flex items-center gap-2">
-            <button className="btn btn-primary btn-sm" onClick={() => void submit()} disabled={sending || answer.trim().length < 2}>
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={() => void submit()}
+              disabled={sending || ((active.options?.length ?? 0) > 0 ? choice === null : answer.trim().length < 2)}
+            >
               {sending ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />} Responder
             </button>
             <button className="btn btn-ghost btn-sm" onClick={() => setFeedback({ ok: true, text: active.page ? `Está en la página ${active.page}.` : 'Revisa la definición en el documento.' })}>

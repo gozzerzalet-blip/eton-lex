@@ -372,6 +372,7 @@ export type HermesGameWord = {
   display: string;
   guess: string;
   question: string;
+  options?: string[];
   page: number | null;
 };
 

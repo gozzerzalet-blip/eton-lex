@@ -96,6 +96,17 @@ npm run dev
 
 Abre `http://localhost:5173`.
 
+### Desarrollo sin cortar Hermes
+
+```bash
+npm run live        # web compilada + API con recarga automática detrás de una puerta estable
+```
+
+La puerta escucha en `http://localhost:4000` y mantiene las peticiones en espera unos
+segundos mientras la API se reinicia tras cada guardado, así Hermes sigue respondiendo
+mientras se edita. El estado se consulta en `http://localhost:4000/__gateway`.
+Para servir la API compilada: `npm run live:dist` (y `npm run build:watch` si se edita la web).
+
 ### Producción local
 
 ```bash
@@ -199,6 +210,9 @@ peruano, pero también responde consultas generales con el mismo estándar de ve
 | Comando | Qué hace |
 |---|---|
 | `npm run dev` | API + web en modo desarrollo |
+| `npm run live` | API con recarga automática detrás de una puerta estable en `:4000` |
+| `npm run live:dist` | Igual, pero sirviendo la API compilada |
+| `npm run build:watch` | Recompila el frontend al guardar (con `npm run live`) |
 | `npm run build` | Build de producción de web y API |
 | `npm start` | Sirve API y SPA compilado |
 | `npm run db:migrate` | Aplica `schema.sql` (idempotente) |
