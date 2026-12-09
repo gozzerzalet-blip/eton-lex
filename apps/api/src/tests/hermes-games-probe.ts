@@ -152,6 +152,16 @@ for (const word of words) {
   }
 }
 
+// La sopa fácil también debe traer preguntas con opciones, no letras sueltas.
+const easySearch = await startGame(userId, documentId, 'wordsearch', 'facil');
+assert.equal(easySearch.payload.kind, 'wordsearch');
+const easyWords = (easySearch as any).payload.words as Array<{ question: string; options: string[] }>;
+assert.ok(easyWords.length >= 4, 'la sopa fácil tiene al menos cuatro palabras');
+for (const word of easyWords) {
+  assert.ok(word.question.length > 60, 'pregunta elaborada en la sopa fácil');
+  assert.ok([0, 4].includes(word.options.length), 'opciones completas o pregunta abierta de respaldo');
+}
+
 // 5. Aislamiento: otra cuenta no puede abrir la partida.
 const otherId = uuid();
 db.prepare('INSERT INTO users (id, email, password_hash, name) VALUES (?, ?, ?, ?)')

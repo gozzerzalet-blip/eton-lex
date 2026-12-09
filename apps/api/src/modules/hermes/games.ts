@@ -66,6 +66,25 @@ const optionText = (value: string, max = 170) => {
   return stop >= 60 ? cut.slice(0, stop + 1) : `${cut.trimEnd()}…`;
 };
 
+/**
+ * Opción de la pregunta: una idea real del documento que además nombra el
+ * término encontrado. Si el término aparece al final de una frase larga, se
+ * muestra el tramo que lo contiene para que la respuesta correcta sea visible.
+ */
+function optionFor(term: string, definition: string): string | null {
+  const key = fold(term);
+  if (!key) return null;
+  for (const clause of definition.split(/(?<=[.;:])\s+/)) {
+    const folded = fold(clause);
+    if (!folded.includes(key)) continue;
+    if (folded.length <= 170) return clause.replace(/\s+/g, ' ').trim();
+    const at = folded.indexOf(key);
+    const start = Math.max(0, at - 60);
+    return `${start > 0 ? '…' : ''}${clause.slice(start, start + 170).replace(/\s+/g, ' ').trim()}…`;
+  }
+  return null;
+}
+
 const redactTerm = (definition: string, term: string) => {
   const words = term.split(/\s+/).filter((word) => word.length >= 4);
   let out = definition;
@@ -104,12 +123,9 @@ function buildWordSearch(concepts: ConceptCard[], difficulty: GameDifficulty) {
       answer: normalizeLetters(concept.term),
     }))
     .filter((item) => item.answer.length >= minLength && item.answer.length <= maxLength)
-    // La respuesta correcta debe nombrar el término en el texto visible de la
-    // opción; así la pregunta del documento tiene una única respuesta clara.
-    .filter((item) => {
-      const position = fold(item.concept.definition).indexOf(fold(item.concept.term));
-      return position >= 0 && position < 140;
-    });
+    // La definición debe nombrar el término; la opción se construye después
+    // para que la respuesta correcta siempre quede visible.
+    .filter((item) => fold(item.concept.definition).includes(fold(item.concept.term)));
 
   const unique = new Map<string, { concept: ConceptCard; answer: string }>();
   const seenDefinitions = new Set<string>();
@@ -186,8 +202,8 @@ function buildWordSearch(concepts: ConceptCard[], difficulty: GameDifficulty) {
 
   const items: SolutionItem[] = placed.map((entry) => {
     const concept = entry.concept;
-    const correctOption = optionText(concept.definition);
-    const blocked = new Set([fold(concept.term), fold(correctOption).slice(0, 50)]);
+    const correctOption = optionFor(concept.term, concept.definition);
+    const blocked = new Set([fold(concept.term), ...(correctOption ? [fold(correctOption).slice(0, 50)] : [])]);
     const distractors: string[] = [];
     for (const other of shuffle(concepts.filter((item) => fold(item.term) !== fold(concept.term)))) {
       const option = optionText(other.definition);
@@ -215,7 +231,7 @@ function buildWordSearch(concepts: ConceptCard[], difficulty: GameDifficulty) {
       definition: concept.definition,
     };
 
-    if (distractors.length === 3) {
+    if (correctOption && distractors.length === 3) {
       const options = shuffle([correctOption, ...distractors]);
       const correctIndex = options.findIndex((option) => fold(option) === fold(correctOption));
       return {
