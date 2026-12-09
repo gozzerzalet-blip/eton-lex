@@ -46,6 +46,11 @@ export default function HermesChat() {
     queryKey: ['hermes', 'chat', documentId || 'all'],
     queryFn: () => hermes.history(documentId || null),
   });
+  const coverage = useQuery({
+    queryKey: ['hermes', 'coverage', documentId || 'none'],
+    queryFn: () => hermes.coverage(documentId),
+    enabled: mode === 'document' && Boolean(documentId),
+  });
 
   useEffect(() => {
     if (history.data) setMessages(history.data.messages);
@@ -157,6 +162,7 @@ export default function HermesChat() {
     } finally {
       setSending(false);
       setStatus('');
+      if (documentId) void coverage.refetch();
     }
   };
 
@@ -167,7 +173,7 @@ export default function HermesChat() {
       <SectionHeader
         eyebrow="Hermes"
         title="Conversar con Hermes"
-        description="Pregúntale lo que quieras: tus documentos o cualquier tema de estudio. Todo por escrito, con respuestas claras y sin inventar datos."
+        description="Conversamos solo del tema que estudias: Hermes se apoya en tus documentos, recorre todo el contenido y no inventa datos."
       />
 
       <div className="mt-4 grid gap-2 sm:grid-cols-2">
@@ -201,9 +207,9 @@ export default function HermesChat() {
         >
           <Globe2 size={17} className="mt-0.5 shrink-0 text-fg/60" />
           <span className="min-w-0">
-            <span className="block text-[13px] font-semibold text-fg/85">Pregunta libre</span>
+            <span className="block text-[13px] font-semibold text-fg/85">Consulta académica</span>
             <span className="mt-0.5 block text-[11px] leading-relaxed text-fg/45">
-              Cualquier tema: conceptos, tareas, dudas de clase o cultura general.
+              Solo estudio y Derecho: conceptos, tareas y dudas de clase.
             </span>
           </span>
         </button>
@@ -235,16 +241,24 @@ export default function HermesChat() {
               {!documents.isLoading && readyDocs.length === 0 && (
                 <p className="mt-2 flex items-start gap-1.5 text-[12px] text-amber-700 dark:text-amber-300">
                   <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-                  No tienes documentos con texto. Sube uno en «Mis documentos» o usa «Pregunta libre».
+                  No tienes documentos con texto. Sube uno en «Mis documentos» o usa «Consulta académica».
+                </p>
+              )}
+              {coverage.data?.coverage && coverage.data.coverage.total > 0 && (
+                <p className="mt-2 text-[11.5px] text-fg/45">
+                  Tema cubierto: <span className="font-medium text-fg/65">{coverage.data.coverage.asked} de {coverage.data.coverage.total}</span> ideas.
+                  {coverage.data.coverage.remaining > 0
+                    ? ' Hermes te irá preguntando lo que falta.'
+                    : ' Ya recorrimos todo el documento.'}
                 </p>
               )}
             </>
           ) : (
             <div className="rounded-xl border border-line/70 bg-fg/[.02] px-3.5 py-3">
-              <p className="text-[12.5px] font-medium text-fg/75">Pregunta libre</p>
+              <p className="text-[12.5px] font-medium text-fg/75">Consulta académica</p>
               <p className="mt-1 text-[11.5px] leading-relaxed text-fg/45">
-                Hermes responde con conocimiento general y te avisa cuando algo conviene verificarlo. No
-                necesita que elijas un documento.
+                Hermes responde únicamente sobre temas académicos y jurídicos; no hace charla general.
+                Te avisa cuando algo conviene verificarlo.
               </p>
             </div>
           )}
@@ -258,7 +272,7 @@ export default function HermesChat() {
             <div className="flex h-full flex-col items-center justify-center gap-2 py-12 text-center">
               <BookOpen size={22} className="text-fg/25" />
               <p className="text-[13px] text-fg/60">
-                {mode === 'general' ? 'Pregúntame lo que quieras.' : 'Pregúntame algo sobre tu documento.'}
+                {mode === 'general' ? 'Hazme una consulta académica.' : 'Pregúntame algo sobre tu documento.'}
               </p>
               <p className="max-w-md text-[11.5px] text-fg/40">
                 {mode === 'general'
@@ -288,7 +302,7 @@ export default function HermesChat() {
               className="input min-h-[46px] max-h-40 resize-y py-2.5"
               rows={1}
               value={input}
-              placeholder={mode === 'general' ? 'Escribe tu pregunta libre…' : 'Escribe tu pregunta sobre el documento…'}
+              placeholder={mode === 'general' ? 'Escribe tu consulta académica…' : 'Escribe tu pregunta sobre el documento…'}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) {

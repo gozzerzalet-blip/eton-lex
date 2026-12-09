@@ -126,7 +126,7 @@ export default function Hermes() {
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-[13px] font-medium text-fg">Hablar con Hermes</span>
-              <span className="block text-[11px] text-fg/45">Preguntas libres sobre cualquier tema.</span>
+              <span className="block text-[11px] text-fg/45">Consultas académicas sobre el tema que estudias.</span>
             </span>
             <ArrowRight size={14} className="text-fg/25 group-hover:text-fg/50" />
           </Link>

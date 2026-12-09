@@ -799,6 +799,17 @@ CREATE TABLE IF NOT EXISTS hermes_chat_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_hermes_chat_user ON hermes_chat_messages(user_id, created_at DESC);
 
+-- Cobertura del chat: qué ideas del documento ya se preguntaron. Así Hermes
+-- recorre todo el material en vez de quedarse en la primera duda.
+CREATE TABLE IF NOT EXISTS hermes_chat_coverage (
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  document_id TEXT NOT NULL REFERENCES ai_documents(id) ON DELETE CASCADE,
+  item_key    TEXT NOT NULL,
+  term        TEXT NOT NULL,
+  asked_at    TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_id, document_id, item_key)
+);
+
 -- Tutoría guiada: el documento se divide en secciones reales (no en un resumen)
 -- y cada una guarda su estado de comprensión. La cobertura se calcula con estas
 -- filas, así que Hermes no puede declarar terminado un documento a medias.

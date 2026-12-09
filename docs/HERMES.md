@@ -36,6 +36,10 @@ Todas las rutas requieren sesión (`Authorization: Bearer …`).
 - `POST /chat/stream` — la misma respuesta por SSE (`delta`, `done`, `error`)
   para que el estudiante empiece a leer mientras el modelo escribe.
 - `GET /chat/history`, `GET /progress`.
+- `GET /chat/coverage?documentId=…` — cuántas ideas del documento ya se
+  preguntaron y cuál sigue. El chat en modo documento no responde consultas
+  ajenas al tema y, después de cada respuesta, plantea la siguiente idea que
+  falta para recorrer todo el material.
 - `GET /tts/status` — estado real de la voz: `exactVoice` solo es verdadero con
   ElevenLabs; `cloned` indica que la muestra oficial se usa (XTTS o ElevenLabs)
   y `approximate` marca el clon gratuito. Incluye `referenceHash` y
@@ -93,7 +97,9 @@ del mismo `useHermesVoice` y de los mismos ajustes del perfil.
 
 1. La extracción reutiliza `extractDocument`/`chunkDocument`, que conservan
    página y sección cuando el formato lo permite.
-2. Los prompts entregan al modelo únicamente fragmentos del documento.
+2. Los prompts entregan al modelo únicamente fragmentos del documento. En el
+   chat, una consulta que no comparte ninguna palabra con el material ni pide
+   una acción de estudio se reconduce al tema sin llamar al modelo.
 3. Toda pregunta del modelo se valida contra el fragmento citado; si no cita
    texto real, se descarta. La explicación se sustituye por la cita literal si
    no se apoya en el texto.
@@ -101,6 +107,9 @@ del mismo `useHermesVoice` y de los mismos ajustes del perfil.
    literales del documento. Nunca se rellena con contenido inventado.
 5. Los PDF escaneados sin texto se informan como tales: no hay OCR en el
    servidor y no se inventa su contenido.
+6. La cobertura del chat se calcula solo con datos ya guardados (conceptos del
+   análisis y apartados reales), así que preguntar no consume cuota extra del
+   proveedor.
 
 ## Personaje
 

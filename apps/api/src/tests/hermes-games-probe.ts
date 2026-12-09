@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { db, uuid } from '../db/index.js';
 import { repairMojibake, safeFileName } from '../lib/filenames.js';
 import { getAnalysis } from '../modules/hermes/analysis.js';
+import { coverageStatus, takeNextCoverageQuestion } from '../modules/hermes/coverage.js';
 import { checkGame, gameHistory, startGame } from '../modules/hermes/games.js';
 
 // 1. Codificación de nombres.
@@ -90,6 +91,25 @@ assert.equal(first.generatedBy, 'fallback');
 const second = await getAnalysis(userId, documentId);
 assert.equal(second.updatedAt, first.updatedAt, 'el análisis se reutiliza desde la caché');
 assert.equal(second.outline.id, first.outline.id);
+
+// 3b. Cobertura del chat: recorre todas las ideas sin repetir y sin IA.
+const coverage = coverageStatus(userId, documentId);
+assert.ok(coverage.total >= 4, 'el documento tiene ideas por cubrir');
+assert.equal(coverage.asked, 0);
+const seenTerms = new Set<string>();
+for (let index = 0; index < coverage.total; index += 1) {
+  const next = takeNextCoverageQuestion(userId, documentId);
+  assert.ok(next, 'queda una pregunta de cobertura');
+  assert.ok(next!.question.includes(next!.term), 'la pregunta nombra la idea');
+  assert.ok(next!.question.length > 60, 'la pregunta de cobertura está elaborada');
+  assert.ok(!seenTerms.has(next!.term), 'no repite la misma idea');
+  seenTerms.add(next!.term);
+}
+assert.equal(takeNextCoverageQuestion(userId, documentId), null, 'al cubrir todo deja de preguntar');
+const covered = coverageStatus(userId, documentId);
+assert.equal(covered.remaining, 0);
+assert.equal(covered.asked, covered.total);
+
 
 // 4. Juegos: se generan, se guardan y se comprueban sin revelar soluciones.
 const sudoku = await startGame(userId, documentId, 'sudoku');

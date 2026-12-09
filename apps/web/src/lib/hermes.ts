@@ -290,6 +290,14 @@ export type HermesChatMessage = {
   createdAt: string;
 };
 
+/** Cobertura del tema en el chat: ideas del documento ya preguntadas. */
+export type HermesChatCoverage = {
+  total: number;
+  asked: number;
+  remaining: number;
+  next: string | null;
+};
+
 export type HermesProgress = {
   summary: {
     examsTotal: number;
@@ -632,7 +640,12 @@ export const hermes = {
       fallback: boolean;
       noInfo: boolean;
       documentId: string | null;
+      coverage?: HermesChatCoverage | null;
     }>('/hermes/chat', { method: 'POST', body: JSON.stringify(input) }),
+  coverage: (documentId: string) =>
+    api<{ coverage: HermesChatCoverage | null }>(
+      `/hermes/chat/coverage?documentId=${encodeURIComponent(documentId)}`,
+    ),
   history: (documentId?: string | null) =>
     api<{ messages: HermesChatMessage[] }>(
       `/hermes/chat/history${documentId ? `?documentId=${encodeURIComponent(documentId)}` : ''}`,

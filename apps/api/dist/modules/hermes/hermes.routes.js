@@ -14,6 +14,7 @@ import { chunkDocument, extractDocument, safeUnlink, uploader } from '../../lib/
 import { safeFileName } from '../../lib/filenames.js';
 import { chunkToCitation, fold, queryTerms, quote, } from './grounding.js';
 import { answerGeneral, answerWithSources, generateQuestions, gradeOpenAnswer, NO_INFO_ANSWER } from './questions.js';
+import { coverageStatus, isOffTopicQuestion, takeNextCoverageQuestion } from './coverage.js';
 import { coursesRouter } from './courses.routes.js';
 import { tutorRouter } from './tutor.routes.js';
 import { analysisRouter } from './analysis.routes.js';
@@ -783,13 +784,19 @@ function searchChunks(userId, documentId, question, limit = 6) {
     if (rows.length === 0 && terms.length > 0) {
         const clauses = terms.slice(0, 5).map(() => 'LOWER(c.text) LIKE ?').join(' OR ');
         const params = terms.slice(0, 5).map((t) => `%${fold(t)}%`);
-        rows.push(...db
+        const candidates = db
             .prepare(`SELECT c.id, c.chunk_index AS chunkIndex, c.page, c.section, c.char_offset AS charOffset,
-                  c.text, c.label
-           FROM document_chunks c
-           WHERE c.user_id = ? AND (? = '' OR c.document_id = ?) AND (${clauses})
-           LIMIT ?`)
-            .all(userId, documentId ?? '', documentId ?? '', ...params, limit));
+                c.text, c.label
+         FROM document_chunks c
+         WHERE c.user_id = ? AND (? = '' OR c.document_id = ?) AND (${clauses})
+         LIMIT ?`)
+            .all(userId, documentId ?? '', documentId ?? '', ...params, limit * 4);
+        // LIKE busca subcadenas («gano» dentro de «órgano»), así que se confirma
+        // que el término empiece una palabra real antes de usar el fragmento.
+        const matchers = terms
+            .slice(0, 5)
+            .map((t) => new RegExp(`(^|[^\\p{L}\\p{N}])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'u'));
+        rows.push(...candidates.filter((row) => matchers.some((re) => re.test(fold(row.text ?? '')))).slice(0, limit));
     }
     if (rows.length === 0 && summaryIntent) {
         rows.push(...db
@@ -829,6 +836,34 @@ function recentHistory(userId, documentId) {
         .reverse()
         .map((r) => ({ role: r.role, content: r.content }));
 }
+/** Títulos reales del documento, para que el chat no salga del tema. */
+function documentTopic(userId, documentId) {
+    if (!documentId)
+        return '';
+    const rows = db
+        .prepare(`SELECT section, MIN(chunk_index) AS at FROM document_chunks
+        WHERE document_id = ? AND user_id = ? AND TRIM(COALESCE(section, '')) <> ''
+        GROUP BY section ORDER BY at LIMIT 8`)
+        .all(documentId, userId);
+    const seen = new Set();
+    const titles = [];
+    for (const row of rows) {
+        const title = row.section.replace(/\s+/g, ' ').trim();
+        if (title.length < 4 || title.length > 80)
+            continue;
+        const key = fold(title);
+        if (seen.has(key))
+            continue;
+        seen.add(key);
+        titles.push(title);
+    }
+    return titles.join(' · ');
+}
+/** Respuesta fija cuando la consulta no pertenece al documento elegido. */
+function redirectAnswer(documentName) {
+    return (`Esa consulta se sale del tema del documento «${documentName}». ` +
+        'Para no darte datos inventados, solo converso sobre el material que subiste: pregúntame por sus conceptos, sus apartados o cómo estudiarlo.');
+}
 function chatContext(userId, documentId, message) {
     const history = recentHistory(userId, documentId);
     const chunks = searchChunks(userId, documentId, message, 6);
@@ -840,7 +875,7 @@ function chatContext(userId, documentId, message) {
         citation: chunkToCitation(chunk, documentId ?? '', `F${index + 1}`),
         text: chunk.text,
     }));
-    return { history, sources, documentName };
+    return { history, sources, documentName, topic: documentTopic(userId, documentId) };
 }
 function saveChatExchange(userId, documentId, message, response) {
     db.prepare(`INSERT INTO hermes_chat_messages (id, user_id, document_id, role, content, citations_json)
@@ -867,21 +902,30 @@ hermesRouter.post('/chat', asyncHandler(async (req, res) => {
         });
         return;
     }
-    const { history, sources, documentName } = chatContext(userId, documentId, data.message);
-    const response = await answerWithSources({
-        question: data.message,
-        sources,
-        history,
-        documentName,
-        cacheKey: `${userId}:${documentId ?? 'todos'}`,
-    });
+    const { history, sources, documentName, topic } = chatContext(userId, documentId, data.message);
+    const offTopic = Boolean(documentId && isOffTopicQuestion(userId, documentId, data.message));
+    const response = offTopic
+        ? { answer: redirectAnswer(documentName), citations: [], fallback: false }
+        : await answerWithSources({
+            question: data.message,
+            sources,
+            history,
+            documentName,
+            topic,
+            cacheKey: `${userId}:${documentId ?? 'todos'}`,
+        });
+    const noInfo = response.answer === NO_INFO_ANSWER;
+    const coverage = documentId ? takeNextCoverageQuestion(userId, documentId) : null;
+    if (coverage)
+        response.answer = `${response.answer}\n\n${coverage.question}`;
     saveChatExchange(userId, documentId, data.message, response);
     res.json({
         answer: response.answer,
         citations: response.citations,
         fallback: response.fallback,
-        noInfo: response.answer === NO_INFO_ANSWER,
+        noInfo,
         documentId,
+        coverage: documentId ? coverageStatus(userId, documentId) : null,
     });
 }));
 /**
@@ -910,8 +954,9 @@ hermesRouter.post('/chat/stream', asyncHandler(async (req, res) => {
     try {
         const general = data.mode === 'general';
         const context = general
-            ? { history: recentHistory(userId, documentId), sources: [], documentName: '' }
+            ? { history: recentHistory(userId, documentId), sources: [], documentName: '', topic: '' }
             : chatContext(userId, documentId, data.message);
+        const offTopic = !general && Boolean(documentId && isOffTopicQuestion(userId, documentId, data.message));
         const response = general
             ? await answerGeneral({
                 question: data.message,
@@ -923,26 +968,36 @@ hermesRouter.post('/chat/stream', asyncHandler(async (req, res) => {
                     send('delta', { text: delta });
                 },
             })
-            : await answerWithSources({
-                question: data.message,
-                sources: context.sources,
-                history: context.history,
-                documentName: context.documentName,
-                cacheKey: `${userId}:${documentId ?? 'todos'}`,
-                signal: controller.signal,
-                onDelta: (delta) => {
-                    streamed = true;
-                    send('delta', { text: delta });
-                },
-            });
+            : offTopic
+                ? { answer: redirectAnswer(context.documentName), citations: [], fallback: false }
+                : await answerWithSources({
+                    question: data.message,
+                    sources: context.sources,
+                    history: context.history,
+                    documentName: context.documentName,
+                    topic: context.topic,
+                    cacheKey: `${userId}:${documentId ?? 'todos'}`,
+                    signal: controller.signal,
+                    onDelta: (delta) => {
+                        streamed = true;
+                        send('delta', { text: delta });
+                    },
+                });
+        const noInfo = response.answer === NO_INFO_ANSWER;
+        const coverage = !general && documentId ? takeNextCoverageQuestion(userId, documentId) : null;
+        if (coverage)
+            response.answer = `${response.answer}\n\n${coverage.question}`;
         if (!streamed)
             send('delta', { text: response.answer });
+        else if (coverage)
+            send('delta', { text: `\n\n${coverage.question}` });
         saveChatExchange(userId, documentId, data.message, response);
         send('done', {
             citations: response.citations,
             fallback: response.fallback,
-            noInfo: response.answer === NO_INFO_ANSWER,
+            noInfo,
             documentId,
+            coverage: !general && documentId ? coverageStatus(userId, documentId) : null,
         });
     }
     catch (err) {
@@ -951,6 +1006,15 @@ hermesRouter.post('/chat/stream', asyncHandler(async (req, res) => {
     finally {
         res.end();
     }
+}));
+hermesRouter.get('/chat/coverage', asyncHandler(async (req, res) => {
+    const documentId = typeof req.query.documentId === 'string' ? req.query.documentId : '';
+    if (!documentId) {
+        res.json({ coverage: null });
+        return;
+    }
+    ownDocument(req.user.id, documentId);
+    res.json({ coverage: coverageStatus(req.user.id, documentId) });
 }));
 hermesRouter.get('/chat/history', asyncHandler(async (req, res) => {
     const documentId = typeof req.query.documentId === 'string' ? req.query.documentId : null;
