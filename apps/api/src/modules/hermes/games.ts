@@ -14,6 +14,9 @@ import { generateQuestions } from './questions.js';
 export const GAME_TYPES = ['wordsearch', 'sudoku', 'quiz', 'crossword', 'whoami', 'mystery'] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
+export const GAME_DIFFICULTIES = ['facil', 'intermedio', 'dificil'] as const;
+export type GameDifficulty = (typeof GAME_DIFFICULTIES)[number];
+
 type GameRow = {
   id: string;
   user_id: string;
@@ -82,32 +85,38 @@ const DIRECTIONS: Array<[number, number]> = [
   [0, 1], [1, 0], [1, 1], [1, -1], [0, -1], [-1, 0], [-1, -1], [-1, 1],
 ];
 
-function buildWordSearch(concepts: ConceptCard[]) {
+function buildWordSearch(concepts: ConceptCard[], difficulty: GameDifficulty) {
+  const maxWords = difficulty === 'facil' ? 6 : difficulty === 'dificil' ? 9 : 8;
+  const minLength = difficulty === 'dificil' ? 5 : 4;
+  const maxLength = difficulty === 'facil' ? 10 : 14;
   const candidates = concepts
     .map((concept) => ({
       concept,
       answer: normalizeLetters(concept.term),
     }))
-    .filter((item) => item.answer.length >= 4 && item.answer.length <= 14);
+    .filter((item) => item.answer.length >= minLength && item.answer.length <= maxLength);
 
   const unique = new Map<string, { concept: ConceptCard; answer: string }>();
   for (const item of candidates) {
     if (!unique.has(item.answer)) unique.set(item.answer, item);
-    if (unique.size >= 9) break;
+    if (unique.size >= maxWords) break;
   }
   if (unique.size < 4) {
     throw badRequest('El documento no tiene suficientes conceptos claros para una sopa de letras. Prueba con otro archivo.');
   }
 
   const words = [...unique.values()];
-  const size = Math.max(12, Math.min(18, Math.max(...words.map((word) => word.answer.length)) + 5));
+  const padding = difficulty === 'facil' ? 4 : difficulty === 'dificil' ? 6 : 5;
+  const size = Math.max(difficulty === 'facil' ? 11 : 12, Math.min(18, Math.max(...words.map((word) => word.answer.length)) + padding));
   const grid: string[][] = Array.from({ length: size }, () => Array<string>(size).fill(''));
   const placed: Array<{ id: string; word: string; display: string; concept: ConceptCard; cells: Array<[number, number]> }> = [];
+  // En el nivel básico las palabras solo se esconden en horizontal y vertical.
+  const directions = difficulty === 'facil' ? DIRECTIONS.slice(0, 2) : DIRECTIONS;
 
   for (const item of words) {
     let done = false;
     for (let attempt = 0; attempt < 400 && !done; attempt += 1) {
-      const [dr, dc] = randomPick(DIRECTIONS);
+      const [dr, dc] = randomPick(directions);
       const row = crypto.randomInt(size);
       const col = crypto.randomInt(size);
       const endRow = row + dr * (item.answer.length - 1);
@@ -196,7 +205,7 @@ function buildWordSearch(concepts: ConceptCard[]) {
 
 // ── Sudoku de conocimientos ────────────────────────────────────
 
-function buildSudoku(concepts: ConceptCard[]) {
+function buildSudoku(concepts: ConceptCard[], difficulty: GameDifficulty) {
   if (concepts.length < 4) {
     throw badRequest('Se necesitan al menos cuatro conceptos para el sudoku de conocimientos.');
   }
@@ -217,9 +226,10 @@ function buildSudoku(concepts: ConceptCard[]) {
   );
 
   const givens: Array<Array<number | null>> = grid.map((row) => row.map(() => null));
+  const givenCount = difficulty === 'facil' ? 12 : difficulty === 'dificil' ? 7 : 9;
   const cells = shuffle(
     Array.from({ length: 16 }, (_, index) => [Math.floor(index / 4), index % 4] as [number, number]),
-  ).slice(0, 9);
+  ).slice(0, givenCount);
   for (const [r, c] of cells) givens[r][c] = grid[r][c];
 
   return {
@@ -267,18 +277,19 @@ function questionSolution(question: HermesQuestion): SolutionItem {
   };
 }
 
-async function buildQuiz(userId: string, documentId: string) {
+async function buildQuiz(userId: string, documentId: string, difficulty: GameDifficulty) {
   const doc = loadDocument(userId, documentId);
+  const count = difficulty === 'facil' ? 6 : difficulty === 'dificil' ? 10 : 8;
   const generated = await generateQuestions({
     chunks: doc.chunks,
     documentId: doc.id,
     documentName: doc.name,
-    count: 8,
-    difficulty: 'intermedio',
+    count: count + 2,
+    difficulty,
     mode: 'repaso',
     types: ['multiple', 'truefalse', 'definition', 'cloze'],
   });
-  const questions = generated.questions.slice(0, 8);
+  const questions = generated.questions.slice(0, count);
   if (questions.length === 0) {
     throw badRequest('No se pudieron generar preguntas con este documento. Prueba con un archivo con más texto.');
   }
@@ -383,14 +394,15 @@ type Placement = {
   concept: ConceptCard;
 };
 
-function buildCrossword(concepts: ConceptCard[]) {
+function buildCrossword(concepts: ConceptCard[], difficulty: GameDifficulty) {
+  const maxWords = difficulty === 'facil' ? 6 : difficulty === 'dificil' ? 10 : 8;
   const candidates = concepts
     .map((concept) => ({ concept, answer: normalizeLetters(concept.term) }))
     .filter((item) => item.answer.length >= 4 && item.answer.length <= 13);
   const unique = new Map<string, { concept: ConceptCard; answer: string }>();
   for (const item of candidates) {
     if (!unique.has(item.answer)) unique.set(item.answer, item);
-    if (unique.size >= 10) break;
+    if (unique.size >= maxWords) break;
   }
   const words = [...unique.values()].sort((a, b) => b.answer.length - a.answer.length);
   if (words.length < 4) {
@@ -550,7 +562,12 @@ function buildCrossword(concepts: ConceptCard[]) {
 
 // ── Creación y comprobación ────────────────────────────────────
 
-export async function startGame(userId: string, documentId: string, type: GameType) {
+export async function startGame(
+  userId: string,
+  documentId: string,
+  type: GameType,
+  difficulty: GameDifficulty = 'intermedio',
+) {
   const doc = loadDocument(userId, documentId);
   const analysis = await getAnalysis(userId, documentId);
   const concepts = analysis.concepts;
@@ -558,16 +575,16 @@ export async function startGame(userId: string, documentId: string, type: GameTy
   let built: { payload: unknown; solution: unknown; total: number };
   switch (type) {
     case 'wordsearch':
-      built = buildWordSearch(concepts);
+      built = buildWordSearch(concepts, difficulty);
       break;
     case 'sudoku':
-      built = buildSudoku(concepts);
+      built = buildSudoku(concepts, difficulty);
       break;
     case 'quiz':
-      built = await buildQuiz(userId, doc.id);
+      built = await buildQuiz(userId, doc.id, difficulty);
       break;
     case 'crossword':
-      built = buildCrossword(concepts);
+      built = buildCrossword(concepts, difficulty);
       break;
     case 'whoami':
       built = buildWhoAmI(concepts);
@@ -577,6 +594,11 @@ export async function startGame(userId: string, documentId: string, type: GameTy
       break;
     default:
       throw badRequest('Juego no reconocido.');
+  }
+
+  // La dificultad viaja con la partida para que la interfaz pueda mostrarla.
+  if (built.payload && typeof built.payload === 'object') {
+    (built.payload as Record<string, unknown>).difficulty = difficulty;
   }
 
   const id = uuid();

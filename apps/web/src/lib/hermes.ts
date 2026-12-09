@@ -347,6 +347,7 @@ export type HermesAnalysis = {
 };
 
 export type HermesGameType = 'wordsearch' | 'sudoku' | 'quiz' | 'crossword' | 'whoami' | 'mystery';
+export type HermesGameDifficulty = 'facil' | 'intermedio' | 'dificil';
 
 export type HermesGameProgress = {
   answered: number;
@@ -639,10 +640,10 @@ export const hermes = {
     api<{ analysis: HermesAnalysis }>(`/hermes/analysis/${documentId}`),
   refreshAnalysis: (documentId: string) =>
     api<{ analysis: HermesAnalysis }>(`/hermes/analysis/${documentId}/refresh`, { method: 'POST' }),
-  startGame: (documentId: string, type: HermesGameType) =>
+  startGame: (documentId: string, type: HermesGameType, difficulty?: HermesGameDifficulty) =>
     api<{ game: HermesGame }>('/hermes/games', {
       method: 'POST',
-      body: JSON.stringify({ documentId, type }),
+      body: JSON.stringify({ documentId, type, difficulty }),
     }),
   game: (id: string) => api<{ game: HermesGame }>(`/hermes/games/${id}`),
   checkGame: (

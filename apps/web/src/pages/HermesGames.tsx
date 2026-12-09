@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
-  hermes, type HermesGame, type HermesGameCheck, type HermesGameQuestion, type HermesGameType, type HermesGameWord,
+  hermes, type HermesGame, type HermesGameCheck, type HermesGameDifficulty, type HermesGameQuestion, type HermesGameType, type HermesGameWord,
 } from '../lib/hermes';
 import { Badge, SectionHeader, Skeleton } from '../components/ui';
 import { cn } from '../lib/utils';
@@ -21,11 +21,18 @@ const GAMES: Array<{ type: HermesGameType; label: string; description: string; i
   { type: 'mystery', label: 'Casos misteriosos', description: 'Identifica la figura que resuelve el caso.', icon: <Sparkles size={17} /> },
 ];
 
+const DIFFICULTIES: Array<{ value: HermesGameDifficulty; label: string; hint: string }> = [
+  { value: 'facil', label: 'Fácil', hint: 'Menos conceptos y más pistas.' },
+  { value: 'intermedio', label: 'Intermedio', hint: 'Equilibrio entre reto y repaso.' },
+  { value: 'dificil', label: 'Difícil', hint: 'Más conceptos y menos ayuda.' },
+];
+
 export default function HermesGames() {
   const [params] = useSearchParams();
   const [courseId, setCourseId] = useState('');
   const [documentId, setDocumentId] = useState(params.get('document') ?? '');
   const [game, setGame] = useState<HermesGame | null>(null);
+  const [difficulty, setDifficulty] = useState<HermesGameDifficulty>('intermedio');
 
   const courses = useQuery({ queryKey: ['hermes', 'courses'], queryFn: hermes.courses });
   const documents = useQuery({ queryKey: ['hermes', 'documents'], queryFn: () => hermes.documents() });
@@ -46,7 +53,8 @@ export default function HermesGames() {
   }, [documents.data]);
 
   const start = useMutation({
-    mutationFn: (type: HermesGameType) => hermes.startGame(documentId, type),
+    mutationFn: ({ type, level }: { type: HermesGameType; level: HermesGameDifficulty }) =>
+      hermes.startGame(documentId, type, level),
     onSuccess: (data) => {
       setGame(data.game);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -70,7 +78,7 @@ export default function HermesGames() {
           setGame(null);
           void history.refetch();
         }}
-        onReplay={() => start.mutate(game.type)}
+        onReplay={() => start.mutate({ type: game.type, level: difficulty })}
         starting={start.isPending}
       />
     );
@@ -122,6 +130,31 @@ export default function HermesGames() {
         </div>
       </div>
 
+      <div className="mt-3">
+        <p className="text-[12px] font-medium text-fg/60">Dificultad</p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {DIFFICULTIES.map((level) => (
+            <button
+              key={level.value}
+              type="button"
+              onClick={() => setDifficulty(level.value)}
+              title={level.hint}
+              className={cn(
+                'rounded-xl border px-3 py-1.5 text-[12px] transition-colors',
+                difficulty === level.value
+                  ? 'border-fg/30 bg-fg text-bg'
+                  : 'border-line/70 text-fg/60 hover:bg-fg/[.04]',
+              )}
+            >
+              {level.label}
+            </button>
+          ))}
+        </div>
+        <p className="mt-1 text-[11px] text-fg/40">
+          {DIFFICULTIES.find((level) => level.value === difficulty)?.hint}
+        </p>
+      </div>
+
       {documents.isLoading && <Skeleton className="mt-4 h-24 w-full" />}
       {!documents.isLoading && readyDocs.length === 0 && (
         <p className="mt-3 rounded-xl border border-line/70 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-800 dark:text-amber-300">
@@ -140,11 +173,11 @@ export default function HermesGames() {
               key={item.type}
               type="button"
               disabled={!documentId || start.isPending}
-              onClick={() => start.mutate(item.type)}
+              onClick={() => start.mutate({ type: item.type, level: difficulty })}
               className="card group flex items-start gap-3 p-4 text-left transition-colors hover:bg-fg/[.03] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-fg/[.05] text-fg/60">
-                {start.isPending && start.variables === item.type ? <Loader2 size={17} className="animate-spin" /> : item.icon}
+                {start.isPending && start.variables?.type === item.type ? <Loader2 size={17} className="animate-spin" /> : item.icon}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block text-[13px] font-medium text-fg">{item.label}</span>

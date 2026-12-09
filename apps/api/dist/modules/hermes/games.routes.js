@@ -6,6 +6,7 @@ export const gamesRouter = Router();
 const startSchema = z.object({
     documentId: z.string().uuid(),
     type: z.enum(['wordsearch', 'sudoku', 'quiz', 'crossword', 'whoami', 'mystery']),
+    difficulty: z.enum(['facil', 'intermedio', 'dificil']).optional(),
 });
 const checkSchema = z.object({
     itemId: z.string().trim().max(40).optional(),
@@ -21,7 +22,7 @@ gamesRouter.post('/', asyncHandler(async (req, res) => {
     const data = startSchema.parse(req.body ?? {});
     if (!GAME_TYPES.includes(data.type))
         throw badRequest('Juego no reconocido.');
-    const game = await startGame(req.user.id, data.documentId, data.type);
+    const game = await startGame(req.user.id, data.documentId, data.type, (data.difficulty ?? 'intermedio'));
     res.status(201).json({ game });
 }));
 gamesRouter.get('/:id', asyncHandler(async (req, res) => {

@@ -11,6 +11,7 @@ import { fold, gradeWithDocument } from './grounding.js';
 import { getAnalysis, loadDocument } from './analysis.js';
 import { generateQuestions } from './questions.js';
 export const GAME_TYPES = ['wordsearch', 'sudoku', 'quiz', 'crossword', 'whoami', 'mystery'];
+export const GAME_DIFFICULTIES = ['facil', 'intermedio', 'dificil'];
 const normalizeLetters = (value) => value
     .toUpperCase()
     .normalize('NFD')
@@ -40,31 +41,37 @@ function shuffle(items) {
 const DIRECTIONS = [
     [0, 1], [1, 0], [1, 1], [1, -1], [0, -1], [-1, 0], [-1, -1], [-1, 1],
 ];
-function buildWordSearch(concepts) {
+function buildWordSearch(concepts, difficulty) {
+    const maxWords = difficulty === 'facil' ? 6 : difficulty === 'dificil' ? 9 : 8;
+    const minLength = difficulty === 'dificil' ? 5 : 4;
+    const maxLength = difficulty === 'facil' ? 10 : 14;
     const candidates = concepts
         .map((concept) => ({
         concept,
         answer: normalizeLetters(concept.term),
     }))
-        .filter((item) => item.answer.length >= 4 && item.answer.length <= 14);
+        .filter((item) => item.answer.length >= minLength && item.answer.length <= maxLength);
     const unique = new Map();
     for (const item of candidates) {
         if (!unique.has(item.answer))
             unique.set(item.answer, item);
-        if (unique.size >= 9)
+        if (unique.size >= maxWords)
             break;
     }
     if (unique.size < 4) {
         throw badRequest('El documento no tiene suficientes conceptos claros para una sopa de letras. Prueba con otro archivo.');
     }
     const words = [...unique.values()];
-    const size = Math.max(12, Math.min(18, Math.max(...words.map((word) => word.answer.length)) + 5));
+    const padding = difficulty === 'facil' ? 4 : difficulty === 'dificil' ? 6 : 5;
+    const size = Math.max(difficulty === 'facil' ? 11 : 12, Math.min(18, Math.max(...words.map((word) => word.answer.length)) + padding));
     const grid = Array.from({ length: size }, () => Array(size).fill(''));
     const placed = [];
+    // En el nivel básico las palabras solo se esconden en horizontal y vertical.
+    const directions = difficulty === 'facil' ? DIRECTIONS.slice(0, 2) : DIRECTIONS;
     for (const item of words) {
         let done = false;
         for (let attempt = 0; attempt < 400 && !done; attempt += 1) {
-            const [dr, dc] = randomPick(DIRECTIONS);
+            const [dr, dc] = randomPick(directions);
             const row = crypto.randomInt(size);
             const col = crypto.randomInt(size);
             const endRow = row + dr * (item.answer.length - 1);
@@ -148,7 +155,7 @@ function buildWordSearch(concepts) {
     };
 }
 // ── Sudoku de conocimientos ────────────────────────────────────
-function buildSudoku(concepts) {
+function buildSudoku(concepts, difficulty) {
     if (concepts.length < 4) {
         throw badRequest('Se necesitan al menos cuatro conceptos para el sudoku de conocimientos.');
     }
@@ -165,7 +172,8 @@ function buildSudoku(concepts) {
     const labels = shuffle([0, 1, 2, 3]);
     const grid = Array.from({ length: 4 }, (_, r) => Array.from({ length: 4 }, (_, c) => labels[(rowOrder[r] + colOrder[c]) % 4]));
     const givens = grid.map((row) => row.map(() => null));
-    const cells = shuffle(Array.from({ length: 16 }, (_, index) => [Math.floor(index / 4), index % 4])).slice(0, 9);
+    const givenCount = difficulty === 'facil' ? 12 : difficulty === 'dificil' ? 7 : 9;
+    const cells = shuffle(Array.from({ length: 16 }, (_, index) => [Math.floor(index / 4), index % 4])).slice(0, givenCount);
     for (const [r, c] of cells)
         givens[r][c] = grid[r][c];
     return {
@@ -209,18 +217,19 @@ function questionSolution(question) {
         citations: question.citations,
     };
 }
-async function buildQuiz(userId, documentId) {
+async function buildQuiz(userId, documentId, difficulty) {
     const doc = loadDocument(userId, documentId);
+    const count = difficulty === 'facil' ? 6 : difficulty === 'dificil' ? 10 : 8;
     const generated = await generateQuestions({
         chunks: doc.chunks,
         documentId: doc.id,
         documentName: doc.name,
-        count: 8,
-        difficulty: 'intermedio',
+        count: count + 2,
+        difficulty,
         mode: 'repaso',
         types: ['multiple', 'truefalse', 'definition', 'cloze'],
     });
-    const questions = generated.questions.slice(0, 8);
+    const questions = generated.questions.slice(0, count);
     if (questions.length === 0) {
         throw badRequest('No se pudieron generar preguntas con este documento. Prueba con un archivo con más texto.');
     }
@@ -311,7 +320,8 @@ function buildMystery(concepts) {
         total: cases.length,
     };
 }
-function buildCrossword(concepts) {
+function buildCrossword(concepts, difficulty) {
+    const maxWords = difficulty === 'facil' ? 6 : difficulty === 'dificil' ? 10 : 8;
     const candidates = concepts
         .map((concept) => ({ concept, answer: normalizeLetters(concept.term) }))
         .filter((item) => item.answer.length >= 4 && item.answer.length <= 13);
@@ -319,7 +329,7 @@ function buildCrossword(concepts) {
     for (const item of candidates) {
         if (!unique.has(item.answer))
             unique.set(item.answer, item);
-        if (unique.size >= 10)
+        if (unique.size >= maxWords)
             break;
     }
     const words = [...unique.values()].sort((a, b) => b.answer.length - a.answer.length);
@@ -477,23 +487,23 @@ function buildCrossword(concepts) {
     };
 }
 // ── Creación y comprobación ────────────────────────────────────
-export async function startGame(userId, documentId, type) {
+export async function startGame(userId, documentId, type, difficulty = 'intermedio') {
     const doc = loadDocument(userId, documentId);
     const analysis = await getAnalysis(userId, documentId);
     const concepts = analysis.concepts;
     let built;
     switch (type) {
         case 'wordsearch':
-            built = buildWordSearch(concepts);
+            built = buildWordSearch(concepts, difficulty);
             break;
         case 'sudoku':
-            built = buildSudoku(concepts);
+            built = buildSudoku(concepts, difficulty);
             break;
         case 'quiz':
-            built = await buildQuiz(userId, doc.id);
+            built = await buildQuiz(userId, doc.id, difficulty);
             break;
         case 'crossword':
-            built = buildCrossword(concepts);
+            built = buildCrossword(concepts, difficulty);
             break;
         case 'whoami':
             built = buildWhoAmI(concepts);
@@ -503,6 +513,10 @@ export async function startGame(userId, documentId, type) {
             break;
         default:
             throw badRequest('Juego no reconocido.');
+    }
+    // La dificultad viaja con la partida para que la interfaz pueda mostrarla.
+    if (built.payload && typeof built.payload === 'object') {
+        built.payload.difficulty = difficulty;
     }
     const id = uuid();
     db.prepare(`INSERT INTO hermes_games (id, user_id, document_id, type, payload_json, solution_json, total)
