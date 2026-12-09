@@ -18,6 +18,36 @@ const normalizeLetters = (value) => value
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^A-ZÑ]/g, '');
 const shortTerm = (value, max = 18) => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
+/** Recorta una definición en un límite de frase para que la opción se lea bien. */
+const optionText = (value, max = 170) => {
+    const clean = value.replace(/\s+/g, ' ').trim();
+    if (clean.length <= max)
+        return clean;
+    const cut = clean.slice(0, max);
+    const stop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('; '), cut.lastIndexOf(': '));
+    return stop >= 60 ? cut.slice(0, stop + 1) : `${cut.trimEnd()}…`;
+};
+/**
+ * Opción de la pregunta: una idea real del documento que además nombra el
+ * término encontrado. Si el término aparece al final de una frase larga, se
+ * muestra el tramo que lo contiene para que la respuesta correcta sea visible.
+ */
+function optionFor(term, definition) {
+    const key = fold(term);
+    if (!key)
+        return null;
+    for (const clause of definition.split(/(?<=[.;:])\s+/)) {
+        const folded = fold(clause);
+        if (!folded.includes(key))
+            continue;
+        if (folded.length <= 170)
+            return clause.replace(/\s+/g, ' ').trim();
+        const at = folded.indexOf(key);
+        const start = Math.max(0, at - 60);
+        return `${start > 0 ? '…' : ''}${clause.slice(start, start + 170).replace(/\s+/g, ' ').trim()}…`;
+    }
+    return null;
+}
 const redactTerm = (definition, term) => {
     const words = term.split(/\s+/).filter((word) => word.length >= 4);
     let out = definition;
@@ -50,11 +80,22 @@ function buildWordSearch(concepts, difficulty) {
         concept,
         answer: normalizeLetters(concept.term),
     }))
-        .filter((item) => item.answer.length >= minLength && item.answer.length <= maxLength);
+        .filter((item) => item.answer.length >= minLength && item.answer.length <= maxLength)
+        // La definición debe nombrar el término; la opción se construye después
+        // para que la respuesta correcta siempre quede visible.
+        .filter((item) => fold(item.concept.definition).includes(fold(item.concept.term)));
     const unique = new Map();
+    const seenDefinitions = new Set();
     for (const item of candidates) {
-        if (!unique.has(item.answer))
-            unique.set(item.answer, item);
+        if (unique.has(item.answer))
+            continue;
+        // Preguntas distintas: no repetir el mismo concepto con otra palabra.
+        const definitionKey = fold(item.concept.definition).slice(0, 60);
+        if (definitionKey && seenDefinitions.has(definitionKey))
+            continue;
+        if (definitionKey)
+            seenDefinitions.add(definitionKey);
+        unique.set(item.answer, item);
         if (unique.size >= maxWords)
             break;
     }
@@ -118,19 +159,55 @@ function buildWordSearch(concepts, difficulty) {
     }
     const items = placed.map((entry) => {
         const concept = entry.concept;
-        return {
-            kind: 'open',
-            prompt: `Encontraste «${concept.term}». Explica con tus palabras qué significa según el documento.`,
-            options: [],
-            correctIndex: null,
+        const correctOption = optionFor(concept.term, concept.definition);
+        const blocked = new Set([fold(concept.term), ...(correctOption ? [fold(correctOption).slice(0, 50)] : [])]);
+        const distractors = [];
+        for (const other of shuffle(concepts.filter((item) => fold(item.term) !== fold(concept.term)))) {
+            const option = optionText(other.definition);
+            const key = fold(option);
+            if (!key || key.length < 40 || blocked.has(key))
+                continue;
+            if (blocked.has(key.slice(0, 50)))
+                continue;
+            // Un distractor no debe contener el término preguntado: delataría la respuesta.
+            if (key.includes(fold(concept.term)))
+                continue;
+            blocked.add(key);
+            blocked.add(key.slice(0, 50));
+            distractors.push(option);
+            if (distractors.length >= 3)
+                break;
+        }
+        const where = concept.page ? `El documento lo ubica en la página ${concept.page} y lo respalda así` : 'El documento lo respalda así';
+        const explanation = `${where}: «${concept.quote}».`;
+        const base = {
             expected: concept.definition,
-            explanation: `El documento lo explica así: «${concept.quote}».`,
+            explanation,
             sourceText: concept.quote,
             page: concept.page,
             section: concept.category,
             citations: [],
             term: concept.term,
             definition: concept.definition,
+        };
+        if (correctOption && distractors.length === 3) {
+            const options = shuffle([correctOption, ...distractors]);
+            const correctIndex = options.findIndex((option) => fold(option) === fold(correctOption));
+            return {
+                ...base,
+                kind: 'multiple',
+                prompt: `Encontraste «${concept.term}». Para demostrar que lo comprendiste, ` +
+                    `según el documento, ¿cuál de estas ideas corresponde a «${concept.term}»?`,
+                options,
+                correctIndex,
+            };
+        }
+        return {
+            ...base,
+            kind: 'open',
+            prompt: `Encontraste «${concept.term}». Explica con tus palabras qué significa según el documento.`,
+            options: [],
+            correctIndex: null,
         };
     });
     return {
@@ -143,9 +220,10 @@ function buildWordSearch(concepts, difficulty) {
                 display: entry.display,
                 guess: entry.word,
                 question: items[index].prompt,
+                options: items[index].options,
                 page: entry.concept.page,
             })),
-            note: 'Arrastra o toca la primera y la última letra de cada palabra. Sin tildes.',
+            note: 'Toca la primera y la última letra de cada palabra. Al encontrarla, responderás una pregunta del documento.',
         },
         solution: {
             positions: placed.map((entry) => ({ id: entry.id, cells: entry.cells })),

@@ -17,6 +17,89 @@ import { bestQuote, contentTerms, fold, parseJsonObject, quote, splitSentences, 
 import { badRequest, notFound } from '../../lib/http.js';
 const AI_TIMEOUT_MS = 70_000;
 const builds = new Map();
+// Subir esta versión invalida los análisis guardados para que se regeneren con
+// las reglas nuevas. Sin esto, un documento ya analizado seguiría mostrando
+// conceptos defectuosos en los juegos y en el esquema.
+const ANALYSIS_VERSION = 4;
+// Un concepto nunca empieza con un conector, pronombre, determinante o verbo:
+// si empieza así, es un fragmento de oración y no un término del documento.
+const TERM_STOPWORDS = new Set(('el la los las un una unos unas lo le les se su sus mi mis tu tus al del de en con por para sin sobre entre desde hasta ' +
+    'que cual cuales quien quienes cuando donde como porque si no ni pero aunque mientras tambien ademas entonces asi ' +
+    'esto esta este estos estas ese esa esos esas aquel aquella aquello ello ellos ellas nos te me os muy mas menos ' +
+    'todo toda todos todas otro otra otros otras cada algun alguna ningun ninguna mismo misma mismos mismas ' +
+    'primer primer primera primeros primeras segundo segunda tercer tercera ultimo ultima ultimos ultimas ' +
+    'ser son era eran eres fue fueron han ha haber habia tiene tienen tener hace hacen puede pueden debe deben ' +
+    'es estan estaba estaban sido siendo hay hubo sera seran finalmente luego despues antes durante incluso ademas ' +
+    'pese tras').split(/\s+/));
+// Palabras demasiado generales: no describen un concepto jurídico por sí solas.
+const GENERIC_TERMS = new Set(('horas tiempo lugar forma modo caso parte cosa hecho manera ejemplo punto tema finalidad objetivo aspecto ' +
+    'elemento tipo clase nivel grupo momento situacion circunstancia problema pregunta respuesta actividad ' +
+    'sesion curso unidad semana dia mes ano porcentaje cifra datos informacion contenido texto documento ' +
+    'autor profesor alumno estudiante pagina dia dias persona personas').split(/\s+/));
+const LEGAL_HINTS = /(derecho|ley|leyes|codigo|delito|pena|penal|articulo|constitucion|tribunal|corte|juez|juzgado|principio|garantia|accion|proceso|procedimiento|contrato|obligacion|responsabilidad|sancion|recurso|demanda|sentencia|norma|regla|figura|sujeto|bien|patrimonio|familia|asistencia|omision|trata|explotacion|libertad|sexual|indemnizacion|victima|fiscalia|policia|ministerio|congreso|jurisprudencia|doctrina|capacidad|domicilio|nacionalidad|matrimonio|filiacion|sucesion|testamento|propiedad|posesion|usufructo|hipoteca|credito|deudor|acreedor|arrendamiento|mandato|deposito|prescripcion|caducidad|nulidad|anulabilidad|dolo|culpa|negligencia|imprudencia|autor|complice|instigador|tentativa|consumacion|agravante|atenuante|eximente|excusa|medida|cautelar|prision|detencion|multa|reparacion|administrativo|laboral|tributario|internacional|procesal|mercantil)/i;
+// Vocabulario jurídico que sirve de respaldo cuando la IA no está disponible:
+// solo se aceptan los términos que realmente aparecen en el documento.
+const LEGAL_TERMS = [
+    'trata de personas', 'explotación sexual', 'explotación laboral', 'explotación', 'libertad sexual',
+    'indemnización', 'reparación civil', 'ministerio público', 'poder judicial', 'tribunal constitucional',
+    'corte suprema', 'código penal', 'código civil', 'código procesal penal', 'bien jurídico',
+    'principio de legalidad', 'presunción de inocencia', 'debido proceso', 'derechos humanos',
+    'asistencia familiar', 'organización criminal', 'criminalidad organizada', 'trabajo forzoso',
+    'menor de edad', 'sujeto activo', 'sujeto pasivo', 'trata', 'delito', 'delitos', 'pena', 'víctima',
+    'víctimas', 'agresor', 'imputado', 'procesado', 'sentencia', 'fiscalía', 'constitución', 'artículo',
+    'garantía', 'prueba', 'investigación', 'denuncia', 'condena', 'prisión', 'cárcel', 'consentimiento',
+    'adolescente', 'prostitución', 'pornografía', 'esclavitud', 'servidumbre', 'migrante', 'extranjero',
+    'frontera', 'tratante', 'captación', 'traslado', 'acogida', 'recepción', 'libertad', 'sexual',
+    'omisión', 'filiación', 'sucesión', 'patrimonio', 'contrato', 'obligación', 'nulidad', 'dolo', 'culpa',
+].sort((a, b) => b.split(/\s+/).length - a.split(/\s+/).length);
+function appearsInText(doc, term) {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    try {
+        return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}([^\\p{L}\\p{N}]|$)`, 'iu').test(doc.text);
+    }
+    catch {
+        return fold(doc.text).includes(fold(term));
+    }
+}
+/**
+ * Decide si un texto parece un concepto real y no un trozo de oración
+ * («su finalidad», «Ello», «cuan- do sí», «primeras horas»).
+ */
+export function plausibleTerm(term, options = {}) {
+    const clean = compact(term);
+    if (clean.length < 3 || clean.length > 70)
+        return false;
+    if (/[?!¿¡;:,]/.test(clean))
+        return false;
+    if (/\s[-–—]\s|[-–—]\s|\s[-–—]|\.\.|^[^\p{L}]|[^\p{L}]$/u.test(clean))
+        return false;
+    const words = clean.split(/\s+/);
+    if (words.length > 6)
+        return false;
+    if (words.length === 1 && clean.length > 32)
+        return false;
+    const first = fold(words[0]);
+    if (TERM_STOPWORDS.has(first))
+        return false;
+    if (words.length === 1 && (first.length < 4 || GENERIC_TERMS.has(first)))
+        return false;
+    const meaningful = words.filter((word) => !TERM_STOPWORDS.has(fold(word)) && fold(word).length >= 3);
+    if (meaningful.length === 0)
+        return false;
+    if (meaningful.length === 1 && GENERIC_TERMS.has(fold(meaningful[0])))
+        return false;
+    const inHeading = options.doc?.chunks.some((chunk) => chunk.section ? fold(chunk.section).includes(fold(clean)) : false) ?? false;
+    if (options.strict) {
+        const legal = LEGAL_HINTS.test(clean);
+        const capitalizedWords = words.filter((word) => /^[A-ZÁÉÍÓÚÑÜ]/.test(word)).length;
+        const capitalized = capitalizedWords >= Math.ceil(words.length / 2);
+        if (!inHeading && !legal && !capitalized)
+            return false;
+    }
+    if (options.doc && options.requireInText && !appearsInText(options.doc, clean))
+        return false;
+    return true;
+}
 export function loadDocument(userId, documentId) {
     const doc = db
         .prepare('SELECT id, name, pages, extracted FROM ai_documents WHERE id = ? AND user_id = ?')
@@ -47,17 +130,74 @@ export function loadDocument(userId, documentId) {
 function contentHash(doc) {
     return crypto
         .createHash('sha1')
-        .update(`${doc.name}\n${doc.chunks.length}\n${doc.text.slice(0, 200_000)}`)
+        .update(`${ANALYSIS_VERSION}\n${doc.name}\n${doc.chunks.length}\n${doc.text.slice(0, 200_000)}`)
         .digest('hex');
 }
 const compact = (value) => value.replace(/\s+/g, ' ').trim();
 const textFold = (doc) => fold(doc.text).replace(/\s+/g, ' ');
+/** Une palabras cortadas por el salto de línea del PDF: «ac- tos» → «actos». */
+function cleanSentence(value) {
+    return value
+        .replace(/(\p{Ll})-\s+(\p{Ll})/gu, '$1$2')
+        .replace(/^\d+(?:\.\d+)*[.)]?\s+/, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+function looksLikeProse(value) {
+    const text = cleanSentence(value);
+    if (text.length < 45 || text.length > 700)
+        return false;
+    if (!/[.!?]$/.test(text))
+        return false;
+    if (/material de estudio|derecho penal\s*·|sesi[oó]n\s*\d|p[aá]gina\s*\d|·/i.test(text))
+        return false;
+    const start = text.replace(/^[^\p{L}]+/u, '');
+    const firstLetter = start.match(/\p{L}/u)?.[0] ?? '';
+    if (!firstLetter || firstLetter !== firstLetter.toUpperCase())
+        return false;
+    const letters = text.replace(/[^A-Za-zÁÉÍÓÚÑÜáéíóúñü]/g, '');
+    if (!letters)
+        return false;
+    const upper = letters.replace(/[^A-ZÁÉÍÓÚÑÜ]/g, '').length;
+    return upper / letters.length < 0.6;
+}
+/** Divide en oraciones completas (solo . ! ?) para no cortar por «:» o «;». */
+function proseSentences(source) {
+    return source
+        .replace(/(\p{Ll})-\s+(\p{Ll})/gu, '$1$2')
+        .split(/(?<=[.!?])\s+/)
+        .map((sentence) => sentence.replace(/\s+/g, ' ').trim())
+        .filter((sentence) => sentence.length >= 45 && sentence.length <= 400);
+}
+/**
+ * Elige la oración del documento que mejor define un término. Descarta
+ * encabezados, numeración y frases que solo mencionan el término de pasada.
+ */
+function definitionSentence(source, term) {
+    const needle = fold(term);
+    const sentences = proseSentences(source).map(cleanSentence).filter(looksLikeProse);
+    let best = null;
+    for (const sentence of sentences) {
+        const folded = fold(sentence);
+        if (!folded.includes(needle))
+            continue;
+        let score = 0;
+        if (/\b(es|son|consiste|se define|se entiende|implica|comprende|abarca|se refiere|se configura|significa)\b/.test(folded))
+            score += 2;
+        if (folded.indexOf(needle) < 40)
+            score += 1;
+        score += Math.min(2, folded.split(needle).length - 1);
+        if (!best || score > best.score)
+            best = { score, text: sentence };
+    }
+    return best?.text ?? null;
+}
 function literalQuote(doc, candidate, seed) {
     const clean = compact(candidate);
-    if (clean.length >= 12 && clean.length <= 500 && textFold(doc).includes(fold(clean))) {
+    if (clean.length >= 12 && clean.length <= 500 && looksLikeProse(clean) && textFold(doc).includes(fold(clean))) {
         return clean;
     }
-    return bestQuote(doc.text, seed || clean);
+    return definitionSentence(doc.text, seed || clean) ?? bestQuote(doc.text, seed || clean);
 }
 /**
  * Los títulos inventados no pasan: al menos la mitad de sus palabras con
@@ -79,7 +219,9 @@ function conceptFromPair(term, sentence, category, page) {
         return null;
     if (cleanTerm.split(/\s+/).length > 8)
         return null;
-    if (sentence.length < 30)
+    if (!plausibleTerm(cleanTerm))
+        return null;
+    if (sentence.length < 30 || !looksLikeProse(sentence))
         return null;
     return {
         id: '',
@@ -101,6 +243,26 @@ export function extractFallbackConcepts(doc) {
         cards.push(card);
     };
     const definitionPattern = /^([^.!?]{3,80}?)\s+(?:es|son|se define como|se entiende como|consiste en|comprende|implica|abarca)\s+(.{20,300}[.!?])$/i;
+    // 1) Vocabulario jurídico real del documento (la fuente más fiable sin IA).
+    for (const candidate of LEGAL_TERMS) {
+        if (!appearsInText(doc, candidate))
+            continue;
+        const chunk = doc.chunks.find((item) => fold(item.text).includes(fold(candidate)));
+        if (!chunk)
+            continue;
+        const sentence = definitionSentence(chunk.text, candidate);
+        if (!sentence)
+            continue;
+        push({
+            id: '',
+            term: candidate.charAt(0).toUpperCase() + candidate.slice(1),
+            definition: quote(sentence, 320),
+            category: chunk.section ?? 'Conceptos',
+            page: chunk.page,
+            quote: quote(sentence, 360),
+        });
+    }
+    // 2) Definiciones explícitas del tipo «X es ...».
     for (const chunk of doc.chunks) {
         for (const sentence of splitSentences(chunk.text)) {
             const match = sentence.match(definitionPattern);
@@ -115,13 +277,18 @@ export function extractFallbackConcepts(doc) {
         const title = compact(chunk.section ?? '');
         if (title.length < 4 || title.length > 76)
             continue;
+        if (!plausibleTerm(title))
+            continue;
+        const sentence = definitionSentence(chunk.text, title) ?? bestQuote(chunk.text, title);
+        if (!sentence || !looksLikeProse(sentence))
+            continue;
         push({
             id: '',
             term: title,
-            definition: bestQuote(chunk.text, title),
+            definition: sentence,
             category: 'Estructura del documento',
             page: chunk.page,
-            quote: bestQuote(chunk.text, title),
+            quote: sentence,
         });
     }
     // Si aún faltan conceptos, se usan términos frecuentes con su cita literal.
@@ -130,6 +297,8 @@ export function extractFallbackConcepts(doc) {
         for (const chunk of doc.chunks) {
             for (const term of contentTerms(chunk.text)) {
                 if (term.length < 5)
+                    continue;
+                if (!plausibleTerm(term, { doc, requireInText: true, strict: true }))
                     continue;
                 const key = fold(term);
                 const item = freq.get(key);
@@ -142,7 +311,9 @@ export function extractFallbackConcepts(doc) {
         for (const item of [...freq.values()].sort((a, b) => b.count - a.count)) {
             if (cards.length >= 12)
                 break;
-            const sentence = bestQuote(item.chunk.text, item.display);
+            const sentence = definitionSentence(item.chunk.text, item.display) ?? bestQuote(item.chunk.text, item.display);
+            if (!sentence || !looksLikeProse(sentence))
+                continue;
             push({
                 id: '',
                 term: item.display.charAt(0).toUpperCase() + item.display.slice(1),
@@ -192,9 +363,11 @@ function fallbackOutline(doc, concepts) {
 }
 // ── Generación con IA ──────────────────────────────────────────
 function sourceForModel(doc) {
-    const budget = Math.max(1200, Math.min(2600, Math.floor(18_000 / Math.max(doc.chunks.length, 1))));
+    // El proveedor gratuito rechaza prompts de más de 16.000 caracteres, así que
+    // el texto enviado se mantiene holgado por debajo de ese límite.
+    const budget = Math.max(500, Math.min(1400, Math.floor(8000 / Math.max(Math.min(doc.chunks.length, 24), 1))));
     return doc.chunks
-        .slice(0, 30)
+        .slice(0, 24)
         .map((chunk) => {
         const where = [chunk.page ? `página ${chunk.page}` : 'sin página', chunk.section || null]
             .filter(Boolean)
@@ -215,6 +388,8 @@ function normalizeConcepts(raw, doc) {
         const term = compact(String(value.term ?? ''));
         const definition = compact(String(value.definition ?? ''));
         if (term.length < 3 || term.length > 80 || definition.length < 20)
+            continue;
+        if (!plausibleTerm(term, { doc, requireInText: true }))
             continue;
         if (!titleGrounded(doc, term))
             continue;
@@ -312,6 +487,9 @@ async function askAnalysis(doc) {
                 '1. Extrae entre 8 y 20 conceptos importantes que aparezcan realmente en el texto. Para cada uno:',
                 '   term (2 a 6 palabras, tal como aparece), definition (explicación sencilla de 10 a 40 palabras, fiel al texto),',
                 '   category (tema al que pertenece), page (número de página si consta) y quote (fragmento literal de 10 a 50 palabras).',
+                '   El term debe ser un concepto jurídico o una frase nominal completa (por ejemplo «omisión a la asistencia familiar»,',
+                '   «trata de personas», «principio de legalidad»). Nunca uses pronombres («Ello», «Esto»), conectores («si», «cuando»,',
+                '   «por lo general»), fragmentos de oración ni frases cortadas por el salto de línea del PDF.',
                 '2. Construye un esquema jerárquico con el tema principal, sus temas y subtemas reales, en el orden del documento.',
                 '   Cada nodo lleva title, summary, page y children (máximo 3 niveles). No agregues categorías artificiales.',
                 '',
