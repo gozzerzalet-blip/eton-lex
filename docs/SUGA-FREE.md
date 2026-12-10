@@ -192,11 +192,11 @@ Los códigos se guardan solo como hash bcrypt, nunca se muestran en la página n
 respuesta. El remitente debe ser un remitente verificado en Brevo (`SMTP_FROM`). Los destinatarios
 pueden ser cualquier correo.
 
-**Estado real del despliegue actual:** la cuenta Brevo Free ya está creada y el plan Gratis fue
-seleccionado sin tarjeta, pero la clave SMTP todavía no se cargó en Suga. Por eso
-`/api/system/capabilities` sigue reportando `email.configured: false` y los formularios responden
-**503** con un mensaje honesto. Gmail con contraseña de aplicación quedó descartado porque Google
-pidió verificación adicional. No se simula el envío ni se muestran códigos.
+**Estado verificado (9 de diciembre de 2026):** la clave SMTP de Brevo Free ya está cargada como
+secreto en Suga. `/api/system/capabilities` responde `email.configured: true` y los flujos de
+verificación, ingreso por código y recuperación están activos. Si en el futuro se retira
+`SMTP_PASS`, la API vuelve a reportar `false` y los formularios responden **503** con un mensaje
+honesto; nunca se simula un envío ni se muestra el código en pantalla.
 
 Si `SMTP_PASS` no está configurado, `/api/system/capabilities` reporta
 `email.configured: false`, `email.passwordReset: false`, `email.emailVerification: false` y
@@ -214,17 +214,24 @@ propia cuenta desde la página. Cambiar la variable otra vez vuelve a aplicarla 
 Actualizar la página web cuando haya cambios:
 
 ```powershell
-# hacer commit y push a main, luego en Suga: proyecto → Canvas → Deploy
+# flujo recomendado: push a develop; el CI verifica y promueve a main
+git push origin develop
 ```
 
-Suga reconstruye desde el commit de `main`. Las variables sensibles no se reenvían: se conservan
-en el environment.
+Suga tiene **Build on every push** activo por defecto: al recibir el push a `main` reconstruye la
+imagen y reemplaza el contenedor sobre la misma URL. No hay que borrar ni reinstalar nada. El
+workflow espera a que `/api/system/health` devuelva el SHA nuevo (`commit`) antes de darse por
+bueno. Si en el panel de Suga se desactivó esa opción, hay que volver a activarla en
+**Settings → Edit build settings → Build on every push** o pulsar **Deploy** una vez. Las
+variables sensibles no se reenvían: se conservan en el environment.
 
 ## Límites honestos del plan Free
 
 - 1 GB de almacenaje compartido entre base de datos, uploads y backups. Por eso
   `MAX_UPLOAD_MB=10`.
 - 5 Mbit/s de salida: las descargas grandes son lentas.
+- 120 segundos máximo por petición HTTPS. Las descargas, subidas o transmisiones
+  muy largas se cortan; los WebSocket ya abiertos no.
 - El plan Free no incluye dominio propio ni servidor de correo propio. La verificación, el ingreso
   por código y la recuperación dependen de las variables `SMTP_*` cargadas con Brevo Free; sin
   ellas no se activan.

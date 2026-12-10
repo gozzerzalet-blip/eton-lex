@@ -3,9 +3,12 @@
 Este documento describe cómo pasar de la ejecución local (`http://localhost:4000`) a una
 dirección oficial con HTTPS, y qué decide el responsable antes de contratar nada.
 
-> Estado actual: la plataforma funciona en local y está lista para desplegarse. **No se ha
-> comprado ningún dominio ni contratado ningún servicio.** Todo lo que sigue son opciones y
-> requisitos; la elección final corresponde a la creadora del proyecto.
+> **Estado actual (9 de diciembre de 2026):** ETON LEX ya está publicado las 24 horas en
+> Suga Free, con HTTPS, volumen persistente y despliegue automático desde `main`:
+> <https://a7yp4cd07ujg-production-zay69hs2.us-central1.suga.run>. El estado real, los
+> límites y las comprobaciones están en [`PERMANENT-URL.md`](PERMANENT-URL.md) y
+> [`SUGA-FREE.md`](SUGA-FREE.md). Este documento queda como guía para un futuro VPS con
+> dominio propio; no describe el despliegue activo.
 >
 > Implementación lista para producción (17/11/2026): `Dockerfile`, `docker-compose.yml`,
 > `deploy/Caddyfile` (HTTPS automático), `.env.production.example`, respaldos con `npm run backup`

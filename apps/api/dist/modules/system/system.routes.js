@@ -17,6 +17,7 @@ systemRouter.get('/health', (_req, res) => {
         ok: dbOk,
         service: 'eton-lex-api',
         version: '0.1.0',
+        commit: process.env.COMMIT_SHA || 'unknown',
         time: new Date().toISOString(),
         database: dbOk ? 'ok' : 'error',
     });

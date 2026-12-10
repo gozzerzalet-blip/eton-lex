@@ -27,6 +27,12 @@ RUN addgroup -S eton \
  && mkdir -p /data /data/backups /home/eton \
  && chown -R eton:eton /data /home/eton /app
 
+# Suga pasa el SHA del commit como build arg. Se guarda en la imagen para que
+# /api/system/health pueda demostrar qué versión está realmente en producción.
+# Se declara al final para no invalidar las capas caras del build.
+ARG SUGA_GIT_COMMIT_SHA=unknown
+ENV COMMIT_SHA=$SUGA_GIT_COMMIT_SHA
+
 USER eton
 EXPOSE 4000
 

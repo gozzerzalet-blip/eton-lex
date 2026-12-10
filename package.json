@@ -24,6 +24,7 @@
     "db:seed:prod": "node apps/api/dist/db/seed.js",
     "backup": "node apps/api/dist/scripts/backup.js",
     "deploy:check": "node scripts/deploy-check.mjs",
+    "verify:live": "node scripts/verify-live.mjs",
     "ingest": "npm --workspace apps/api run ingest",
     "test": "npm --workspace apps/api run test",
     "e2e": "npm --workspace apps/api run e2e",

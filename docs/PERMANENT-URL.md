@@ -25,6 +25,50 @@ Evidencia observada:
 - `/api/system/capabilities` refleja la configuración activa del servicio en la
   misma URL.
 
+## Estado verificado (9 de diciembre de 2026)
+
+Comprobación realizada contra la URL pública, sin usar el servidor local:
+
+- `GET /api/system/health` → `200`, `ok: true`, `database: "ok"`, servicio
+  `eton-lex-api`.
+- El HTML público sirve el mismo asset con hash que el build de `main`
+  (`/assets/index-CxYgD9Eu.js`) y el Service Worker responde `eton-lex-v30`.
+- `sw.js`, `manifest.webmanifest` y `boot.js` responden con
+  `Cache-Control: no-store` y `CDN-Cache-Control: no-store`; Cloudflare los
+  marca `BYPASS`, así que una versión nueva no queda atrapada en el edge.
+- El HTML servido no contiene `localhost`, `127.0.0.1` ni túneles. La respuesta
+  llega por Cloudflare y la ejecuta Suga, no este equipo.
+- `email.configured: true` y los flujos de código por correo están activos.
+- El volumen persistente `/data` conserva base SQLite, uploads y respaldos entre
+  despliegues.
+
+### Cómo se demuestra que una actualización llegó
+
+Suga pasa el SHA del commit al build como `SUGA_GIT_COMMIT_SHA`. El `Dockerfile`
+lo guarda en `COMMIT_SHA` y `/api/system/health` lo devuelve como `commit`.
+Después de promover a `main`, GitHub Actions ejecuta
+`node scripts/verify-live.mjs`: espera hasta 25 minutos a que el contenedor nuevo
+responda con **ese mismo SHA**, el frontend esperado y el health en `ok`. Si Suga
+no publica, el workflow falla en vez de dar la actualización por hecha.
+
+## Límites reales del plan gratuito
+
+Suga Free no pide tarjeta y no cobra mientras el servicio se mantenga dentro de
+su cupo. No tiene un límite diario de peticiones, pero sí estos topes:
+
+| Recurso | Free |
+|---|---|
+| CPU / memoria | 0.1 vCPU / 256 MiB, 1 réplica |
+| Almacenamiento | 1 GB (base + uploads + respaldos) |
+| Salida | 5 Mbit/s por réplica |
+| Tiempo máximo por petición HTTPS | 120 s (los WebSocket abiertos no se cortan) |
+| Dominios propios | 0 |
+| Retención de logs | 1 día |
+
+Con volumen montado, Suga detiene el contenedor anterior antes de arrancar el
+nuevo: cada publicación tiene una interrupción breve (segundos), no un despliegue
+sin caída. Para conservar SQLite se usa **una sola réplica**.
+
 ## Cómo se publicarán las futuras modificaciones
 
 El flujo quedó centralizado en `.github/workflows/publicar.yml`:
@@ -68,14 +112,14 @@ flujo recomendado es `develop → CI → main`.
 
 ## Caché y PWA
 
-- Vite genera JS y CSS con hash de contenido (`index-D3SJ0-xx.js`,
-  `index-ceP4-9cu.css`). Esos archivos pueden cachearse porque su nombre cambia
+- Vite genera JS y CSS con hash de contenido (`index-<hash>.js`,
+  `index-<hash>.css`). Esos archivos pueden cachearse porque su nombre cambia
   cuando cambia el contenido.
 - El `index.html` se sirve con `Cache-Control: no-cache` y se reescribe en cada
   respuesta con el canonical correcto.
 - `sw.js` y `manifest.webmanifest` se sirven con `no-cache`.
-- El Service Worker usa cachés versionadas (`eton-lex-v10-shell`,
-  `eton-lex-v10-runtime`), navigation **network-first**, assets con hash
+- El Service Worker usa cachés versionadas (`eton-lex-v30-shell`,
+  `eton-lex-v30-runtime`), navigation **network-first**, assets con hash
   **cache-first**, y borra las cachés de versiones anteriores al activarse.
 - La app envía `SKIP_WAITING` cuando detecta un worker nuevo, para activarlo sin
   obligar a la persona a borrar datos del navegador.

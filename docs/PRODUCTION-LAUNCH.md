@@ -2,8 +2,14 @@
 
 Este documento es la guía de ejecución. La infraestructura ya está implementada en el
 repositorio: `Dockerfile`, `docker-compose.yml`, `deploy/Caddyfile`, `.env.production.example`,
-`npm run backup` y `npm run deploy:check`. **No hay dominio, hosting ni tiendas contratados:** eso
-requiere cuentas y pago a nombre de la creadora. No se inventa ningún despliegue.
+`npm run backup` y `npm run deploy:check`.
+
+> **Estado actual (9 de diciembre de 2026):** el servicio ya está desplegado y verificado en
+> Suga Free, sin costo y sin tarjeta:
+> <https://a7yp4cd07ujg-production-zay69hs2.us-central1.suga.run>. No hay dominio propio
+> (`etonlex.com`) porque el plan Free no incluye dominios. Esta guía sirve para dar el salto a
+> un VPS/plan pago con dominio propio; el estado del despliegue activo está en
+> [`PERMANENT-URL.md`](PERMANENT-URL.md).
 
 ## 1. Dominio
 

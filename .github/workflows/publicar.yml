@@ -16,7 +16,7 @@ concurrency:
 jobs:
   verificar-y-publicar:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Obtener develop
         uses: actions/checkout@v4
@@ -58,3 +58,11 @@ jobs:
           git checkout main
           git merge --ff-only origin/develop
           git push origin main
+
+      # Suga reconstruye la imagen al recibir el push a main. Este paso espera a
+      # que el contenedor nuevo esté sirviendo y comprueba el commit real en
+      # /api/system/health, no solo que el sitio responda.
+      - name: Verificar que Suga publicó este commit
+        env:
+          PUBLIC_WEB_URL: https://a7yp4cd07ujg-production-zay69hs2.us-central1.suga.run
+        run: node scripts/verify-live.mjs --timeout-minutes 25
