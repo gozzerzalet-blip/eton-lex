@@ -11,7 +11,7 @@
  * Al cambiar VERSION se invalidan las cachés antiguas en la activación.
  */
 
-const VERSION = 'eton-lex-v30';
+const VERSION = 'eton-lex-v31';
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const CACHE_PREFIX = 'eton-lex-';
@@ -137,17 +137,25 @@ self.addEventListener('message', (event) => {
 });
 
 async function networkFirstNavigation(request) {
+  const cache = await caches.open(RUNTIME_CACHE);
   try {
     const response = await fetchWithTimeout(request, 4500);
     if (response.ok) {
-      const cache = await caches.open(RUNTIME_CACHE);
-      cache.put('/', response.clone());
+      // Se guarda por ruta: /hermes y /login no comparten el mismo HTML.
+      cache.put(request, response.clone());
       return response;
     }
-    // 4xx/5xx de un proxy o del servidor: mejor el shell cacheado que una página de error.
-    return (await caches.match('/', { ignoreSearch: true })) || response;
+    // 4xx/5xx de un proxy o del servidor (por ejemplo, mientras Suga reinicia):
+    // mejor la última copia de esa misma ruta que una página de error.
+    return (
+      (await caches.match(request, { ignoreSearch: true })) ||
+      (await caches.match('/', { ignoreSearch: true })) ||
+      response
+    );
   } catch {
-    const cached = await caches.match('/', { ignoreSearch: true });
+    const cached =
+      (await caches.match(request, { ignoreSearch: true })) ||
+      (await caches.match('/', { ignoreSearch: true }));
     if (cached) return cached;
     return new Response(OFFLINE_HTML, {
       status: 200,

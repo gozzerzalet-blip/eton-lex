@@ -19,6 +19,26 @@ cuentas y base de datos con ETON LEX por la arquitectura actual; no comparte su
 armazón, su navegación ni su identidad visual. Un dominio o servicio de hosting
 totalmente separado requeriría otro plan/host y separar usuarios y datos.
 
+## Cobertura, velocidad y actualizaciones
+
+- **Cobertura del documento**: los exámenes reparten las fuentes por todo el
+  archivo (hasta 12 apartados, incluido el final) y exigen definiciones,
+  diferencias, relación causa-efecto, aplicación y consecuencias. La tutoría pide
+  entre 5 y 8 preguntas por apartado y conserva las que ya trae el documento.
+- **Sin límites de salida truncados**: las preguntas usan un presupuesto de
+  tokens proporcional a la cantidad pedida (`500 + 190 × preguntas`), separado
+  del límite del chat normal. Si el modelo devuelve menos, se completa con
+  preguntas literales de los apartados que faltaban; nunca se inventa contenido.
+- **Respuesta más rápida**: al abrir la tutoría se prepara el material del
+  apartado actual en segundo plano. «Más simple» y «otro ejemplo» se guardan en
+  caché para que el segundo toque sea instantáneo. El chat muestra la burbuja de
+  Hermes antes de recibir la primera palabra y ofrece acciones rápidas (ideas
+  principales, diferencias, preguntas, ejemplo, resumen y lo que falta).
+- **Cambios sin romper la app**: el Service Worker usa caché versionada y
+  navegación por ruta; el cliente busca actualizaciones cada minuto, al volver a
+  la pestaña y al recuperar la conexión. Durante el reinicio breve de Suga, las
+  lecturas `GET` se reintentan solas; las escrituras no se duplican.
+
 ## Rutas de la aplicación
 
 | Ruta | Contenido |

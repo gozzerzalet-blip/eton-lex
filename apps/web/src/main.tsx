@@ -49,6 +49,18 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
             }
           });
         });
+
+        // Cada publicación tiene un service worker nuevo. Se busca al volver a
+        // la pestaña, al recuperar la conexión y cada minuto, para que el
+        // estudiante reciba la versión publicada sin quedarse con archivos
+        // viejos si dejó la aplicación abierta mucho tiempo.
+        const checkForUpdate = () => {
+          if (document.visibilityState !== 'visible') return;
+          registration.update().catch(() => undefined);
+        };
+        window.setInterval(checkForUpdate, 60_000);
+        document.addEventListener('visibilitychange', checkForUpdate);
+        window.addEventListener('online', checkForUpdate);
       })
       .catch(() => {
         /* el registro del service worker es opcional: la app funciona sin él */

@@ -69,15 +69,26 @@ async function askModel(
   messages: ChatMessage[],
   signal?: AbortSignal,
   onDelta?: (delta: string) => void,
+  maxTokens?: number,
 ): Promise<string> {
-  const timeout = AbortSignal.timeout(75_000);
+  const timeout = AbortSignal.timeout(90_000);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   let text = '';
-  for await (const delta of streamChat(messages, combined)) {
+  for await (const delta of streamChat(messages, combined, undefined, maxTokens)) {
     text += delta;
     onDelta?.(delta);
   }
   return text;
+}
+
+/**
+ * Presupuesto de salida para las preguntas. Antes todo compartía el límite
+ * general (900 tokens): un examen de 8 preguntas con explicación se truncaba
+ * a mitad del JSON y acababa usando el respaldo literal. Con este cálculo cada
+ * lote cabe completo, sin subir el límite del chat normal.
+ */
+function questionBudget(count: number): number {
+  return Math.max(config.ai.maxTokens, Math.min(4_000, 500 + count * 190));
 }
 
 function sourceBlock(chunks: HermesChunk[], documentName: string): string {
@@ -137,7 +148,10 @@ export async function generateQuestions(input: {
     };
   }
 
-  const selected = input.chunks.slice(0, Math.min(10, Math.max(4, input.count)));
+  // Se conservan todas las fuentes seleccionadas (hasta 12), no solo las
+  // primeras: así el examen puede recorrer el documento completo. Si hay más
+  // fuentes que preguntas, el modelo debe repartirlas y no quedarse en el inicio.
+  const selected = input.chunks.slice(0, Math.min(12, Math.max(4, input.chunks.length)));
   const prompt = [
     'FUENTES REALES DEL ESTUDIANTE (única base permitida):',
     sourceBlock(selected, input.documentName),
@@ -145,6 +159,12 @@ export async function generateQuestions(input: {
     `TAREA: crea ${input.count} preguntas de examen sobre el contenido anterior.`,
     `Dificultad: ${input.difficulty}. Modo de estudio: ${input.mode}.`,
     `Tipos permitidos: ${kinds.map((k) => `${k} (${KIND_LABEL[k]})`).join(', ')}.`,
+    '',
+    'COBERTURA OBLIGATORIA:',
+    `- Hay ${selected.length} fuentes [S1]…[S${selected.length}]. Recórrelas TODAS antes de terminar.`,
+    '- No hagas dos preguntas de la misma fuente si todavía hay fuentes sin usar.',
+    '- Si el documento compara o enumera conceptos, incluye al menos una pregunta de diferencias, una de relación causa-efecto y una de aplicación a un caso.',
+    '- Cada pregunta debe exigir comprender: no copies una frase entera ni preguntes datos administrativos (páginas, títulos, nombres de cursos).',
     '',
     'REGLAS OBLIGATORIAS:',
     '1. Cada pregunta debe responderse únicamente con la información de una fuente [S#].',
@@ -156,9 +176,10 @@ export async function generateQuestions(input: {
     '7. No repitas preguntas ni uses la misma frase dos veces.',
     '8. "source" es el número de la fuente [S#] (1, 2, 3…).',
     '9. Varía el enfoque: definición, causa o finalidad, características, diferencias, relación entre conceptos, aplicación a un caso y consecuencias.',
+    '10. "explanation" debe ser breve (una sola frase) para que el JSON quepa completo.',
     ...(input.avoid && input.avoid.length > 0
       ? [
-          '10. PROHIBIDO repetir o parafrasear estas preguntas que ya se trabajaron en clase:',
+          '11. PROHIBIDO repetir o parafrasear estas preguntas que ya se trabajaron en clase:',
           ...input.avoid.slice(0, 40).map((question) => `- ${question}`),
           'Formula preguntas nuevas sobre los mismos temas, desde otro ángulo.',
         ]
@@ -182,11 +203,14 @@ export async function generateQuestions(input: {
         { role: 'user', content: prompt },
       ],
       input.signal,
+      undefined,
+      questionBudget(input.count),
     );
 
     const parsed = parseJsonArray(raw);
     const valid: HermesQuestion[] = [];
     const used = new Set<string>();
+    const usedSources = new Set<number>();
     for (const item of parsed) {
       const index = Number(item?.source) - 1;
       const chunk = selected[index];
@@ -197,17 +221,48 @@ export async function generateQuestions(input: {
       if (used.has(key)) continue;
       if (input.avoid?.some((existing) => similarQuestion(question.prompt, existing))) continue;
       used.add(key);
+      usedSources.add(index);
       valid.push(question);
       if (valid.length >= input.count) break;
     }
 
-    if (valid.length >= Math.min(3, input.count)) {
+    if (valid.length > 0) {
+      // Si el modelo no alcanzó el total o dejó fuentes sin tocar, se completa
+      // con preguntas literales de esos apartados. Nunca se inventa contenido:
+      // se usan frases reales del documento para que la cobertura no quede a
+      // medias cuando el proveedor responde menos de lo pedido.
+      let questions = valid.slice(0, input.count);
+      const unused = selected.filter((_, index) => !usedSources.has(index));
+      if (questions.length < input.count) {
+        const needed = input.count - questions.length;
+        const extra = buildExtractiveQuestions({
+          chunks: unused.length > 0 ? unused : selected,
+          documentId: input.documentId,
+          documentName: input.documentName,
+          count: needed,
+          difficulty: input.difficulty,
+          requestedKinds: kinds,
+        });
+        const prompts = new Set(questions.map((question) => question.prompt.toLowerCase()));
+        for (const question of extra) {
+          if (questions.length >= input.count) break;
+          if (prompts.has(question.prompt.toLowerCase())) continue;
+          prompts.add(question.prompt.toLowerCase());
+          questions.push(question);
+        }
+      }
+
+      const filled = questions.length > valid.length;
+      const uncovered = selected.length - usedSources.size;
       return {
-        questions: valid.slice(0, input.count),
+        questions,
         generatedBy: 'ai',
-        note: valid.length < input.count
-          ? `La IA generó ${valid.length} preguntas verificables; no se añadieron preguntas inventadas hasta completar ${input.count}.`
-          : null,
+        note:
+          questions.length < input.count
+            ? `La IA generó ${valid.length} preguntas verificables; no se añadieron preguntas inventadas hasta completar ${input.count}.`
+            : filled
+              ? `La IA generó ${valid.length} preguntas y se completó la cobertura con ${questions.length - valid.length} preguntas literales${uncovered > 0 ? ` de ${uncovered} apartado(s) que faltaban` : ''}.`
+              : null,
       };
     }
 
@@ -881,13 +936,13 @@ export async function buildLesson(input: {
             'Devuelve SOLO un objeto JSON válido, sin texto antes ni después:\n' +
             '{"simple":"...","legal":"...","practice":"...","questions":["...","..."],"keywords":["..."],"memory":"..."}\n' +
             'Reglas obligatorias:\n' +
-            '- simple: 90 a 150 palabras, en este formato exacto con saltos de línea: "Concepto: …", "Qué significa: …", "Ejemplo: …", "Para qué sirve: …". Explica como un profesor particular: qué significa la idea, por qué existe, para qué sirve, cómo se relaciona con lo demás y un ejemplo cotidiano. Frases claras y paso a paso; cero tecnicismos innecesarios. No conviertas la explicación en un resumen telegráfico.\n' +
-            '- legal: 90 a 160 palabras, en este formato exacto: "Definición: …", "Fundamento: …", "Características: …", "Ejemplo jurídico: …" (incluye este último solo si el texto lo respalda). Desarrolla el mismo contenido con terminología jurídica y conecta cada término con la explicación sencilla. Cita artículos SOLO si aparecen literalmente en el texto.\n' +
-            '- practice: 50 a 90 palabras. "Caso práctico: …" con una situación real o hipotética, el problema jurídico y una pregunta para que el estudiante proponga la solución usando solo el texto. Si el documento menciona casaciones o jurisprudencia verificable, incluye su número y el criterio; si no, no inventes ninguno.\n' +
-            '- questions: entre 4 y 6 preguntas que exijan comprender y razonar, una sola idea cada una. Cubre, sin repetir: (1) definición con palabras propias; (2) por qué o para qué; (3) características o elementos; (4) diferencias o relaciones entre conceptos; (5) aplicación a un caso concreto; (6) consecuencias o interpretación. Si el apartado ya trae preguntas o un cuestionario, CONSÉRVALOS todos con su contenido y añade las de razonamiento que falten. Prohibido preguntar por nombres, ciclos, títulos, páginas, números de apartado o datos administrativos. No pidas copiar el texto literal.\n' +
-            '- keywords: entre 4 y 8 palabras o frases clave para memorizar.\n' +
-            '- memory: 40 a 70 palabras con una definición breve, los elementos que no debe olvidar y una frase modelo para un examen oral o escrito.\n' +
-            'Si el texto no contiene información suficiente para alguna parte, escribe una frase honesta que lo diga; no la rellenes con conocimiento externo.',
+            '- simple: 55 a 85 palabras, en este formato exacto con saltos de línea: "Concepto: …", "Qué significa: …", "Ejemplo: …", "Para qué sirve: …". Explica como un profesor particular: qué significa la idea, por qué existe y un ejemplo cotidiano. Frases cortas y claras; cero tecnicismos innecesarios.\n' +
+            '- legal: 55 a 90 palabras, en este formato exacto: "Definición: …", "Fundamento: …", "Características: …", "Ejemplo jurídico: …" (incluye este último solo si el texto lo respalda). Conecta cada término con la explicación sencilla. Cita artículos SOLO si aparecen literalmente en el texto.\n' +
+            '- practice: 35 a 55 palabras. "Caso práctico: …" con una situación real o hipotética, el problema jurídico y una pregunta para que el estudiante proponga la solución usando solo el texto. Si el documento menciona casaciones o jurisprudencia verificable, incluye su número y el criterio; si no, no inventes ninguno.\n' +
+            '- questions: entre 5 y 8 preguntas que exijan comprender y razonar, una sola idea cada una. Cubre, sin repetir: (1) definición con palabras propias; (2) por qué o para qué; (3) características o elementos; (4) diferencias o relaciones entre conceptos; (5) aplicación a un caso concreto; (6) consecuencias o interpretación; (7) contraste con otro concepto del mismo texto. Si el apartado ya trae preguntas o un cuestionario, CONSÉRVALOS todos con su contenido y añade las de razonamiento que falten. Prohibido preguntar por nombres, ciclos, títulos, páginas, números de apartado o datos administrativos. No pidas copiar el texto literal.\n' +
+            '- keywords: entre 4 a 8 palabras o frases clave para memorizar.\n' +
+            '- memory: 35 a 55 palabras con una definición breve, los elementos que no debe olvidar y una frase modelo para un examen oral o escrito.\n' +
+            'Si el texto no contiene información suficiente para alguna parte, escribe una frase honesta que lo diga; no la rellenes con conocimiento externo. Sé breve: la prioridad es que el JSON quepa completo y llegue rápido.',
         },
         {
           role: 'user',
@@ -899,13 +954,15 @@ export async function buildLesson(input: {
         },
       ],
       input.signal,
+      undefined,
+      Math.max(config.ai.maxTokens, 1_600),
     );
 
     const data = parseJsonObject(text) as Record<string, unknown> | null;
     const simple = typeof data?.simple === 'string' ? data.simple.trim() : '';
     const legal = typeof data?.legal === 'string' ? data.legal.trim() : '';
     const practice = typeof data?.practice === 'string' ? data.practice.trim() : '';
-    const questions = stringList(data?.questions, 6).filter((q) => q.length > 8);
+    const questions = stringList(data?.questions, 8).filter((q) => q.length > 8);
     const keywords = stringList(data?.keywords, 8);
     const memory = typeof data?.memory === 'string' ? data.memory.trim() : '';
     if (!simple || !legal) throw new Error('material incompleto');
@@ -982,6 +1039,8 @@ export async function simplifyLessonExplanation(input: {
         },
       ],
       input.signal,
+      undefined,
+      Math.max(config.ai.maxTokens, 700),
     );
     const clean = cleanTutorText(explanation.replace(/```[a-z]*/gi, '').replace(/```/g, '').trim());
     if (!clean) throw new Error('explicación vacía');

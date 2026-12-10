@@ -305,6 +305,15 @@ export function tutorState(userId, documentId) {
           ORDER BY created_at DESC, rowid DESC
           LIMIT 60`)
         .all(documentId, userId).reverse();
+    // Preparar la clase mientras el estudiante lee la pantalla: si el material
+    // aún no existe, se empieza a generar en segundo plano. Al pulsar «Comenzar
+    // clase» la petición ya está en marcha (o terminada) y la espera se reduce.
+    if (current &&
+        (!current.simple_explanation ||
+            !current.legal_explanation ||
+            parseList(current.check_questions_json).length === 0)) {
+        void materialFor(userId, doc, current).catch(() => undefined);
+    }
     return {
         document: { id: doc.id, name: doc.name, pages: doc.pages },
         sections: sections.map((s) => ({
@@ -359,6 +368,25 @@ export function tutorState(userId, documentId) {
  * fila para que la clase se reanude sin repetir la llamada al modelo.
  */
 const materialBuilds = new Map();
+/**
+ * «Más simple» y «otro ejemplo» se repiten mucho. La respuesta ya generada se
+ * guarda en memoria para que el segundo toque sea instantáneo y no dependa del
+ * proveedor de IA. La clave incluye el texto anterior: si la explicación cambia,
+ * se genera una variante nueva.
+ */
+const reteachCache = new Map();
+const RETEACH_CACHE_LIMIT = 160;
+function reteachKey(sectionId, reason, previous) {
+    return `${sectionId}:${reason}:${previous.length}:${previous.slice(0, 80)}`;
+}
+function rememberReteach(key, explanation) {
+    if (reteachCache.size >= RETEACH_CACHE_LIMIT) {
+        const oldest = reteachCache.keys().next().value;
+        if (oldest)
+            reteachCache.delete(oldest);
+    }
+    reteachCache.set(key, explanation);
+}
 async function materialFor(userId, doc, section, signal) {
     const storedQuestions = parseList(section.check_questions_json);
     if (section.simple_explanation && section.legal_explanation && storedQuestions.length > 0) {
@@ -463,19 +491,25 @@ export async function explainFor(userId, documentId, options = {}) {
     }
     if (step === 'simpler' || step === 'example' || step === 'reinforce') {
         const previous = cleanTutorText(section.simple_explanation || lesson.simple);
-        const result = await timed(RETEACH_TIMEOUT_MS, (signal) => simplifyLessonExplanation({
-            title: section.title,
-            text: sourceTextOf(userId, section.id),
-            documentName: doc.name,
-            page: section.page,
-            previous,
-            reason: step,
-            signal,
-        }), () => ({
-            explanation: cleanTutorText(`${previous}\n\nVolvamos al texto exacto para no confundirnos: «${quote(sourceTextOf(userId, section.id), 500)}».`),
-            fallback: true,
-        }));
+        const key = reteachKey(section.id, step, previous);
+        const cached = reteachCache.get(key);
+        const result = cached
+            ? { explanation: cached, fallback: false }
+            : await timed(RETEACH_TIMEOUT_MS, (signal) => simplifyLessonExplanation({
+                title: section.title,
+                text: sourceTextOf(userId, section.id),
+                documentName: doc.name,
+                page: section.page,
+                previous,
+                reason: step,
+                signal,
+            }), () => ({
+                explanation: cleanTutorText(`${previous}\n\nVolvamos al texto exacto para no confundirnos: «${quote(sourceTextOf(userId, section.id), 500)}».`),
+                fallback: true,
+            }));
         result.explanation = cleanTutorText(result.explanation);
+        if (!cached && !result.fallback)
+            rememberReteach(key, result.explanation);
         db.prepare(`UPDATE hermes_tutor_sections
           SET stage = 'simple', simple_explanation = ?, last_explanation = ?,
               status = 'evaluating', check_attempts = check_attempts + 1,

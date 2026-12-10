@@ -42,7 +42,7 @@ Comprobación realizada contra la URL pública, sin usar el servidor local:
 - `GET /api/system/health` → `200`, `ok: true`, `database: "ok"`, servicio
   `eton-lex-api`.
 - El HTML público sirve el mismo asset con hash que el build de `main`
-  (`/assets/index-CxYgD9Eu.js`) y el Service Worker responde `eton-lex-v30`.
+  (`/assets/index-Do0J56xD.js`) y el Service Worker responde `eton-lex-v31`.
 - `sw.js`, `manifest.webmanifest` y `boot.js` responden con
   `Cache-Control: no-store` y `CDN-Cache-Control: no-store`; Cloudflare los
   marca `BYPASS`, así que una versión nueva no queda atrapada en el edge.
@@ -128,11 +128,16 @@ flujo recomendado es `develop → CI → main`.
 - El `index.html` se sirve con `Cache-Control: no-cache` y se reescribe en cada
   respuesta con el canonical correcto.
 - `sw.js` y `manifest.webmanifest` se sirven con `no-cache`.
-- El Service Worker usa cachés versionadas (`eton-lex-v30-shell`,
-  `eton-lex-v30-runtime`), navigation **network-first**, assets con hash
-  **cache-first**, y borra las cachés de versiones anteriores al activarse.
+- El Service Worker usa cachés versionadas (`eton-lex-v31-shell`,
+  `eton-lex-v31-runtime`), navigation **network-first**, assets con hash
+  **cache-first**, y borra las cachés de versiones anteriores al activarse. La
+  navegación se guarda por ruta, así `/hermes` no reutiliza el HTML de `/login`.
 - La app envía `SKIP_WAITING` cuando detecta un worker nuevo, para activarlo sin
   obligar a la persona a borrar datos del navegador.
+- El cliente revisa si hay una versión nueva cada minuto, al volver a la pestaña
+  y al recuperar la conexión. Si el contenedor de Suga está reiniciando, las
+  lecturas (`GET`) se reintentan solas para que un despliegue no rompa la
+  pantalla; las escrituras no se repiten para no duplicar acciones.
 
 ## Datos de usuarios
 

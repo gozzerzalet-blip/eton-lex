@@ -70,7 +70,35 @@ export async function api<T = unknown>(path: string, init: RequestInit = {}, opt
     return fetch(`/api${path}`, { credentials: 'include', ...init, headers });
   };
 
-  let res = await run();
+  const method = (init.method ?? 'GET').toUpperCase();
+  const canRetryTransient = method === 'GET' && !opts.noRetry;
+
+  // Durante una publicación, Suga reinicia el contenedor unos segundos. Las
+  // lecturas (GET) se reintentan solas para que un cambio de versión no rompa
+  // la pantalla; las escrituras no se repiten para no duplicar acciones.
+  let res!: Response;
+  let transientAttempt = 0;
+  for (;;) {
+    try {
+      res = await run();
+    } catch (err) {
+      if (!canRetryTransient || transientAttempt >= 2) throw err;
+      transientAttempt += 1;
+      await new Promise((resolve) => setTimeout(resolve, 500 * transientAttempt));
+      continue;
+    }
+    if (
+      canRetryTransient &&
+      transientAttempt < 2 &&
+      (res.status === 502 || res.status === 503 || res.status === 504)
+    ) {
+      transientAttempt += 1;
+      await new Promise((resolve) => setTimeout(resolve, 500 * transientAttempt));
+      continue;
+    }
+    break;
+  }
+
   if (res.status === 401 && !opts.noRetry) {
     const ok = await refresh();
     if (ok) res = await run();

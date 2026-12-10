@@ -108,12 +108,12 @@ function assertConfigured() {
         throw new ApiError(503, 'AI_MODEL_MISSING', 'Falta AI_MODEL en la configuración del servidor.');
     }
 }
-export async function* streamChat(messages, signal, onUsage) {
+export async function* streamChat(messages, signal, onUsage, maxTokens) {
     assertConfigured();
     const main = primary();
     let emitted = false;
     try {
-        for await (const delta of streamChatWith(main, messages, signal, onUsage)) {
+        for await (const delta of streamChatWith(main, messages, signal, onUsage, maxTokens)) {
             emitted = true;
             yield delta;
         }
@@ -124,21 +124,21 @@ export async function* streamChat(messages, signal, onUsage) {
         if (emitted || signal?.aborted || !config.ai.fallback.configured)
             throw err;
         console.warn(`[ai] proveedor ${main.provider} falló (${err.message}); se usa el respaldo ${config.ai.fallback.provider}.`);
-        for await (const delta of streamChatWith(fallback(), messages, signal, onUsage))
+        for await (const delta of streamChatWith(fallback(), messages, signal, onUsage, maxTokens))
             yield delta;
     }
 }
 /** Transmite usando un destino concreto (lo usa el router por capacidad). */
-export async function* streamChatWith(t, messages, signal, onUsage) {
+export async function* streamChatWith(t, messages, signal, onUsage, maxTokens) {
     if (t.provider === 'anthropic') {
-        yield* streamAnthropic(t, messages, signal, onUsage);
+        yield* streamAnthropic(t, messages, signal, onUsage, maxTokens);
         return;
     }
     if (t.provider === 'google') {
-        yield* streamGoogle(t, messages, signal, onUsage);
+        yield* streamGoogle(t, messages, signal, onUsage, maxTokens);
         return;
     }
-    yield* streamOpenAI(t, messages, signal, onUsage);
+    yield* streamOpenAI(t, messages, signal, onUsage, maxTokens);
 }
 /** Paso de razonamiento: acumula la salida sin emitirla al usuario todavía. */
 export async function completeChat(t, messages, signal) {
@@ -149,12 +149,12 @@ export async function completeChat(t, messages, signal) {
     }
     return { text, usage };
 }
-async function* streamOpenAI(t, messages, signal, onUsage) {
+async function* streamOpenAI(t, messages, signal, onUsage, maxTokens) {
     const body = {
         model: t.model,
         stream: true,
         temperature: config.ai.temperature,
-        max_tokens: config.ai.maxTokens,
+        max_tokens: maxTokens ?? config.ai.maxTokens,
         messages: messages.map((m) => ({
             role: m.role,
             content: typeof m.content === 'string'
@@ -190,12 +190,12 @@ async function* streamOpenAI(t, messages, signal, onUsage) {
         }
     }
 }
-async function* streamAnthropic(t, messages, signal, onUsage) {
+async function* streamAnthropic(t, messages, signal, onUsage, maxTokens) {
     const system = messages.filter((m) => m.role === 'system').map((m) => textOf(m.content)).join('\n\n');
     const rest = messages.filter((m) => m.role !== 'system');
     const body = {
         model: t.model,
-        max_tokens: config.ai.maxTokens,
+        max_tokens: maxTokens ?? config.ai.maxTokens,
         temperature: config.ai.temperature,
         system,
         stream: true,
@@ -234,7 +234,7 @@ async function* streamAnthropic(t, messages, signal, onUsage) {
         }
     }
 }
-async function* streamGoogle(t, messages, signal, onUsage) {
+async function* streamGoogle(t, messages, signal, onUsage, maxTokens) {
     const system = messages.filter((m) => m.role === 'system').map((m) => textOf(m.content)).join('\n\n');
     const contents = messages
         .filter((m) => m.role !== 'system')
@@ -253,7 +253,7 @@ async function* streamGoogle(t, messages, signal, onUsage) {
         body: JSON.stringify({
             contents,
             systemInstruction: { parts: [{ text: system }] },
-            generationConfig: { temperature: config.ai.temperature, maxOutputTokens: config.ai.maxTokens },
+            generationConfig: { temperature: config.ai.temperature, maxOutputTokens: maxTokens ?? config.ai.maxTokens },
         }),
         signal: withTimeout(signal, t.provider),
     });

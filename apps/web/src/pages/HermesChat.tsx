@@ -12,6 +12,33 @@ import { Badge, SectionHeader, Skeleton } from '../components/ui';
 import { useDictation } from '../lib/useDictation';
 import { cn } from '../lib/utils';
 
+const QUICK_ACTIONS = [
+  {
+    label: 'Ideas principales',
+    prompt: 'Explícame las ideas principales del tema con palabras sencillas y dime cómo se relacionan.',
+  },
+  {
+    label: 'Diferencias',
+    prompt: 'Explícame las diferencias y semejanzas entre los conceptos más importantes del documento.',
+  },
+  {
+    label: 'Hazme preguntas',
+    prompt: 'Hazme preguntas una por una para comprobar si entendí todo el tema: definiciones, diferencias, aplicación y consecuencias.',
+  },
+  {
+    label: 'Ejemplo práctico',
+    prompt: 'Dame un ejemplo práctico y explícame cómo se aplica lo que dice el documento.',
+  },
+  {
+    label: 'Resumen para estudiar',
+    prompt: 'Hazme un resumen breve para estudiar, con las ideas que no debo olvidar.',
+  },
+  {
+    label: 'Lo que falta',
+    prompt: 'Dime qué aspectos del tema todavía no hemos repasado y pregúntame sobre el siguiente.',
+  },
+];
+
 const STATE_LABEL: Record<HermesState, string> = {
   idle: 'En espera',
   listening: 'Atento',
@@ -62,8 +89,8 @@ export default function HermesChat() {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, sending]);
 
-  const send = async () => {
-    const text = input.trim();
+  const send = async (override?: string) => {
+    const text = (override ?? input).trim();
     if (!text || sending) return;
     const userMessage: HermesChatMessage = {
       id: `local-${Date.now()}`,
@@ -79,6 +106,18 @@ export default function HermesChat() {
     setAvatarState('thinking');
     const assistantId = `local-a-${Date.now()}`;
     let answer = '';
+    // La burbuja aparece al instante: el estudiante ve que Hermes ya está
+    // trabajando mientras llega la primera palabra del servidor.
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: assistantId,
+        role: 'assistant',
+        content: '',
+        citations: [],
+        createdAt: new Date().toISOString(),
+      },
+    ]);
     try {
       const response = await api<Response>(
         '/hermes/chat/stream',
@@ -89,16 +128,6 @@ export default function HermesChat() {
         { raw: true },
       );
       if (!response.body) throw new Error('El servidor no devolvió la respuesta.');
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: assistantId,
-          role: 'assistant',
-          content: '',
-          citations: [],
-          createdAt: new Date().toISOString(),
-        },
-      ]);
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -296,6 +325,20 @@ export default function HermesChat() {
         </div>
 
         <div className="border-t border-line/70 p-3 sm:p-4">
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {QUICK_ACTIONS.map((action) => (
+              <button
+                key={action.label}
+                type="button"
+                onClick={() => void send(action.prompt)}
+                disabled={sending}
+                className="chip text-[11px]"
+                title={action.prompt}
+              >
+                {action.label}
+              </button>
+            ))}
+          </div>
           <div className="flex items-end gap-2">
             <textarea
               ref={inputRef}

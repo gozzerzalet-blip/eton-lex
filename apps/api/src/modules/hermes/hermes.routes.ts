@@ -107,13 +107,18 @@ function selectChunks(chunks: HermesChunk[], section: string, scope: string, cou
       throw badRequest('No hay fragmentos en la sección indicada. Revisa el nombre de la sección o evalúa todo el documento.');
     }
   }
-  if (pool.length <= 10) return pool;
+  const MAX_SOURCES = 12;
+  if (pool.length <= MAX_SOURCES) return pool;
 
-  // Cobertura de todo el documento: se toman fragmentos distribuidos.
+  // Cobertura de todo el documento: se toman fragmentos repartidos de forma
+  // uniforme, incluyendo el primero y el último. Antes se avanzaba con un paso
+  // fijo y los apartados finales podían quedar fuera del examen.
   if (scope === 'all') {
     const chosen: HermesChunk[] = [];
-    const step = Math.max(1, Math.floor(pool.length / 10));
-    for (let i = 0; i < pool.length && chosen.length < 10; i += step) chosen.push(pool[i]);
+    const step = (pool.length - 1) / (MAX_SOURCES - 1);
+    for (let index = 0; index < MAX_SOURCES; index += 1) {
+      chosen.push(pool[Math.round(index * step)]);
+    }
     return chosen;
   }
 
@@ -122,7 +127,7 @@ function selectChunks(chunks: HermesChunk[], section: string, scope: string, cou
     const j = Math.floor(Math.random() * (i + 1));
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
-  return copy.slice(0, Math.max(6, Math.min(10, count + 2)));
+  return copy.slice(0, Math.max(6, Math.min(MAX_SOURCES, count + 2)));
 }
 
 function rowToQuestion(row: any): HermesQuestion {
