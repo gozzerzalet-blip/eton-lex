@@ -17,10 +17,21 @@ try {
     headers: { 'x-forwarded-host': 'etonlex.com' },
     redirect: 'manual',
   });
+  const hermes = await fetch(`http://127.0.0.1:${port}/hermes`, {
+    headers: { 'x-forwarded-host': 'etonlex.com' },
+    redirect: 'manual',
+  });
+  const hermesHtml = await hermes.text();
+  const grab = (pattern: RegExp) => (hermesHtml.match(pattern) || [])[1] ?? '';
   console.log(JSON.stringify({
     oldStatus: oldLink.status,
     oldLocation: oldLink.headers.get('location'),
     canonicalStatus: canonical.status,
+    hermesStatus: hermes.status,
+    hermesTitle: grab(/<title>([^<]+)<\/title>/),
+    hermesManifest: grab(/rel="manifest" href="([^"]+)"/),
+    hermesRobots: grab(/name="robots" content="([^"]+)"/),
+    hermesCanonical: grab(/rel="canonical" href="([^"]+)"/),
   }));
 } finally {
   await new Promise<void>((resolve) => server.close(() => resolve()));

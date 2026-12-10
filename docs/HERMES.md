@@ -6,6 +6,19 @@ manifiesto. No comparte el encabezado ni el pie de ETON LEX. Trabaja **solo con
 los documentos que sube el estudiante**: no usa conocimiento externo, no inventa
 páginas y no rellena preguntas cuando el archivo no tiene texto legible.
 
+## Enlaces públicos
+
+| Aplicación | Enlace |
+| --- | --- |
+| **Hermes** (independiente) | https://a7yp4cd07ujg-production-zay69hs2.us-central1.suga.run/hermes |
+| ETON LEX | https://a7yp4cd07ujg-production-zay69hs2.us-central1.suga.run/ |
+
+Hermes tiene su propio HTML inicial, canonical, iconos, manifest
+(`/hermes.webmanifest`) y datos estructurados. Comparte dominio, backend de
+cuentas y base de datos con ETON LEX por la arquitectura actual; no comparte su
+armazón, su navegación ni su identidad visual. Un dominio o servicio de hosting
+totalmente separado requeriría otro plan/host y separar usuarios y datos.
+
 ## Rutas de la aplicación
 
 | Ruta | Contenido |

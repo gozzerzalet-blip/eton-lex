@@ -40,4 +40,10 @@ test('un enlace anterior redirige al canonical conservando ruta y parámetros', 
   assert.equal(out.oldStatus, 308);
   assert.equal(out.oldLocation, 'https://etonlex.com/registro?invitado=ana&fuente=antigua');
   assert.equal(out.canonicalStatus, 200);
+  // Hermes es una aplicación independiente: su HTML inicial no es ETON LEX.
+  assert.equal(out.hermesStatus, 200);
+  assert.match(out.hermesTitle, /^Hermes/);
+  assert.equal(out.hermesManifest, '/hermes.webmanifest');
+  assert.equal(out.hermesRobots, 'noindex,nofollow');
+  assert.equal(out.hermesCanonical, 'https://etonlex.com/hermes');
 });

@@ -191,17 +191,69 @@ export function createApp() {
         // Rutas públicas indexables. El resto de la app requiere sesión y se
         // excluye explícitamente de los buscadores.
         const publicPaths = ['/login', '/registro', '/acerca', '/privacidad', '/terminos'];
+        const HERMES_TITLE = 'Hermes — Tu tutor de estudio';
+        const HERMES_DESCRIPTION = 'Hermes es tu tutor de estudio: lee tus documentos, te pregunta, escucha tus respuestas y te corrige solo con lo que está escrito en tu material.';
+        // Hermes es una aplicación independiente dentro del mismo dominio. Su HTML
+        // inicial no debe heredar la identidad de ETON LEX: título, descripción,
+        // canonical, iconos, manifest y datos estructurados son propios.
+        const applyHermesMetadata = (raw) => {
+            const schema = JSON.stringify({
+                '@context': 'https://schema.org',
+                '@type': 'SoftwareApplication',
+                name: 'Hermes',
+                applicationCategory: 'EducationalApplication',
+                operatingSystem: 'Web, Android, iOS, Windows',
+                url: `${config.publicWebUrl}/hermes`,
+                description: HERMES_DESCRIPTION,
+                inLanguage: 'es-PE',
+                offers: { '@type': 'Offer', price: '0', priceCurrency: 'PEN' },
+                creator: { '@type': 'Person', name: 'Zalet Gozzer' },
+            });
+            return raw
+                .replace('<title>ETON LEX — Plataforma jurídica inteligente para estudiantes de Derecho del Perú</title>', `<title>${HERMES_TITLE}</title>`)
+                .replace('<meta name="description" content="ETON LEX es la plataforma jurídica peruana para estudiantes de Derecho: legislación con enlace a la fuente oficial, ETON AI que cita fuentes y comunidad académica privada." />', `<meta name="description" content="${HERMES_DESCRIPTION}" />`)
+                .replace('<meta name="keywords" content="ETON LEX, Derecho peruano, legislación peruana, estudiantes de Derecho, SPIJ, El Peruano, biblioteca jurídica, inteligencia artificial jurídica" />', '<meta name="keywords" content="Hermes, tutor de estudio, documentos, exámenes orales, exámenes escritos, voz, estudiantes" />')
+                .replace('<meta name="publisher" content="ETON LEX" />', '<meta name="publisher" content="Hermes" />')
+                .replace('<meta name="robots" content="index,follow,max-image-preview:large" />', '<meta name="robots" content="noindex,nofollow" />')
+                .replace(`<link rel="canonical" href="${config.publicWebUrl}/login" />`, `<link rel="canonical" href="${config.publicWebUrl}/hermes" />`)
+                .replace('<link rel="sitemap" type="application/xml" href="/sitemap.xml" />', '')
+                .replace('<meta property="og:site_name" content="ETON LEX" />', '<meta property="og:site_name" content="Hermes" />')
+                .replace('<meta property="og:title" content="ETON LEX — El Derecho, siempre a tu alcance" />', `<meta property="og:title" content="${HERMES_TITLE}" />`)
+                .replace('<meta property="og:description" content="Plataforma jurídica peruana para estudiantes de Derecho: legislación verificable, ETON AI con fuentes y comunidad académica privada." />', `<meta property="og:description" content="${HERMES_DESCRIPTION}" />`)
+                .replace(`<meta property="og:url" content="${config.publicWebUrl}/login" />`, `<meta property="og:url" content="${config.publicWebUrl}/hermes" />`)
+                .replace(`<meta property="og:image" content="${config.publicWebUrl}/og-image.png" />`, `<meta property="og:image" content="${config.publicWebUrl}/hermes-character-512.png" />`)
+                .replace('<meta property="og:image:width" content="1200" />', '<meta property="og:image:width" content="512" />')
+                .replace('<meta property="og:image:height" content="630" />', '<meta property="og:image:height" content="512" />')
+                .replace('<meta property="og:image:alt" content="ETON LEX — templo clásico con libro abierto" />', '<meta property="og:image:alt" content="Hermes — tutor de estudio" />')
+                .replace('<meta name="twitter:title" content="ETON LEX — El Derecho, siempre a tu alcance" />', `<meta name="twitter:title" content="${HERMES_TITLE}" />`)
+                .replace('<meta name="twitter:description" content="Plataforma jurídica peruana para estudiantes de Derecho: legislación verificable, ETON AI con fuentes y comunidad académica privada." />', `<meta name="twitter:description" content="${HERMES_DESCRIPTION}" />`)
+                .replace(`<meta name="twitter:image" content="${config.publicWebUrl}/og-image.png" />`, `<meta name="twitter:image" content="${config.publicWebUrl}/hermes-character-512.png" />`)
+                .replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, `<script type="application/ld+json">${schema}</script>`)
+                .replace('<link rel="manifest" href="/manifest.webmanifest" id="app-manifest" />', '<link rel="manifest" href="/hermes.webmanifest" id="app-manifest" />')
+                .replace('<link rel="icon" type="image/svg+xml" href="/favicon.svg" id="app-icon-svg" />', '<link rel="icon" type="image/svg+xml" href="/hermes-favicon.svg" id="app-icon-svg" />')
+                .replace('<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" id="app-icon-32" />', '<link rel="icon" type="image/png" sizes="32x32" href="/hermes-favicon-32.png" id="app-icon-32" />')
+                .replace('<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" id="app-icon-16" />', '<link rel="icon" type="image/png" sizes="16x16" href="/hermes-favicon-16.png" id="app-icon-16" />')
+                .replace('<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" id="app-apple-icon" />', '<link rel="apple-touch-icon" sizes="180x180" href="/hermes-apple-touch-icon.png" id="app-apple-icon" />')
+                .replace('<meta name="application-name" content="ETON LEX" />', '<meta name="application-name" content="Hermes" />')
+                .replace('<meta name="apple-mobile-web-app-title" content="ETON LEX" />', '<meta name="apple-mobile-web-app-title" content="Hermes" />')
+                .replace(/<noscript>[\s\S]*?<\/noscript>/, '<noscript><div style="max-width:640px;margin:48px auto;padding:0 20px;font-family:system-ui,sans-serif;line-height:1.6;color:#0a0a0a;"><h1>Hermes</h1><p>Tu tutor de estudio: lee tus documentos, te pregunta, escucha tus respuestas y te corrige solo con lo que está escrito en tu material.</p><p>Creado por <strong>Zalet Gozzer</strong>.</p><p>Activa JavaScript para ingresar a Hermes.</p></div></noscript>');
+        };
         const renderIndex = (req, res) => {
             res.setHeader('Cache-Control', 'no-cache');
             try {
+                const isHermes = req.path === '/hermes' || req.path.startsWith('/hermes/');
                 // Canonical y og:url correctos ya en el HTML servido (sin depender de
                 // JavaScript). Las rutas privadas apuntan a /login porque no se indexan.
-                const canonicalPath = publicPaths.includes(req.path) ? req.path : '/login';
-                const html = fs
-                    .readFileSync(indexPath, 'utf8')
-                    .replaceAll('__PUBLIC_URL__', config.publicWebUrl)
-                    .replaceAll(`<link rel="canonical" href="${config.publicWebUrl}/login" />`, `<link rel="canonical" href="${config.publicWebUrl}${canonicalPath}" />`)
-                    .replaceAll(`<meta property="og:url" content="${config.publicWebUrl}/login" />`, `<meta property="og:url" content="${config.publicWebUrl}${canonicalPath}" />`);
+                let html = fs.readFileSync(indexPath, 'utf8').replaceAll('__PUBLIC_URL__', config.publicWebUrl);
+                if (isHermes) {
+                    html = applyHermesMetadata(html);
+                }
+                else {
+                    const canonicalPath = publicPaths.includes(req.path) ? req.path : '/login';
+                    html = html
+                        .replaceAll(`<link rel="canonical" href="${config.publicWebUrl}/login" />`, `<link rel="canonical" href="${config.publicWebUrl}${canonicalPath}" />`)
+                        .replaceAll(`<meta property="og:url" content="${config.publicWebUrl}/login" />`, `<meta property="og:url" content="${config.publicWebUrl}${canonicalPath}" />`);
+                }
                 res.type('html').send(html);
             }
             catch {

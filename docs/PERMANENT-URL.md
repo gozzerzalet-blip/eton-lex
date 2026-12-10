@@ -11,6 +11,16 @@ ETON LEX se publica en un **único servicio** de Suga, impulsado por el repo
 https://a7yp4cd07ujg-production-zay69hs2.us-central1.suga.run
 ```
 
+Dentro de ese dominio hay **dos aplicaciones separadas**:
+
+| Aplicación | Enlace |
+| --- | --- |
+| **Hermes** (tutor de estudio, app independiente) | https://a7yp4cd07ujg-production-zay69hs2.us-central1.suga.run/hermes |
+| ETON LEX (plataforma jurídica) | https://a7yp4cd07ujg-production-zay69hs2.us-central1.suga.run/ |
+
+Hermes no usa el armazón, encabezado, pie, manifest ni iconos de ETON LEX.
+Comparte el dominio y el backend de cuentas por la arquitectura actual.
+
 Esa URL es del servicio, no de cada despliegue. Suga la describe como
 `https://<id-servicio>-<entorno>-<cluster>.suga.run`; un push a la rama
 vigilada reconstruye la imagen y la despliega **sobre el mismo servicio**.
