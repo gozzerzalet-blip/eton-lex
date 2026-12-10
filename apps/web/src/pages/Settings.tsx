@@ -325,7 +325,7 @@ export default function SettingsPage() {
             <div className="mt-3 space-y-2 text-[11.5px] text-fg/45">
               <p className="flex gap-2"><Check size={13} className="mt-0.5 shrink-0 text-ok/70" /> Notificaciones dentro de la app: activas y en tiempo real mediante Socket.IO.</p>
               <p className="flex gap-2"><AlertTriangle size={13} className="mt-0.5 shrink-0 text-warn/70" /> Notificaciones por correo: dependen de SMTP. {capabilities?.email.configured ? 'Configurado en este servidor.' : 'No configurado todavía.'}</p>
-              <p className="flex gap-2"><AlertTriangle size={13} className="mt-0.5 shrink-0 text-warn/70" /> Notificaciones push móviles: requieren la app nativa y credenciales de plataforma. Aún no habilitadas.</p>
+              <p className="flex gap-2"><Check size={13} className="mt-0.5 shrink-0 text-ok/70" /> Recordatorio diario de Hermes: actívalo en la pantalla principal de Hermes. Puede aparecer en la campana de la app o como aviso push en este dispositivo.</p>
             </div>
           </section>
         </div>

@@ -904,6 +904,35 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read_at, created_at DESC);
 
+-- Recordatorio diario de Hermes. La preferencia se guarda por persona y se
+-- evalúa en su zona horaria; `last_sent_on` evita duplicados si el contenedor
+-- se reinicia justo a la hora programada.
+CREATE TABLE IF NOT EXISTS hermes_reminders (
+  user_id      TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  enabled      INTEGER NOT NULL DEFAULT 1,
+  hour         INTEGER NOT NULL DEFAULT 20 CHECK (hour BETWEEN 0 AND 23),
+  minute       INTEGER NOT NULL DEFAULT 0 CHECK (minute BETWEEN 0 AND 59),
+  timezone     TEXT NOT NULL DEFAULT 'America/Lima',
+  last_sent_on TEXT,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Suscripciones Web Push. Cada dispositivo (navegador o PWA instalada) tiene
+-- su propio endpoint; una persona puede tener varios sin duplicar avisos.
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  endpoint        TEXT NOT NULL UNIQUE,
+  p256dh          TEXT NOT NULL,
+  auth            TEXT NOT NULL,
+  created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
+  last_success_at TEXT,
+  last_error      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id);
+
 CREATE TABLE IF NOT EXISTS audit_log (
   id         TEXT PRIMARY KEY,
   user_id    TEXT REFERENCES users(id) ON DELETE SET NULL,

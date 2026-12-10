@@ -34,6 +34,14 @@ totalmente separado requeriría otro plan/host y separar usuarios y datos.
   caché para que el segundo toque sea instantáneo. El chat muestra la burbuja de
   Hermes antes de recibir la primera palabra y ofrece acciones rápidas (ideas
   principales, diferencias, preguntas, ejemplo, resumen y lo que falta).
+- **Recordatorio diario sin gastar IA**: cada estudiante con material en Hermes
+  recibe un aviso al día con el nombre de su documento y los subtemas
+  pendientes. La hora se elige en la pantalla principal (por defecto 20:00 en
+  `America/Lima`) y se guarda por persona. El aviso siempre queda en la campana
+  de la app; si se activa Web Push en un dispositivo, también llega con Hermes
+  cerrado. El servidor revisa cada 5 minutos y `last_sent_on` impide duplicados
+  si Suga reinicia el contenedor. No se pide permiso de notificaciones de forma
+  automática: el navegador exige un toque explícito.
 - **Cambios sin romper la app**: el Service Worker usa caché versionada y
   navegación por ruta; el cliente busca actualizaciones cada minuto, al volver a
   la pestaña y al recuperar la conexión. Durante el reinicio breve de Suga, las

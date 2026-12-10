@@ -524,6 +524,27 @@ export type HermesProfileOverview = {
   }>;
 };
 
+export type HermesReminderStatus = {
+  reminder: {
+    enabled: boolean;
+    hour: number;
+    minute: number;
+    timezone: string;
+    lastSentOn: string | null;
+  };
+  push: {
+    devices: number;
+    available: boolean;
+  };
+  publicKey: string;
+};
+
+export type HermesPushSubscriptionJSON = {
+  endpoint: string;
+  expirationTime: number | null;
+  keys: { p256dh: string; auth: string };
+};
+
 export const hermes = {
   profile: () => api<{ profile: HermesProfile }>('/hermes/profile'),
   saveProfile: (patch: Partial<HermesProfile>) =>
@@ -533,6 +554,30 @@ export const hermes = {
     }),
   voiceStatus: () => api<HermesVoiceStatus>('/hermes/tts/status'),
   voiceSample: () => api<Response>('/hermes/tts/sample', {}, { raw: true }),
+
+  reminder: () => api<HermesReminderStatus>('/hermes/reminders'),
+  saveReminder: (patch: { enabled?: boolean; hour?: number; minute?: number; timezone?: string }) =>
+    api<HermesReminderStatus>('/hermes/reminders', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  subscribeReminder: (subscription: HermesPushSubscriptionJSON) =>
+    api<{ ok: true; devices: number }>('/hermes/reminders/subscribe', {
+      method: 'POST',
+      body: JSON.stringify(subscription),
+    }),
+  unsubscribeReminder: (endpoint?: string) =>
+    api<{ ok: true; devices: number }>('/hermes/reminders/unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint }),
+    }),
+  testReminder: () =>
+    api<{
+      ok: true;
+      pushSent: number;
+      pushFailed: number;
+      content: { title: string; body: string; url: string; tag: string };
+    }>('/hermes/reminders/test', { method: 'POST' }),
 
   courses: () => api<{ courses: HermesCourse[] }>('/hermes/courses'),
   createCourse: (name: string) =>

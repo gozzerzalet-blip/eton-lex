@@ -20,6 +20,7 @@ import { tutorRouter } from './tutor.routes.js';
 import { analysisRouter } from './analysis.routes.js';
 import { gamesRouter } from './games.routes.js';
 import { meRouter } from './me.routes.js';
+import { remindersRouter } from './reminders.routes.js';
 export const hermesRouter = Router();
 hermesRouter.use(requireAuth);
 hermesRouter.use('/courses', coursesRouter);
@@ -27,6 +28,7 @@ hermesRouter.use('/tutor', tutorRouter);
 hermesRouter.use('/analysis', analysisRouter);
 hermesRouter.use('/games', gamesRouter);
 hermesRouter.use('/me', meRouter);
+hermesRouter.use('/reminders', remindersRouter);
 /**
  * La voz está desactivada: Hermes solo responde por texto en pantalla.
  * Se conservan las rutas para que un cliente antiguo reciba una respuesta

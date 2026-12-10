@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { hermes, MODE_INFO, type HermesStudyMode } from '../lib/hermes';
 import { HermesTutorAvatar } from '../components/HermesTutorAvatar';
+import { HermesReminderCard } from '../components/HermesReminderCard';
 import { Badge, Skeleton } from '../components/ui';
 
 export default function Hermes() {
@@ -56,6 +57,8 @@ export default function Hermes() {
           </div>
         </div>
       </section>
+
+      <HermesReminderCard />
 
       <section className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard

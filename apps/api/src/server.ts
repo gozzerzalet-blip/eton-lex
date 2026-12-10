@@ -9,6 +9,7 @@ import { db } from './db/index.js';
 import { initRealtime } from './realtime.js';
 import { ingestNews } from './modules/news/ingest.js';
 import { ingestOfficialUpdates } from './modules/updates/ingest.js';
+import { runDueHermesReminders } from './modules/hermes/reminders.js';
 
 const app = createApp();
 const server = http.createServer(app);
@@ -48,6 +49,20 @@ if (officialSources.c > 0) {
 } else {
   console.log('· Actualizaciones legislativas: sin fuentes activas. Configúralas en /admin.');
 }
+
+// Recordatorio diario de Hermes. Se revisa cada cinco minutos y cada persona
+// recibe como máximo un aviso por día en su zona horaria; el propio control
+// evita duplicados aunque el contenedor se reinicie durante el despliegue.
+cron.schedule('*/5 * * * *', () => {
+  runDueHermesReminders()
+    .then((result) => {
+      if (result.sent > 0) {
+        console.log(`[hermes] recordatorios: ${result.sent} enviados, ${result.pushSent} push, ${result.pushFailed} push fallidos`);
+      }
+    })
+    .catch((err) => console.error('[hermes] error en recordatorios:', (err as Error).message));
+});
+console.log('· Hermes: recordatorios diarios de estudio activos (revisión cada 5 minutos).');
 
 if (config.isProd) {
   const backupScript = path.join(config.paths.apiRoot, 'dist', 'scripts', 'backup.js');

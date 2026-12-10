@@ -13,7 +13,7 @@
     "db:seed": "tsx src/db/seed.ts",
     "ingest": "tsx src/scripts/ingest.ts",
     "ingest:legal": "tsx src/scripts/legal-ingest.ts",
-    "test": "tsx src/tests/smoke.test.ts && tsx src/tests/migration.test.ts && tsx src/tests/ai-config.test.ts && tsx src/tests/legacy-link.test.ts && tsx src/tests/phase1.test.ts && tsx src/tests/phase2.test.ts && tsx src/tests/phase3.test.ts && tsx src/tests/phase5.test.ts && tsx src/tests/voice-identity.test.ts && tsx src/tests/hermes-games.test.ts",
+    "test": "tsx src/tests/smoke.test.ts && tsx src/tests/migration.test.ts && tsx src/tests/ai-config.test.ts && tsx src/tests/legacy-link.test.ts && tsx src/tests/phase1.test.ts && tsx src/tests/phase2.test.ts && tsx src/tests/phase3.test.ts && tsx src/tests/phase5.test.ts && tsx src/tests/voice-identity.test.ts && tsx src/tests/hermes-games.test.ts && tsx src/tests/hermes-reminders.test.ts",
     "e2e": "tsx src/tests/e2e.ts"
   },
   "dependencies": {
@@ -36,6 +36,7 @@
     "pptxgenjs": "^4.0.1",
     "rss-parser": "^3.13.0",
     "socket.io": "^4.8.1",
+    "web-push": "^3.6.7",
     "zod": "^3.24.1"
   },
   "devDependencies": {
@@ -48,6 +49,7 @@
     "@types/multer": "^1.4.12",
     "@types/node": "^24.0.0",
     "@types/nodemailer": "^8.0.2",
+    "@types/web-push": "^3.6.4",
     "socket.io-client": "^4.8.1",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"

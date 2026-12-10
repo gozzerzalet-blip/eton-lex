@@ -78,6 +78,17 @@ export function migrate(): void {
 
   db.exec(schema);
 
+  // Los estudiantes que ya tienen material en Hermes reciben el recordatorio
+  // diario desde el primer despliegue. Si lo desactivan, la preferencia se
+  // conserva: INSERT OR IGNORE nunca pisa una decisión existente.
+  db.exec(`
+    INSERT OR IGNORE INTO hermes_reminders (user_id, enabled, hour, minute, timezone)
+    SELECT DISTINCT user_id, 1, 20, 0, 'America/Lima'
+      FROM ai_documents
+     WHERE conversation_id IS NULL
+       AND extracted IS NOT NULL AND LENGTH(TRIM(extracted)) > 0
+  `);
+
   // Reconstrucción idempotente del índice: si una versión anterior dejó menos
   // filas que fragmentos, se insertan solo los que faltan.
   const chunkCount = (db.prepare('SELECT COUNT(*) AS n FROM document_chunks').get() as { n: number }).n;

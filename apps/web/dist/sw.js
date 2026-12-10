@@ -11,7 +11,7 @@
  * Al cambiar VERSION se invalidan las cachés antiguas en la activación.
  */
 
-const VERSION = 'eton-lex-v31';
+const VERSION = 'eton-lex-v32';
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const CACHE_PREFIX = 'eton-lex-';
@@ -134,6 +134,56 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
+});
+
+/*
+ * Web Push de Hermes. El servidor envía un JSON pequeño con el texto ya
+ * armado; aquí solo se muestra y, al pulsarlo, se abre /hermes. No se cachea
+ * ningún dato privado ni se ejecuta lógica de IA en el service worker.
+ */
+self.addEventListener('push', (event) => {
+  let payload = {};
+  const raw = event.data ? event.data.text() : '';
+  try {
+    const parsed = raw ? JSON.parse(raw) : {};
+    payload = parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    payload = { title: 'Hermes', body: raw || 'Tienes un recordatorio de estudio.' };
+  }
+  const title = typeof payload.title === 'string' && payload.title ? payload.title : 'Hermes';
+  const options = {
+    body: payload.body || 'Es hora de estudiar con Hermes.',
+    icon: payload.icon || '/hermes-icon-192.png',
+    badge: payload.badge || '/hermes-favicon-32.png',
+    tag: payload.tag || 'hermes-diario',
+    renotify: false,
+    requireInteraction: false,
+    data: { url: payload.url || '/hermes' },
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = new URL(event.notification.data?.url || '/hermes', self.location.origin).href;
+  event.waitUntil(
+    (async () => {
+      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of clients) {
+        if (!client.url.startsWith(self.location.origin)) continue;
+        await client.focus();
+        if ('navigate' in client) {
+          try {
+            await client.navigate(target);
+          } catch {
+            /* si el navegador no permite navegar, al menos queda enfocado */
+          }
+        }
+        return;
+      }
+      await self.clients.openWindow(target);
+    })(),
+  );
 });
 
 async function networkFirstNavigation(request) {
