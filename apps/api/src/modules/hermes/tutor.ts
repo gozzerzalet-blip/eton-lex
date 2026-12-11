@@ -68,6 +68,7 @@ type SectionRow = {
   chars: number;
   start_chunk: number;
   end_chunk: number;
+  updated_at: string | null;
 };
 
 type ChunkRow = { chunk_index: number; page: number | null; section: string | null; text: string };
@@ -225,8 +226,9 @@ function sectionsOf(userId: string, documentId: string): SectionRow[] {
   return db
     .prepare(
       `SELECT id, position, title, page, status, stage, attempts, check_index, check_attempts,
-              simple_explanation, legal_explanation, check_questions_json, keywords_json, memory_tip,
-              last_explanation, last_question, last_verdict, chars, start_chunk, end_chunk
+              simple_explanation, legal_explanation, practice_explanation, check_questions_json,
+              keywords_json, memory_tip,
+              last_explanation, last_question, last_verdict, chars, start_chunk, end_chunk, updated_at
          FROM hermes_tutor_sections
         WHERE document_id = ? AND user_id = ?
         ORDER BY position`,
@@ -413,12 +415,42 @@ function citationFor(doc: DocRow, section: SectionRow): HermesCitation {
 
 export type TutorState = ReturnType<typeof tutorState>;
 
-export function tutorState(userId: string, documentId: string) {
+export function tutorState(userId: string, documentId: string, focusSectionId?: string) {
   const doc = ensureSections(userId, documentId);
   if (!doc) return null;
   const sections = sectionsOf(userId, documentId);
+
+  // Solo un apartado puede estar «en curso». Si quedaron varios abiertos por
+  // versiones anteriores, se conserva el más reciente (o el que se acaba de
+  // explicar) y los demás vuelven a pendientes. Así «Continuar» y la pantalla
+  // siempre muestran el mismo apartado que se está trabajando.
+  const focus = focusSectionId ? sections.find((section) => section.id === focusSectionId) ?? null : null;
+  const evaluating = sections.filter((section) => section.status === 'evaluating');
+  if (evaluating.length > 1) {
+    const keep =
+      focus && focus.status === 'evaluating'
+        ? focus
+        : [...evaluating].sort(
+            (a, b) =>
+              String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')) || a.position - b.position,
+          )[0];
+    if (keep) {
+      db.prepare(
+        `UPDATE hermes_tutor_sections
+            SET status = 'pending'
+          WHERE document_id = ? AND user_id = ? AND id <> ? AND status = 'evaluating'`,
+      ).run(documentId, userId, keep.id);
+      for (const section of sections) {
+        if (section.status === 'evaluating' && section.id !== keep.id) section.status = 'pending';
+      }
+    }
+  }
+
   const progress = progressOf(sections);
-  const current = currentOf(sections);
+  // El apartado enfocado manda mientras siga en curso; si ya se completó o se
+  // omitió, la pantalla debe avanzar al siguiente.
+  const current =
+    focus && (focus.status === 'evaluating' || focus.status === 'needs_review') ? focus : currentOf(sections);
   let questions = current ? parseList(current.check_questions_json) : [];
 
   // Las secciones creadas antes de esta corrección guardaban también las
@@ -462,6 +494,20 @@ export function tutorState(userId: string, documentId: string) {
     current.check_index = ensured.index;
     current.last_question = ensured.question;
   }
+  // Si la etapa «Aplicación práctica» quedó abierta sin texto (versiones
+  // anteriores no guardaban la columna o la lectura la omitía), se construye y
+  // guarda al instante: el estudiante ve el caso práctico sin pulsar nada.
+  if (current && current.stage === 'practice' && !cleanTutorText(current.practice_explanation ?? '')) {
+    const practice = fallbackPracticeText(current, sourceTextOf(userId, current.id));
+    db.prepare(
+      `UPDATE hermes_tutor_sections
+          SET practice_explanation = ?, last_explanation = ?, updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`,
+    ).run(practice, practice, current.id, userId);
+    current.practice_explanation = practice;
+    current.last_explanation = practice;
+  }
+
   const messages = (
     db
       .prepare(
@@ -731,6 +777,10 @@ export async function explainFor(
   const requested = options.step ?? (reopen ? 'simple' : section.stage ?? 'simple');
   const step: ExplainStep = reopen && !options.step ? 'simple' : requested;
 
+  // La respuesta siempre se refiere al apartado que se acaba de explicar,
+  // aunque queden otros apartados abiertos de versiones anteriores.
+  const stateFor = () => tutorState(userId, documentId, section.id);
+
   // «Aplicación práctica» y «Comprobar» no esperan a la IA. El texto práctico
   // y las preguntas se construyen al instante con el contenido del documento;
   // si faltan explicaciones, se preparan en segundo plano para la siguiente
@@ -756,7 +806,7 @@ export async function explainFor(
       section: { id: section.id, title: section.title, page: section.page, position: section.position },
       practice,
       fallback: !storedPractice,
-      state: tutorState(userId, documentId),
+      state: stateFor(),
     };
   }
 
@@ -777,7 +827,7 @@ export async function explainFor(
       checkIndex: index,
       checkTotal: questions.length,
       fallback: false,
-      state: tutorState(userId, documentId),
+      state: stateFor(),
     };
   }
 
@@ -860,7 +910,7 @@ export async function explainFor(
       section: { id: section.id, title: section.title, page: section.page, position: section.position },
       simple: result.explanation,
       fallback: result.fallback,
-      state: tutorState(userId, documentId),
+      state: stateFor(),
     };
   }
 
@@ -877,7 +927,7 @@ export async function explainFor(
       section: { id: section.id, title: section.title, page: section.page, position: section.position },
       legal: lesson.legal,
       fallback: lesson.fallback,
-      state: tutorState(userId, documentId),
+      state: stateFor(),
     };
   }
 
@@ -903,7 +953,7 @@ export async function explainFor(
       memory: lesson.memory,
       keywords: lesson.keywords,
       fallback: lesson.fallback,
-      state: tutorState(userId, documentId),
+      state: stateFor(),
     };
   }
 
@@ -921,15 +971,15 @@ export async function explainFor(
     section: { id: section.id, title: section.title, page: section.page, position: section.position },
     simple: lesson.simple,
     fallback: lesson.fallback,
-    state: tutorState(userId, documentId),
+    state: stateFor(),
   };
 }
 
 /**
  * Renueva las preguntas del apartado actual (o del indicado) con un enfoque
  * analítico. Responde al instante con preguntas construidas a partir del texto
- * real y, si el proveedor de IA está disponible, mejora la variedad en segundo
- * plano sin hacer esperar al estudiante.
+ * real, sin esperar al proveedor de IA ni cambiar la pregunta que el estudiante
+ * ya está respondiendo.
  */
 export async function regenerateQuestionsFor(userId: string, documentId: string, sectionId?: string) {
   const doc = ensureSections(userId, documentId);
@@ -955,7 +1005,7 @@ export async function regenerateQuestionsFor(userId: string, documentId: string,
     done: false as const,
     questions,
     fallback: false,
-    state: tutorState(userId, documentId),
+    state: tutorState(userId, documentId, section?.id),
   };
 }
 
@@ -1063,7 +1113,7 @@ export async function answerFor(userId: string, documentId: string, answerText: 
         checkTotal: questions.length,
         section: { id: section.id, title: section.title, position: section.position, status: 'evaluating' },
         next: section,
-        state: tutorState(userId, documentId),
+        state: tutorState(userId, documentId, section?.id),
       };
     }
 
@@ -1099,7 +1149,7 @@ export async function answerFor(userId: string, documentId: string, answerText: 
       checkTotal: questions.length,
       section: { id: section.id, title: section.title, position: section.position, status: 'evaluating' },
       next: nextAfter(sections, section),
-      state: tutorState(userId, documentId),
+      state: tutorState(userId, documentId, section?.id),
     };
   }
 
@@ -1184,7 +1234,7 @@ export async function answerFor(userId: string, documentId: string, answerText: 
     checkTotal: questions.length,
     section: { id: section.id, title: section.title, position: section.position, status: 'evaluating' },
     next: section,
-    state: tutorState(userId, documentId),
+    state: tutorState(userId, documentId, section?.id),
   };
 }
 
@@ -1218,7 +1268,7 @@ export function completeFor(userId: string, documentId: string, sectionId?: stri
     done: false as const,
     completed: { id: section.id, title: section.title, position: section.position },
     next: next ? { id: next.id, title: next.title, position: next.position, status: next.status } : null,
-    state: tutorState(userId, documentId),
+    state: tutorState(userId, documentId, section?.id),
   };
 }
 
@@ -1249,7 +1299,7 @@ export function skipFor(userId: string, documentId: string, sectionId?: string) 
     done: false as const,
     skipped: { id: section.id, title: section.title, position: section.position },
     next: nextAfter(updated, section),
-    state: tutorState(userId, documentId),
+    state: tutorState(userId, documentId, section?.id),
   };
 }
 
@@ -1291,7 +1341,7 @@ export function skipQuestionFor(userId: string, documentId: string, sectionId?: 
       checkIndex: nextIndex,
       checkTotal: questions.length,
       section: { id: section.id, title: section.title, position: section.position, status: 'evaluating' },
-      state: tutorState(userId, documentId),
+      state: tutorState(userId, documentId, section?.id),
     };
   }
 
@@ -1320,6 +1370,6 @@ export function skipQuestionFor(userId: string, documentId: string, sectionId?: 
     checkIndex: nextIndex,
     checkTotal: questions.length,
     section: { id: section.id, title: section.title, position: section.position, status: 'evaluating' },
-    state: tutorState(userId, documentId),
+    state: tutorState(userId, documentId, section?.id),
   };
 }

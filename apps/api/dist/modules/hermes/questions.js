@@ -818,7 +818,7 @@ export function analyticalQuestions(title, text, limit = 8) {
         // El PDF suele dejar el número y el título del apartado pegados a la
         // primera frase; se quitan para analizar solo la idea.
         const body = sentence.replace(/^\s*\d{1,3}(?:\.\d{1,3})*[.)-]?\s*/, '').trim();
-        const definition = body.match(/^(.{3,90}?)\s+(es|son|se define como|se entiende por|consiste en|comprende|abarca|implica|significa)\s+/i);
+        const definition = body.match(/^(.{3,90}?)\s+(?:no\s+)?(es|son|se define como|se entiende por|consiste en|comprende|abarca|implica|significa)\s+/i);
         if (definition) {
             const rawSubject = definition[1]
                 .replace(/^(?:esto|ello|aquello|lo que)\s+/i, '')
@@ -831,6 +831,7 @@ export function analyticalQuestions(title, text, limit = 8) {
             if (subject.length >= 3 &&
                 subject.length <= 70 &&
                 !HEADING_ONLY.test(subject) &&
+                !/^(?:este|esta|estos|estas|ese|esa|esos|esas|aquel|aquella|aquellos|aquellas|dicho|dicha)\b/i.test(subject) &&
                 !/^(?:que|quien|cual|donde|cuando)\b/i.test(subject)) {
                 const plural = /^(?:los|las)\s+/i.test(rawSubject) || definition[2].toLowerCase() === 'son';
                 definitions.push({ subject, plural });

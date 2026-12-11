@@ -48,6 +48,16 @@ test('las preguntas de respaldo son analíticas y no hablan del cuestionario', (
   assert.doesNotMatch(informative, /Actividad:/);
 });
 
+test('no convierte una frase con negación en una definición rara', () => {
+  const text =
+    'Este cambio de ubicación no es un simple detalle de orden: refleja que lo que el delito ataca es la dignidad de la persona. ' +
+    'La trata de personas es un delito que afecta la dignidad humana. ' +
+    'La explotación es la finalidad que persigue el agente.';
+  const questions = analyticalQuestions('Cambio de ubicación', text);
+  assert.ok(!questions.some((question) => /«Este cambio de ubicación no»/i.test(question)));
+  assert.ok(questions.some((question) => /trata de personas|explotación|dignidad/i.test(question)));
+});
+
 test('descarta preguntas guardadas con texto pegado de un PDF viejo', () => {
   const text =
     'La libertad sexual es el derecho personalísimo que reconoce a toda persona la facultad de decidir libremente.';

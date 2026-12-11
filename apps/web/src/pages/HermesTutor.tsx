@@ -123,6 +123,7 @@ export default function HermesTutor() {
   const [examBusy, setExamBusy] = useState(false);
   const answerRef = useRef<HTMLTextAreaElement | null>(null);
   const answerBaseRef = useRef('');
+  const practiceHealRef = useRef('');
   const dictation = useDictation((text) => {
     setAnswer([answerBaseRef.current, text].filter(Boolean).join(' ').trim());
   });
@@ -201,6 +202,18 @@ export default function HermesTutor() {
       toast.error((error as Error).message);
     },
   });
+
+  useEffect(() => {
+    if (!current || current.stage !== 'practice' || current.practice || explain.isPending) return;
+    // Una versión anterior pudo dejar la etapa abierta sin texto. Se pide una
+    // sola vez por apartado para que el estudiante nunca vea una pantalla sin
+    // aplicación práctica ni un botón que no responde.
+    const key = `${current.id}:practice`;
+    if (practiceHealRef.current === key) return;
+    practiceHealRef.current = key;
+    explain.mutate({ sectionId: current.id, step: 'practice' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.id, current?.stage, current?.practice, explain.isPending]);
 
   const regenerate = useMutation({
     mutationFn: () => hermesTutor.regenerateQuestions(docId, current?.id),

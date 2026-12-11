@@ -148,8 +148,9 @@ export function ensureSections(userId, documentId) {
 function sectionsOf(userId, documentId) {
     return db
         .prepare(`SELECT id, position, title, page, status, stage, attempts, check_index, check_attempts,
-              simple_explanation, legal_explanation, check_questions_json, keywords_json, memory_tip,
-              last_explanation, last_question, last_verdict, chars, start_chunk, end_chunk
+              simple_explanation, legal_explanation, practice_explanation, check_questions_json,
+              keywords_json, memory_tip,
+              last_explanation, last_question, last_verdict, chars, start_chunk, end_chunk, updated_at
          FROM hermes_tutor_sections
         WHERE document_id = ? AND user_id = ?
         ORDER BY position`)
@@ -310,13 +311,35 @@ function citationFor(doc, section) {
         chunkIndex: section.start_chunk,
     };
 }
-export function tutorState(userId, documentId) {
+export function tutorState(userId, documentId, focusSectionId) {
     const doc = ensureSections(userId, documentId);
     if (!doc)
         return null;
     const sections = sectionsOf(userId, documentId);
+    // Solo un apartado puede estar «en curso». Si quedaron varios abiertos por
+    // versiones anteriores, se conserva el más reciente (o el que se acaba de
+    // explicar) y los demás vuelven a pendientes. Así «Continuar» y la pantalla
+    // siempre muestran el mismo apartado que se está trabajando.
+    const focus = focusSectionId ? sections.find((section) => section.id === focusSectionId) ?? null : null;
+    const evaluating = sections.filter((section) => section.status === 'evaluating');
+    if (evaluating.length > 1) {
+        const keep = focus && focus.status === 'evaluating'
+            ? focus
+            : [...evaluating].sort((a, b) => String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')) || a.position - b.position)[0];
+        if (keep) {
+            db.prepare(`UPDATE hermes_tutor_sections
+            SET status = 'pending'
+          WHERE document_id = ? AND user_id = ? AND id <> ? AND status = 'evaluating'`).run(documentId, userId, keep.id);
+            for (const section of sections) {
+                if (section.status === 'evaluating' && section.id !== keep.id)
+                    section.status = 'pending';
+            }
+        }
+    }
     const progress = progressOf(sections);
-    const current = currentOf(sections);
+    // El apartado enfocado manda mientras siga en curso; si ya se completó o se
+    // omitió, la pantalla debe avanzar al siguiente.
+    const current = focus && (focus.status === 'evaluating' || focus.status === 'needs_review') ? focus : currentOf(sections);
     let questions = current ? parseList(current.check_questions_json) : [];
     // Las secciones creadas antes de esta corrección guardaban también las
     // preguntas que ya traía el documento. Se limpian al abrir la tutoría para
@@ -355,6 +378,17 @@ export function tutorState(userId, documentId) {
         questions = ensured.questions;
         current.check_index = ensured.index;
         current.last_question = ensured.question;
+    }
+    // Si la etapa «Aplicación práctica» quedó abierta sin texto (versiones
+    // anteriores no guardaban la columna o la lectura la omitía), se construye y
+    // guarda al instante: el estudiante ve el caso práctico sin pulsar nada.
+    if (current && current.stage === 'practice' && !cleanTutorText(current.practice_explanation ?? '')) {
+        const practice = fallbackPracticeText(current, sourceTextOf(userId, current.id));
+        db.prepare(`UPDATE hermes_tutor_sections
+          SET practice_explanation = ?, last_explanation = ?, updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`).run(practice, practice, current.id, userId);
+        current.practice_explanation = practice;
+        current.last_explanation = practice;
     }
     const messages = db
         .prepare(`SELECT id, role, kind, content, section_id, created_at
@@ -568,6 +602,9 @@ export async function explainFor(userId, documentId, options = {}) {
     }
     const requested = options.step ?? (reopen ? 'simple' : section.stage ?? 'simple');
     const step = reopen && !options.step ? 'simple' : requested;
+    // La respuesta siempre se refiere al apartado que se acaba de explicar,
+    // aunque queden otros apartados abiertos de versiones anteriores.
+    const stateFor = () => tutorState(userId, documentId, section.id);
     // «Aplicación práctica» y «Comprobar» no esperan a la IA. El texto práctico
     // y las preguntas se construyen al instante con el contenido del documento;
     // si faltan explicaciones, se preparan en segundo plano para la siguiente
@@ -591,7 +628,7 @@ export async function explainFor(userId, documentId, options = {}) {
             section: { id: section.id, title: section.title, page: section.page, position: section.position },
             practice,
             fallback: !storedPractice,
-            state: tutorState(userId, documentId),
+            state: stateFor(),
         };
     }
     if (step === 'check') {
@@ -609,7 +646,7 @@ export async function explainFor(userId, documentId, options = {}) {
             checkIndex: index,
             checkTotal: questions.length,
             fallback: false,
-            state: tutorState(userId, documentId),
+            state: stateFor(),
         };
     }
     const lesson = await timed(LESSON_TIMEOUT_MS, (signal) => materialFor(userId, doc, section, signal), () => ({
@@ -670,7 +707,7 @@ export async function explainFor(userId, documentId, options = {}) {
             section: { id: section.id, title: section.title, page: section.page, position: section.position },
             simple: result.explanation,
             fallback: result.fallback,
-            state: tutorState(userId, documentId),
+            state: stateFor(),
         };
     }
     if (step === 'legal') {
@@ -684,7 +721,7 @@ export async function explainFor(userId, documentId, options = {}) {
             section: { id: section.id, title: section.title, page: section.page, position: section.position },
             legal: lesson.legal,
             fallback: lesson.fallback,
-            state: tutorState(userId, documentId),
+            state: stateFor(),
         };
     }
     if (step === 'memory') {
@@ -700,7 +737,7 @@ export async function explainFor(userId, documentId, options = {}) {
             memory: lesson.memory,
             keywords: lesson.keywords,
             fallback: lesson.fallback,
-            state: tutorState(userId, documentId),
+            state: stateFor(),
         };
     }
     // Etapa inicial: explicación desde cero.
@@ -715,14 +752,14 @@ export async function explainFor(userId, documentId, options = {}) {
         section: { id: section.id, title: section.title, page: section.page, position: section.position },
         simple: lesson.simple,
         fallback: lesson.fallback,
-        state: tutorState(userId, documentId),
+        state: stateFor(),
     };
 }
 /**
  * Renueva las preguntas del apartado actual (o del indicado) con un enfoque
  * analítico. Responde al instante con preguntas construidas a partir del texto
- * real y, si el proveedor de IA está disponible, mejora la variedad en segundo
- * plano sin hacer esperar al estudiante.
+ * real, sin esperar al proveedor de IA ni cambiar la pregunta que el estudiante
+ * ya está respondiendo.
  */
 export async function regenerateQuestionsFor(userId, documentId, sectionId) {
     const doc = ensureSections(userId, documentId);
@@ -746,7 +783,7 @@ export async function regenerateQuestionsFor(userId, documentId, sectionId) {
         done: false,
         questions,
         fallback: false,
-        state: tutorState(userId, documentId),
+        state: tutorState(userId, documentId, section?.id),
     };
 }
 export async function answerFor(userId, documentId, answerText) {
@@ -842,7 +879,7 @@ export async function answerFor(userId, documentId, answerText) {
                 checkTotal: questions.length,
                 section: { id: section.id, title: section.title, position: section.position, status: 'evaluating' },
                 next: section,
-                state: tutorState(userId, documentId),
+                state: tutorState(userId, documentId, section?.id),
             };
         }
         // Última pregunta correcta: se pasa a fijar lo aprendido.
@@ -867,7 +904,7 @@ export async function answerFor(userId, documentId, answerText) {
             checkTotal: questions.length,
             section: { id: section.id, title: section.title, position: section.position, status: 'evaluating' },
             next: nextAfter(sections, section),
-            state: tutorState(userId, documentId),
+            state: tutorState(userId, documentId, section?.id),
         };
     }
     // Respuesta incompleta o equivocada: se explica qué falta y se da una pista.
@@ -930,7 +967,7 @@ export async function answerFor(userId, documentId, answerText) {
         checkTotal: questions.length,
         section: { id: section.id, title: section.title, position: section.position, status: 'evaluating' },
         next: section,
-        state: tutorState(userId, documentId),
+        state: tutorState(userId, documentId, section?.id),
     };
 }
 /** Cierra la sección cuando el estudiante ya fijó la definición y la frase modelo. */
@@ -953,7 +990,7 @@ export function completeFor(userId, documentId, sectionId) {
         done: false,
         completed: { id: section.id, title: section.title, position: section.position },
         next: next ? { id: next.id, title: next.title, position: next.position, status: next.status } : null,
-        state: tutorState(userId, documentId),
+        state: tutorState(userId, documentId, section?.id),
     };
 }
 export function skipFor(userId, documentId, sectionId) {
@@ -973,7 +1010,7 @@ export function skipFor(userId, documentId, sectionId) {
         done: false,
         skipped: { id: section.id, title: section.title, position: section.position },
         next: nextAfter(updated, section),
-        state: tutorState(userId, documentId),
+        state: tutorState(userId, documentId, section?.id),
     };
 }
 /**
@@ -1005,7 +1042,7 @@ export function skipQuestionFor(userId, documentId, sectionId) {
             checkIndex: nextIndex,
             checkTotal: questions.length,
             section: { id: section.id, title: section.title, position: section.position, status: 'evaluating' },
-            state: tutorState(userId, documentId),
+            state: tutorState(userId, documentId, section?.id),
         };
     }
     db.prepare(`UPDATE hermes_tutor_sections
@@ -1024,7 +1061,7 @@ export function skipQuestionFor(userId, documentId, sectionId) {
         checkIndex: nextIndex,
         checkTotal: questions.length,
         section: { id: section.id, title: section.title, position: section.position, status: 'evaluating' },
-        state: tutorState(userId, documentId),
+        state: tutorState(userId, documentId, section?.id),
     };
 }
 //# sourceMappingURL=tutor.js.map

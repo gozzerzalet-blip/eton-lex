@@ -114,6 +114,32 @@ try {
   assert.ok(typeof retry.question === 'string' && retry.question.length > 5);
   assert.equal(retry.checkTotal, retry.state.current.checkTotal);
 
+  // Regresión: un apartado viejo puede quedar «en curso» antes que el actual.
+  // La respuesta debe referirse al apartado que se está explicando, no al
+  // primero que encuentre la base de datos.
+  db.prepare(
+    `INSERT INTO hermes_tutor_sections
+       (id, user_id, document_id, position, title, page, start_chunk, end_chunk, source_text, chars, status, stage)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'evaluating', 'simple')`,
+  ).run(uuid(), userId, documentId, -1, 'Apartado señuelo', 1, 0, 0, texto, texto.length);
+
+  const focusedRes = await fetch(`${base}/api/hermes/tutor/${documentId}/explain`, {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify({ sectionId, step: 'practice' }),
+  });
+  const focused = (await focusedRes.json()) as any;
+  assert.equal(focusedRes.status, 200);
+  assert.equal(focused.state.current.id, sectionId, 'el estado debe seguir el apartado explicado');
+  assert.ok(
+    typeof focused.state.current.practice === 'string' && focused.state.current.practice.length > 40,
+    'la aplicación práctica debe quedar guardada y visible en el estado',
+  );
+
+  const afterRes = await fetch(`${base}/api/hermes/tutor/${documentId}`, { headers: auth });
+  const after = (await afterRes.json()) as any;
+  assert.equal(after.current.id, sectionId, 'la recarga no debe saltar a otro apartado abierto');
+
   console.log(JSON.stringify({ ok: true, stages: ['practice', 'check'], invalidRejected: true, renewed: renewed.questions.length }));
 } finally {
   await new Promise<void>((resolve) => server.close(() => resolve()));
