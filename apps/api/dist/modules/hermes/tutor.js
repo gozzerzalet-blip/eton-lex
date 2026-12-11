@@ -15,11 +15,12 @@
  */
 import { db, uuid } from '../../db/index.js';
 import { bestQuote, contentTerms, fold, quote, splitSentences, } from './grounding.js';
-import { buildLesson, cleanTutorText, gradeOpenAnswer, preserveSourceQuestions, simplifyLessonExplanation, } from './questions.js';
+import { buildLesson, cleanTutorText, generateTutorQuestions, gradeOpenAnswer, preserveSourceQuestions, simplifyLessonExplanation, } from './questions.js';
 const MAX_SECTION_CHARS = 2400;
 const LESSON_TIMEOUT_MS = 65_000;
 const GRADE_TIMEOUT_MS = 22_000;
 const RETEACH_TIMEOUT_MS = 40_000;
+const QUESTIONS_TIMEOUT_MS = 40_000;
 function parseList(json) {
     if (!json)
         return [];
@@ -598,6 +599,43 @@ export async function explainFor(userId, documentId, options = {}) {
         section: { id: section.id, title: section.title, page: section.page, position: section.position },
         simple: lesson.simple,
         fallback: lesson.fallback,
+        state: tutorState(userId, documentId),
+    };
+}
+/**
+ * Renueva las preguntas del apartado actual (o del indicado) con un enfoque
+ * analítico. No reconstruye explicaciones ni consume el presupuesto del chat:
+ * es una sola llamada breve y, si el modelo falla, conserva preguntas literales.
+ */
+export async function regenerateQuestionsFor(userId, documentId, sectionId) {
+    const doc = ensureSections(userId, documentId);
+    if (!doc)
+        return null;
+    const sections = sectionsOf(userId, documentId);
+    const section = (sectionId ? sections.find((s) => s.id === sectionId) : currentOf(sections)) ?? null;
+    if (!section)
+        return { done: true, state: tutorState(userId, documentId) };
+    const source = sourceTextOf(userId, section.id);
+    const result = await timed(QUESTIONS_TIMEOUT_MS, (signal) => generateTutorQuestions({
+        title: section.title,
+        text: source,
+        documentName: doc.name,
+        page: section.page,
+        count: 7,
+        signal,
+    }), () => ({ questions: preserveSourceQuestions(source, []), fallback: true }));
+    const questions = preserveSourceQuestions(source, result.questions).slice(0, 14);
+    const first = cleanTutorText(questions[0] ?? '');
+    db.prepare(`UPDATE hermes_tutor_sections
+        SET check_questions_json = ?, check_index = 0, check_attempts = 0,
+            stage = 'check', status = 'evaluating', last_question = ?, last_verdict = NULL,
+            updated_at = datetime('now')
+      WHERE id = ? AND user_id = ?`).run(JSON.stringify(questions), first, section.id, userId);
+    addMessage(userId, documentId, section.id, 'assistant', first, 'check');
+    return {
+        done: false,
+        questions,
+        fallback: result.fallback,
         state: tutorState(userId, documentId),
     };
 }

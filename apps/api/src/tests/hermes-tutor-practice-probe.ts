@@ -1,0 +1,92 @@
+/** Prueba HTTP del paso «Aplicación práctica» de la tutoría de Hermes. */
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { createApp } from '../app.js';
+import { db, uuid } from '../db/index.js';
+import { signAccess } from '../lib/auth.js';
+
+const userId = uuid();
+db.prepare('INSERT INTO users (id, email, password_hash, name, role) VALUES (?, ?, ?, ?, ?)')
+  .run(userId, 'practica@prueba.local', 'hash-de-prueba', 'Prueba práctica', 'student');
+
+const documentId = uuid();
+const texto =
+  'La omisión a la asistencia familiar se produce cuando se incumple la obligación alimentaria. ' +
+  'El pago parcial de la deuda no está contemplado: debe pagarse el monto total. ' +
+  'Si se incumple, se procede con la acción penal por omisión a la asistencia familiar. ' +
+  'También se sanciona la simulación de obligación de alimentos y el abandono malicioso del trabajo. ' +
+  'Puede intervenir una persona cómplice y se consideran agravantes la lesión grave previsible y la muerte previsible.';
+db.prepare(
+  `INSERT INTO ai_documents (id, user_id, name, mime, size, path, extracted, pages)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+).run(documentId, userId, 'Apunte de omisión a la asistencia familiar.txt', 'text/plain', texto.length, '/tmp/apunte.txt', texto, 1);
+db.prepare(
+  `INSERT INTO document_chunks
+     (id, document_id, user_id, chunk_index, page, char_offset, section, label, text, chars)
+   VALUES (?, ?, ?, 0, 1, 0, 'Artículo 149°', 'Artículo 149°', ?, ?)`,
+).run(uuid(), documentId, userId, texto, texto.length);
+
+const token = signAccess({ id: userId, email: 'practica@prueba.local', name: 'Prueba práctica', role: 'student' });
+const app = createApp();
+const server = http.createServer(app);
+await new Promise<void>((resolve, reject) => {
+  server.once('error', reject);
+  server.listen(0, '127.0.0.1', () => resolve());
+});
+const address = server.address();
+const port = typeof address === 'object' && address ? address.port : 0;
+const base = `http://127.0.0.1:${port}`;
+const auth = { authorization: `Bearer ${token}` };
+const jsonHeaders = { ...auth, 'content-type': 'application/json' };
+
+try {
+  const stateRes = await fetch(`${base}/api/hermes/tutor/${documentId}`, { headers: auth });
+  assert.equal(stateRes.status, 200);
+  const state = (await stateRes.json()) as any;
+  const sectionId = state.current?.id;
+  assert.ok(sectionId, 'debe existir un apartado actual');
+
+  const practiceRes = await fetch(`${base}/api/hermes/tutor/${documentId}/explain`, {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify({ sectionId, step: 'practice' }),
+  });
+  const practiceText = await practiceRes.text();
+  assert.equal(practiceRes.status, 200, `el paso practice no debe fallar: ${practiceText}`);
+  const practice = JSON.parse(practiceText) as any;
+  assert.equal(practice.stage, 'practice');
+  assert.ok(typeof practice.practice === 'string' && practice.practice.length > 40);
+
+  const checkRes = await fetch(`${base}/api/hermes/tutor/${documentId}/explain`, {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify({ sectionId, step: 'check' }),
+  });
+  assert.equal(checkRes.status, 200);
+  const check = (await checkRes.json()) as any;
+  assert.equal(check.stage, 'check');
+  assert.ok(typeof check.question === 'string' && check.question.length > 5);
+
+  const invalidRes = await fetch(`${base}/api/hermes/tutor/${documentId}/explain`, {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify({ sectionId, step: 'no-existe' }),
+  });
+  assert.equal(invalidRes.status, 400);
+
+  const questionsRes = await fetch(`${base}/api/hermes/tutor/${documentId}/questions`, {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify({ sectionId }),
+  });
+  const questionsText = await questionsRes.text();
+  assert.equal(questionsRes.status, 200, `la renovación de preguntas falló: ${questionsText}`);
+  const renewed = JSON.parse(questionsText) as any;
+  assert.ok(Array.isArray(renewed.questions) && renewed.questions.length > 0);
+  assert.equal(renewed.state.current.stage, 'check');
+  assert.equal(renewed.state.current.checkIndex, 0);
+
+  console.log(JSON.stringify({ ok: true, stages: ['practice', 'check'], invalidRejected: true, renewed: renewed.questions.length }));
+} finally {
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+}

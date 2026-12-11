@@ -24,7 +24,10 @@ totalmente separado requeriría otro plan/host y separar usuarios y datos.
 - **Cobertura del documento**: los exámenes reparten las fuentes por todo el
   archivo (hasta 12 apartados, incluido el final) y exigen definiciones,
   diferencias, relación causa-efecto, aplicación y consecuencias. La tutoría pide
-  entre 5 y 8 preguntas por apartado y conserva las que ya trae el documento.
+  entre 6 y 8 preguntas por apartado, con al menos 3 de razonamiento (por qué,
+  consecuencias, diferencias, relación o aplicación), y conserva las que ya trae
+  el documento. En la etapa «Comprobar» hay un botón **Mejorar preguntas** que
+  renueva solo ese apartado en una llamada breve, sin reconstruir la lección.
 - **Sin límites de salida truncados**: las preguntas usan un presupuesto de
   tokens proporcional a la cantidad pedida (`500 + 190 × preguntas`), separado
   del límite del chat normal. Si el modelo devuelve menos, se completa con

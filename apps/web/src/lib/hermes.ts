@@ -958,6 +958,14 @@ export const hermesTutor = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  regenerateQuestions: (documentId: string, sectionId?: string) =>
+    api<{ done: boolean; questions?: string[]; fallback?: boolean; state: HermesTutorState }>(
+      `/hermes/tutor/${documentId}/questions`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ sectionId }),
+      },
+    ),
   answer: (documentId: string, text: string) =>
     api<HermesTutorAnswer>(`/hermes/tutor/${documentId}/answer`, {
       method: 'POST',

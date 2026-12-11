@@ -10,7 +10,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler, notFound } from '../../lib/http.js';
-import { answerFor, completeFor, explainFor, skipFor, skipQuestionFor, tutorState } from './tutor.js';
+import { answerFor, completeFor, explainFor, regenerateQuestionsFor, skipFor, skipQuestionFor, tutorState } from './tutor.js';
 import {
   answerFinalExam,
   createFinalExam,
@@ -21,7 +21,7 @@ import {
 
 export const tutorRouter = Router();
 
-const stepSchema = z.enum(['simple', 'legal', 'check', 'memory', 'reinforce', 'simpler', 'example']);
+const stepSchema = z.enum(['simple', 'legal', 'practice', 'check', 'memory', 'reinforce', 'simpler', 'example']);
 
 tutorRouter.get(
   '/:documentId',
@@ -49,6 +49,18 @@ tutorRouter.post(
       sectionId: body.sectionId,
       step,
     });
+    if (!result) throw notFound('Documento no encontrado.');
+    res.json(result);
+  }),
+);
+
+tutorRouter.post(
+  '/:documentId/questions',
+  asyncHandler(async (req, res) => {
+    const { sectionId } = z
+      .object({ sectionId: z.string().trim().max(80).optional() })
+      .parse(req.body ?? {});
+    const result = await regenerateQuestionsFor(req.user!.id, req.params.documentId, sectionId);
     if (!result) throw notFound('Documento no encontrado.');
     res.json(result);
   }),

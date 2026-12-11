@@ -140,10 +140,11 @@ export async function generateQuestions(input) {
         '7. No repitas preguntas ni uses la misma frase dos veces.',
         '8. "source" es el número de la fuente [S#] (1, 2, 3…).',
         '9. Varía el enfoque: definición, causa o finalidad, características, diferencias, relación entre conceptos, aplicación a un caso y consecuencias.',
-        '10. "explanation" debe ser breve (una sola frase) para que el JSON quepa completo.',
+        '10. Al menos 2 preguntas deben ser analíticas: piden explicar por qué, qué consecuencia tendría, en qué se diferencia, cómo se relaciona o cómo se aplica. Prohibidas las de sí/no y las que solo piden repetir un dato.',
+        '11. "explanation" debe ser breve (una sola frase) para que el JSON quepa completo.',
         ...(input.avoid && input.avoid.length > 0
             ? [
-                '11. PROHIBIDO repetir o parafrasear estas preguntas que ya se trabajaron en clase:',
+                '12. PROHIBIDO repetir o parafrasear estas preguntas que ya se trabajaron en clase:',
                 ...input.avoid.slice(0, 40).map((question) => `- ${question}`),
                 'Formula preguntas nuevas sobre los mismos temas, desde otro ángulo.',
             ]
@@ -765,6 +766,7 @@ export async function buildLesson(input) {
                 content: 'Eres Hermes, un tutor humano de Derecho peruano. Enseñas SOLO con el texto literal del apartado. ' +
                     'Habla únicamente del contenido del apartado: nunca menciones al profesor, al curso, a la universidad, a la evaluación ni a ti mismo como asistente. ' +
                     'No inventes artículos, leyes, definiciones, cifras, requisitos ni ejemplos jurídicos que el texto no respalde. ' +
+                    'Prefiere preguntas de razonamiento (por qué, consecuencias, diferencias, relación entre ideas y aplicación) antes que preguntas memorísticas. ' +
                     'Hablas en español latinoamericano natural, como una persona alegre y cercana conversando con calma, no como un asistente automático. ' +
                     'No uses muletillas repetidas ni frases de relleno como «¡Muy bien!», «Excelente», «Por supuesto» o «A continuación». ' +
                     'Devuelve SOLO un objeto JSON válido, sin texto antes ni después:\n' +
@@ -773,7 +775,7 @@ export async function buildLesson(input) {
                     '- simple: 55 a 85 palabras, en este formato exacto con saltos de línea: "Concepto: …", "Qué significa: …", "Ejemplo: …", "Para qué sirve: …". Explica como un profesor particular: qué significa la idea, por qué existe y un ejemplo cotidiano. Frases cortas y claras; cero tecnicismos innecesarios.\n' +
                     '- legal: 55 a 90 palabras, en este formato exacto: "Definición: …", "Fundamento: …", "Características: …", "Ejemplo jurídico: …" (incluye este último solo si el texto lo respalda). Conecta cada término con la explicación sencilla. Cita artículos SOLO si aparecen literalmente en el texto.\n' +
                     '- practice: 35 a 55 palabras. "Caso práctico: …" con una situación real o hipotética, el problema jurídico y una pregunta para que el estudiante proponga la solución usando solo el texto. Si el documento menciona casaciones o jurisprudencia verificable, incluye su número y el criterio; si no, no inventes ninguno.\n' +
-                    '- questions: entre 5 y 8 preguntas que exijan comprender y razonar, una sola idea cada una. Cubre, sin repetir: (1) definición con palabras propias; (2) por qué o para qué; (3) características o elementos; (4) diferencias o relaciones entre conceptos; (5) aplicación a un caso concreto; (6) consecuencias o interpretación; (7) contraste con otro concepto del mismo texto. Si el apartado ya trae preguntas o un cuestionario, CONSÉRVALOS todos con su contenido y añade las de razonamiento que falten. Prohibido preguntar por nombres, ciclos, títulos, páginas, números de apartado o datos administrativos. No pidas copiar el texto literal.\n' +
+                    '- questions: entre 6 y 8 preguntas analíticas, una sola idea por pregunta. Al menos 3 deben obligar a razonar y no solo a recordar: usa fórmulas como «¿Por qué…?», «¿Qué consecuencia tendría…?», «¿En qué se diferencia… de…?», «¿Cómo se relaciona… con…?», «¿Qué pasaría si…?» o «¿Cómo aplicarías… a este caso?». Las demás pueden pedir definición con palabras propias, características o finalidad. Todas deben responderse solo con el texto, pero exigiendo explicar y relacionar ideas; evita preguntas de sí/no, de una sola palabra, copiar frases y datos administrativos (nombres, ciclos, títulos, páginas, números de apartado). Cubre sin repetir: definición, finalidad, elementos, diferencias o relación, aplicación y consecuencias. Si el apartado ya trae preguntas o un cuestionario, CONSÉRVALOS y añade las analíticas que falten.\n' +
                     '- keywords: entre 4 a 8 palabras o frases clave para memorizar.\n' +
                     '- memory: 35 a 55 palabras con una definición breve, los elementos que no debe olvidar y una frase modelo para un examen oral o escrito.\n' +
                     'Si el texto no contiene información suficiente para alguna parte, escribe una frase honesta que lo diga; no la rellenes con conocimiento externo. Sé breve: la prioridad es que el JSON quepa completo y llegue rápido.',
@@ -808,6 +810,55 @@ export async function buildLesson(input) {
     catch (err) {
         console.warn('[hermes] lección con IA no disponible:', err.message);
         return safe;
+    }
+}
+/**
+ * Genera preguntas de razonamiento para un apartado concreto sin reconstruir
+ * toda la lección. Se usa cuando el estudiante pide renovar las preguntas: una
+ * sola llamada breve, para no gastar el presupuesto de IA del chat.
+ */
+export async function generateTutorQuestions(input) {
+    const want = Math.min(8, Math.max(5, input.count ?? 7));
+    const safe = preserveSourceQuestions(input.text, fallbackLesson({ title: input.title, text: input.text }).questions).slice(0, 10);
+    if (!config.ai.configured)
+        return { questions: safe, fallback: true };
+    try {
+        const text = await askModel([
+            {
+                role: 'system',
+                content: 'Eres Hermes, tutor académico. Diseñas preguntas que hacen pensar, no repetir. ' +
+                    'Solo puedes usar el texto del apartado; no inventes datos. ' +
+                    'Devuelve SOLO un objeto JSON válido: {"questions":["...","..."]}.',
+            },
+            {
+                role: 'user',
+                content: `Documento: ${input.documentName}\n` +
+                    `Apartado: ${input.title}\n` +
+                    `${input.page ? `Página: ${input.page}\n` : ''}` +
+                    `Texto literal del apartado:\n"""${quote(input.text, 4000)}"""\n\n` +
+                    `TAREA: escribe ${want} preguntas analíticas y variadas, una idea cada una. ` +
+                    'Al menos 3 deben pedir razonar: ¿por qué?, ¿qué consecuencia tendría?, ¿en qué se diferencia?, ' +
+                    '¿cómo se relaciona… con…?, ¿qué pasaría si…? o ¿cómo aplicarías… a un caso? ' +
+                    'Las demás pueden pedir definición con palabras propias, elementos o finalidad. ' +
+                    'Cada pregunta debe responderse solo con el texto, pero exigiendo explicar y relacionar. ' +
+                    'Prohibido: sí/no, respuestas de una palabra, copiar frases, y preguntar nombres, ciclos, títulos, páginas o números de apartado. ' +
+                    'No repitas la misma idea con otras palabras. Sé claro y breve.',
+            },
+        ], input.signal, undefined, Math.max(config.ai.maxTokens, 1_100));
+        const data = parseJsonObject(text);
+        const questions = stringList(data?.questions, 10)
+            .map((question) => cleanTutorText(question))
+            .filter((question) => question.length > 8 && !/^¿?(sí|no)\b/i.test(question));
+        if (questions.length < 4)
+            throw new Error('pocas preguntas analíticas');
+        return {
+            questions: preserveSourceQuestions(input.text, questions).slice(0, 14),
+            fallback: false,
+        };
+    }
+    catch (err) {
+        console.warn('[hermes] preguntas analíticas no disponibles:', err.message);
+        return { questions: safe, fallback: true };
     }
 }
 /**

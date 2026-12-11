@@ -202,6 +202,34 @@ export default function HermesTutor() {
     },
   });
 
+  const regenerate = useMutation({
+    mutationFn: () => hermesTutor.regenerateQuestions(docId, current?.id),
+    onMutate: () => {
+      setAvatar('thinking');
+      setNotice(null);
+      setFeedback(null);
+    },
+    onSuccess: (result) => {
+      applyState(result.state);
+      if (result.done) {
+        setAvatar('finished');
+        return;
+      }
+      setAnswer('');
+      setAvatar('idle');
+      if (result.fallback) {
+        setNotice('No se pudo consultar el modelo ahora: las preguntas se armaron con el texto literal del apartado.');
+      } else {
+        toast.success('Preguntas renovadas con enfoque de razonamiento.');
+      }
+      window.setTimeout(() => answerRef.current?.focus(), 120);
+    },
+    onError: (error) => {
+      setAvatar('error');
+      toast.error((error as Error).message);
+    },
+  });
+
   const answerMutation = useMutation({
     mutationFn: (text: string) => hermesTutor.answer(docId, text),
     onMutate: () => setAvatar('thinking'),
@@ -286,7 +314,7 @@ export default function HermesTutor() {
   });
 
   const busy =
-    explain.isPending || answerMutation.isPending || complete.isPending || skip.isPending ||
+    explain.isPending || regenerate.isPending || answerMutation.isPending || complete.isPending || skip.isPending ||
     skipQuestion.isPending || examBusy;
 
   const startExam = async () => {
@@ -816,6 +844,17 @@ export default function HermesTutor() {
                           </span>
                         </div>
                         <p className="mt-1 text-[14.5px] leading-relaxed text-fg/85">{current.question}</p>
+                        <div className="mt-2 flex justify-end">
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => regenerate.mutate()}
+                            disabled={busy}
+                            title="Generar preguntas que obliguen a razonar sobre este apartado"
+                          >
+                            <Sparkles size={13} /> {regenerate.isPending ? 'Generando preguntas…' : 'Mejorar preguntas'}
+                          </button>
+                        </div>
                       </div>
 
                       <form
