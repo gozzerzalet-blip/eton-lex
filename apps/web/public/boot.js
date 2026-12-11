@@ -5,7 +5,9 @@
  */
 (function () {
   try {
-    if (localStorage.getItem('eton-theme') === 'dark') {
+    var earlyPath = window.location.pathname;
+    var earlyHermes = earlyPath === '/hermes' || earlyPath.indexOf('/hermes/') === 0;
+    if (localStorage.getItem(earlyHermes ? 'hermes-theme' : 'eton-theme') === 'dark') {
       document.documentElement.classList.add('dark');
     }
   } catch (e) {}

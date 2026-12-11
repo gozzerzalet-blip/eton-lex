@@ -26,9 +26,10 @@ import {
 import {
   buildLesson,
   cleanTutorText,
+  finalizeQuestions,
   generateTutorQuestions,
   gradeOpenAnswer,
-  preserveSourceQuestions,
+  informativeText,
   simplifyLessonExplanation,
   type LessonMaterial,
 } from './questions.js';
@@ -400,7 +401,32 @@ export function tutorState(userId: string, documentId: string) {
   const sections = sectionsOf(userId, documentId);
   const progress = progressOf(sections);
   const current = currentOf(sections);
-  const questions = current ? parseList(current.check_questions_json) : [];
+  let questions = current ? parseList(current.check_questions_json) : [];
+
+  // Las secciones creadas antes de esta corrección guardaban también las
+  // preguntas que ya traía el documento. Se limpian al abrir la tutoría para
+  // que Hermes pregunte por la información y no por el cuestionario, sin que
+  // el estudiante tenga que regenerar nada ni reinstalar la app.
+  if (current && questions.length > 0) {
+    const sanitized = finalizeQuestions(sourceTextOf(userId, current.id), questions);
+    const changed =
+      sanitized.length !== questions.length ||
+      sanitized.some((question, index) => question !== questions[index]);
+    if (changed) {
+      questions = sanitized;
+      const index = Math.min(current.check_index, Math.max(0, questions.length - 1));
+      const first = cleanTutorText(questions[index] ?? '');
+      db.prepare(
+        `UPDATE hermes_tutor_sections
+            SET check_questions_json = ?, check_index = ?, last_question = ?,
+                updated_at = datetime('now')
+          WHERE id = ? AND user_id = ?`,
+      ).run(JSON.stringify(questions), index, first, current.id, userId);
+      current.check_questions_json = JSON.stringify(questions);
+      current.check_index = index;
+      current.last_question = first;
+    }
+  }
   const messages = (
     db
       .prepare(
@@ -515,13 +541,16 @@ async function materialFor(
   section: SectionRow,
   signal?: AbortSignal,
 ): Promise<LessonMaterial> {
-  const storedQuestions = parseList(section.check_questions_json);
+  const storedQuestions = finalizeQuestions(
+    sourceTextOf(userId, section.id),
+    parseList(section.check_questions_json),
+  );
   if (section.simple_explanation && section.legal_explanation && storedQuestions.length > 0) {
     return {
       simple: section.simple_explanation,
       legal: section.legal_explanation,
       practice: section.practice_explanation ?? '',
-      questions: preserveSourceQuestions(sourceTextOf(userId, section.id), storedQuestions),
+      questions: storedQuestions,
       keywords: parseList(section.keywords_json),
       memory: section.memory_tip ?? '',
       fallback: false,
@@ -619,7 +648,10 @@ export async function explainFor(
       simple: section.simple_explanation ?? '',
       legal: section.legal_explanation ?? '',
       practice: section.practice_explanation ?? '',
-      questions: parseList(section.check_questions_json),
+      questions: finalizeQuestions(
+        sourceTextOf(userId, section.id),
+        parseList(section.check_questions_json),
+      ),
       keywords: parseList(section.keywords_json),
       memory: section.memory_tip ?? '',
       fallback: true,
@@ -639,7 +671,7 @@ export async function explainFor(
     const source = sourceTextOf(userId, section.id);
     lesson.practice = cleanTutorText(
       `Caso práctico: piensa en una situación real relacionada con «${section.title}». ` +
-        `El documento dice: «${quote(source, 500)}». ` +
+        `El documento dice: «${quote(informativeText(source) || source, 500)}». ` +
         'Identifica el problema jurídico, la regla que lo resuelve y la consecuencia. ' +
         'Explícalo con tus palabras usando solo lo que dice el texto.',
     );
@@ -803,6 +835,11 @@ export async function regenerateQuestionsFor(userId: string, documentId: string,
   if (!section) return { done: true as const, state: tutorState(userId, documentId) };
 
   const source = sourceTextOf(userId, section.id);
+  const generic = [
+    `Con tus palabras, ¿qué significa «${section.title}» y por qué es importante según el documento?`,
+    `¿Qué características o elementos del documento definen «${section.title}»?`,
+    `¿Cómo aplicarías «${section.title}» a un caso concreto relacionado con el texto?`,
+  ];
   const result = await timed(
     QUESTIONS_TIMEOUT_MS,
     (signal) =>
@@ -814,10 +851,11 @@ export async function regenerateQuestionsFor(userId: string, documentId: string,
         count: 7,
         signal,
       }),
-    () => ({ questions: preserveSourceQuestions(source, []), fallback: true }),
+    () => ({ questions: finalizeQuestions(source, generic), fallback: true }),
   );
 
-  const questions = preserveSourceQuestions(source, result.questions).slice(0, 14);
+  let questions = finalizeQuestions(source, result.questions).slice(0, 14);
+  if (questions.length === 0) questions = finalizeQuestions(source, generic);
   const first = cleanTutorText(questions[0] ?? '');
   db.prepare(
     `UPDATE hermes_tutor_sections

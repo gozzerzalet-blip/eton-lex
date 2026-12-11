@@ -60,6 +60,20 @@ function similarQuestion(a: string, b: string): boolean {
   return shared / Math.min(left.size, right.size) >= 0.7;
 }
 
+/**
+ * Solo descarta una pregunta si realmente copia la del documento. No basta con
+ * compartir un concepto: una pregunta analítica sobre el mismo tema es válida.
+ */
+function copiesSourceQuestion(question: string, source: string): boolean {
+  if (questionKey(question) === questionKey(source)) return true;
+  const left = new Set(contentTerms(question).map((term) => term.slice(0, 6)));
+  const right = new Set(contentTerms(source).map((term) => term.slice(0, 6)));
+  if (left.size < 3 || right.size < 3) return false;
+  let shared = 0;
+  for (const term of left) if (right.has(term)) shared += 1;
+  return shared / Math.max(left.size, right.size) >= 0.75;
+}
+
 export function withoutRepeats(questions: HermesQuestion[], avoid: string[] | undefined): HermesQuestion[] {
   if (!avoid || avoid.length === 0) return questions;
   return questions.filter((question) => !avoid.some((used) => similarQuestion(question.prompt, used)));
@@ -103,6 +117,55 @@ function sourceBlock(chunks: HermesChunk[], documentName: string): string {
     .join('\n\n');
 }
 
+/**
+ * Deja solo el contenido expositivo. Hermes debe preguntar por lo que el
+ * material enseña, no por las preguntas, cuestionarios o ejercicios que el
+ * propio archivo ya trae. Se eliminan las líneas y oraciones interrogativas
+ * antes de enviar el texto al modelo y antes de usar el generador literal.
+ */
+export function informativeText(text: string): string {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .filter((line) => !isQuizInstruction(line));
+
+  return lines
+    .join(' ')
+    .split(/(?<=[.!?])\s+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean)
+    .filter((sentence) => !isQuizInstruction(sentence) && !/\?\s*$/.test(sentence))
+    .join(' ')
+    .trim();
+}
+
+const QUIZ_INSTRUCTION =
+  /^(?:cuestionario|autoevaluaci[oó]n|evaluaci[oó]n|actividad(?:es)?|ejercicios?|pr[aá]cticas?|taller|tarea|consigna|preguntas?|responde|resuelve|marca|selecciona|completa|lee\s+y\s+responde)\b/i;
+
+function isQuizInstruction(value: string): boolean {
+  return QUIZ_INSTRUCTION.test(value.trim());
+}
+
+/** El texto se usa para preguntar, nunca para hablar de la evaluación. */
+function isMetaQuestion(question: string): boolean {
+  const folded = fold(question);
+  if (/\b(?:cuestionario|autoevaluacion|hoja de respuestas|clave de respuestas)\b/.test(folded)) return true;
+  if (/\bpreguntas?\b/.test(folded)) {
+    if (
+      /\b(?:la|esta|esa|dicha|anterior|siguiente|primera|segunda|tercera|ultima|del|de la|de las|este|ese)\s+preguntas?\b/.test(
+        folded,
+      )
+    ) {
+      return true;
+    }
+    if (/^(?:que|cual|como|por que|para que|cuando|donde|quien|cuantas?)\b.{0,45}\bpreguntas?\b/.test(folded)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function kindsForRequest(types: string[], mode: string, difficulty: string): HermesQuestionKind[] {
   const requested = types.filter((t): t is HermesQuestionKind => ALL_KINDS.includes(t as HermesQuestionKind));
   if (requested.length) return requested;
@@ -115,6 +178,17 @@ function kindsForRequest(types: string[], mode: string, difficulty: string): Her
   return difficulty === 'facil'
     ? ['multiple', 'truefalse', 'definition']
     : ['multiple', 'truefalse', 'definition', 'open', 'cloze'];
+}
+
+/**
+ * Prepara las fuentes para preguntar: quita cuestionarios y consignas y
+ * conserva solo la información expositiva. Si un fragmento queda vacío, no se
+ * usa como fuente; nunca se rellena con las preguntas del propio material.
+ */
+function informativeChunks(chunks: HermesChunk[]): HermesChunk[] {
+  return chunks
+    .map((chunk) => ({ ...chunk, text: informativeText(chunk.text) }))
+    .filter((chunk) => chunk.text.length >= 60);
 }
 
 export async function generateQuestions(input: {
@@ -130,9 +204,10 @@ export async function generateQuestions(input: {
   signal?: AbortSignal;
 }): Promise<{ questions: HermesQuestion[]; generatedBy: 'ai' | 'fallback'; note: string | null }> {
   const kinds = kindsForRequest(input.types, input.mode, input.difficulty);
+  const chunks = informativeChunks(input.chunks);
   const fallback = () =>
     buildExtractiveQuestions({
-      chunks: input.chunks,
+      chunks,
       documentId: input.documentId,
       documentName: input.documentName,
       count: input.count,
@@ -147,11 +222,18 @@ export async function generateQuestions(input: {
       note: 'La IA no está configurada en el servidor. Las preguntas se construyeron con frases literales del documento.',
     };
   }
+  if (chunks.length === 0) {
+    return {
+      questions: [],
+      generatedBy: 'fallback',
+      note: 'El material no contiene información expositiva suficiente: solo preguntas, consignas o ejercicios. Hermes no pregunta sobre las preguntas del documento.',
+    };
+  }
 
   // Se conservan todas las fuentes seleccionadas (hasta 12), no solo las
   // primeras: así el examen puede recorrer el documento completo. Si hay más
   // fuentes que preguntas, el modelo debe repartirlas y no quedarse en el inicio.
-  const selected = input.chunks.slice(0, Math.min(12, Math.max(4, input.chunks.length)));
+  const selected = chunks.slice(0, Math.min(12, Math.max(4, chunks.length)));
   const prompt = [
     'FUENTES REALES DEL ESTUDIANTE (única base permitida):',
     sourceBlock(selected, input.documentName),
@@ -178,9 +260,10 @@ export async function generateQuestions(input: {
     '9. Varía el enfoque: definición, causa o finalidad, características, diferencias, relación entre conceptos, aplicación a un caso y consecuencias.',
     '10. Al menos 2 preguntas deben ser analíticas: piden explicar por qué, qué consecuencia tendría, en qué se diferencia, cómo se relaciona o cómo se aplica. Prohibidas las de sí/no y las que solo piden repetir un dato.',
     '11. "explanation" debe ser breve (una sola frase) para que el JSON quepa completo.',
+    '12. No preguntes sobre las preguntas, el cuestionario o los ejercicios que aparezcan en el material: usa solo sus afirmaciones expositivas.',
     ...(input.avoid && input.avoid.length > 0
       ? [
-          '12. PROHIBIDO repetir o parafrasear estas preguntas que ya se trabajaron en clase:',
+          '13. PROHIBIDO repetir o parafrasear estas preguntas que ya se trabajaron en clase:',
           ...input.avoid.slice(0, 40).map((question) => `- ${question}`),
           'Formula preguntas nuevas sobre los mismos temas, desde otro ángulo.',
         ]
@@ -898,13 +981,23 @@ function questionKey(value: string): string {
     .trim();
 }
 
-/** Une las preguntas del documento con las generadas, sin duplicar. */
-export function preserveSourceQuestions(text: string, questions: string[]): string[] {
+/** Une y limpia las preguntas generadas, sin copiar las del documento. */
+export function finalizeQuestions(text: string, questions: string[]): string[] {
+  // Las preguntas que ya venían en el material sirven solo para detectar
+  // duplicados: nunca se muestran ni se anteponen a las nuevas.
+  const sourceQuestions = questionsFromText(text);
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const question of [...questionsFromText(text), ...questions]) {
+  for (const raw of questions) {
+    const question = cleanTutorText(raw).trim();
+    if (!question || isMetaQuestion(question)) continue;
     const key = questionKey(question);
     if (!key || seen.has(key)) continue;
+    if (
+      sourceQuestions.some((source) => copiesSourceQuestion(question, source))
+    ) {
+      continue;
+    }
     seen.add(key);
     out.push(question);
   }
@@ -919,8 +1012,13 @@ export async function buildLesson(input: {
   signal?: AbortSignal;
 }): Promise<LessonMaterial> {
   const title = input.title.trim() || 'este apartado';
-  const safe = cleanLesson(fallbackLesson({ title, text: input.text }));
-  safe.questions = preserveSourceQuestions(input.text, safe.questions);
+  // La explicación y las preguntas se construyen sin el cuestionario que a
+  // veces viene dentro del material: así Hermes pregunta por la información,
+  // no por las preguntas que ya estaban escritas.
+  const informative = informativeText(input.text);
+  const source = informative || input.text;
+  const safe = cleanLesson(fallbackLesson({ title, text: source }));
+  safe.questions = finalizeQuestions(input.text, safe.questions);
   if (!config.ai.configured) return safe;
 
   try {
@@ -941,7 +1039,7 @@ export async function buildLesson(input: {
             '- simple: 55 a 85 palabras, en este formato exacto con saltos de línea: "Concepto: …", "Qué significa: …", "Ejemplo: …", "Para qué sirve: …". Explica como un profesor particular: qué significa la idea, por qué existe y un ejemplo cotidiano. Frases cortas y claras; cero tecnicismos innecesarios.\n' +
             '- legal: 55 a 90 palabras, en este formato exacto: "Definición: …", "Fundamento: …", "Características: …", "Ejemplo jurídico: …" (incluye este último solo si el texto lo respalda). Conecta cada término con la explicación sencilla. Cita artículos SOLO si aparecen literalmente en el texto.\n' +
             '- practice: 35 a 55 palabras. "Caso práctico: …" con una situación real o hipotética, el problema jurídico y una pregunta para que el estudiante proponga la solución usando solo el texto. Si el documento menciona casaciones o jurisprudencia verificable, incluye su número y el criterio; si no, no inventes ninguno.\n' +
-            '- questions: entre 6 y 8 preguntas analíticas, una sola idea por pregunta. Al menos 3 deben obligar a razonar y no solo a recordar: usa fórmulas como «¿Por qué…?», «¿Qué consecuencia tendría…?», «¿En qué se diferencia… de…?», «¿Cómo se relaciona… con…?», «¿Qué pasaría si…?» o «¿Cómo aplicarías… a este caso?». Las demás pueden pedir definición con palabras propias, características o finalidad. Todas deben responderse solo con el texto, pero exigiendo explicar y relacionar ideas; evita preguntas de sí/no, de una sola palabra, copiar frases y datos administrativos (nombres, ciclos, títulos, páginas, números de apartado). Cubre sin repetir: definición, finalidad, elementos, diferencias o relación, aplicación y consecuencias. Si el apartado ya trae preguntas o un cuestionario, CONSÉRVALOS y añade las analíticas que falten.\n' +
+            '- questions: entre 6 y 8 preguntas analíticas, una sola idea por pregunta. Al menos 3 deben obligar a razonar y no solo a recordar: usa fórmulas como «¿Por qué…?», «¿Qué consecuencia tendría…?», «¿En qué se diferencia… de…?», «¿Cómo se relaciona… con…?», «¿Qué pasaría si…?» o «¿Cómo aplicarías… a este caso?». Las demás pueden pedir definición con palabras propias, características o finalidad. Todas deben responderse solo con el texto, pero exigiendo explicar y relacionar ideas; evita preguntas de sí/no, de una sola palabra, copiar frases y datos administrativos (nombres, ciclos, títulos, páginas, números de apartado). Cubre sin repetir: definición, finalidad, elementos, diferencias o relación, aplicación y consecuencias. IGNORA cualquier pregunta, cuestionario, actividad o enunciado de ejercicio que aparezca en el texto: no lo copies ni preguntes sobre él; extrae solo la información expositiva y formula las preguntas a partir de ella.\n' +
             '- keywords: entre 4 a 8 palabras o frases clave para memorizar.\n' +
             '- memory: 35 a 55 palabras con una definición breve, los elementos que no debe olvidar y una frase modelo para un examen oral o escrito.\n' +
             'Si el texto no contiene información suficiente para alguna parte, escribe una frase honesta que lo diga; no la rellenes con conocimiento externo. Sé breve: la prioridad es que el JSON quepa completo y llegue rápido.',
@@ -952,7 +1050,7 @@ export async function buildLesson(input: {
             `Documento: ${input.documentName}\n` +
             `Apartado: ${title}\n` +
             `${input.page ? `Página: ${input.page}\n` : ''}` +
-            `Texto literal del apartado:\n"""${quote(input.text, 4000)}"""`,
+            `Texto literal del apartado:\n"""${quote(source, 4000)}"""`,
         },
       ],
       input.signal,
@@ -968,14 +1066,20 @@ export async function buildLesson(input: {
     const keywords = stringList(data?.keywords, 8);
     const memory = typeof data?.memory === 'string' ? data.memory.trim() : '';
     if (!simple || !legal) throw new Error('material incompleto');
+    let finalQuestions = finalizeQuestions(
+      input.text,
+      questions.length ? questions : safe.questions,
+    );
+    if (finalQuestions.length === 0) {
+      // Nunca se deja la etapa sin preguntas: se usan las genéricas del
+      // apartado, que no copian el cuestionario del documento.
+      finalQuestions = fallbackLesson({ title, text: source }).questions;
+    }
     return cleanLesson({
       simple,
       legal,
       practice: practice || safe.practice,
-      questions: preserveSourceQuestions(
-        input.text,
-        questions.length ? questions : safe.questions,
-      ),
+      questions: finalQuestions,
       keywords: keywords.length ? keywords : safe.keywords,
       memory: memory || safe.memory,
       fallback: false,
@@ -1000,10 +1104,15 @@ export async function generateTutorQuestions(input: {
   signal?: AbortSignal;
 }): Promise<{ questions: string[]; fallback: boolean }> {
   const want = Math.min(8, Math.max(5, input.count ?? 7));
-  const safe = preserveSourceQuestions(
+  const informative = informativeText(input.text);
+  const source = informative || input.text;
+  let safe = finalizeQuestions(
     input.text,
-    fallbackLesson({ title: input.title, text: input.text }).questions,
+    fallbackLesson({ title: input.title, text: source }).questions,
   ).slice(0, 10);
+  if (safe.length === 0) {
+    safe = fallbackLesson({ title: input.title, text: source }).questions.slice(0, 10);
+  }
   if (!config.ai.configured) return { questions: safe, fallback: true };
 
   try {
@@ -1014,6 +1123,8 @@ export async function generateTutorQuestions(input: {
           content:
             'Eres Hermes, tutor académico. Diseñas preguntas que hacen pensar, no repetir. ' +
             'Solo puedes usar el texto del apartado; no inventes datos. ' +
+            'No preguntes sobre las preguntas, el cuestionario, la evaluación ni los ejercicios que aparezcan en el material: ' +
+            'ignóralos y formula tus preguntas solo con la información expositiva. ' +
             'Devuelve SOLO un objeto JSON válido: {"questions":["...","..."]}.',
         },
         {
@@ -1022,13 +1133,14 @@ export async function generateTutorQuestions(input: {
             `Documento: ${input.documentName}\n` +
             `Apartado: ${input.title}\n` +
             `${input.page ? `Página: ${input.page}\n` : ''}` +
-            `Texto literal del apartado:\n"""${quote(input.text, 4000)}"""\n\n` +
+            `Texto literal del apartado:\n"""${quote(source, 4000)}"""\n\n` +
             `TAREA: escribe ${want} preguntas analíticas y variadas, una idea cada una. ` +
             'Al menos 3 deben pedir razonar: ¿por qué?, ¿qué consecuencia tendría?, ¿en qué se diferencia?, ' +
             '¿cómo se relaciona… con…?, ¿qué pasaría si…? o ¿cómo aplicarías… a un caso? ' +
             'Las demás pueden pedir definición con palabras propias, elementos o finalidad. ' +
             'Cada pregunta debe responderse solo con el texto, pero exigiendo explicar y relacionar. ' +
             'Prohibido: sí/no, respuestas de una palabra, copiar frases, y preguntar nombres, ciclos, títulos, páginas o números de apartado. ' +
+            'Prohibido también preguntar sobre las preguntas o el cuestionario del documento: usa solo lo que el texto enseña. ' +
             'No repitas la misma idea con otras palabras. Sé claro y breve.',
         },
       ],
@@ -1038,12 +1150,15 @@ export async function generateTutorQuestions(input: {
     );
 
     const data = parseJsonObject(text) as Record<string, unknown> | null;
-    const questions = stringList(data?.questions, 10)
-      .map((question) => cleanTutorText(question))
-      .filter((question) => question.length > 8 && !/^¿?(sí|no)\b/i.test(question));
+    const questions = finalizeQuestions(
+      input.text,
+      stringList(data?.questions, 10)
+        .map((question) => cleanTutorText(question))
+        .filter((question) => question.length > 8 && !/^¿?(sí|no)\b/i.test(question)),
+    );
     if (questions.length < 4) throw new Error('pocas preguntas analíticas');
     return {
-      questions: preserveSourceQuestions(input.text, questions).slice(0, 14),
+      questions: questions.slice(0, 14),
       fallback: false,
     };
   } catch (err) {

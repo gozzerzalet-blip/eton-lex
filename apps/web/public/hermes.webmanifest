@@ -6,7 +6,7 @@
   "lang": "es-PE",
   "dir": "ltr",
   "start_url": "/hermes",
-  "scope": "/",
+  "scope": "/hermes",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "any",

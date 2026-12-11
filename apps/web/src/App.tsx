@@ -8,6 +8,7 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import HermesAuth from './pages/HermesAuth';
 import HermesSettings from './pages/HermesSettings';
+import HermesNotFound from './pages/HermesNotFound';
 import Dashboard from './pages/Dashboard';
 import AiChat from './pages/AiChat';
 import Tutor from './pages/Tutor';
@@ -131,12 +132,14 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const theme = (user as { theme?: string } | null)?.theme;
-    const stored = localStorage.getItem('eton-theme');
+    const isHermesPath = location.pathname === '/hermes' || location.pathname.startsWith('/hermes/');
+    const key = isHermesPath ? 'hermes-theme' : 'eton-theme';
+    const theme = isHermesPath ? null : (user as { theme?: string } | null)?.theme;
+    const stored = localStorage.getItem(key);
     const dark = (theme ?? stored ?? 'light') === 'dark';
     document.documentElement.classList.toggle('dark', dark);
-    if (theme) localStorage.setItem('eton-theme', dark ? 'dark' : 'light');
-  }, [user]);
+    if (theme) localStorage.setItem(key, dark ? 'dark' : 'light');
+  }, [user, location.pathname]);
 
   // SEO: solo las páginas públicas se indexan. Las rutas con sesión
   // (panel, mensajes, perfiles, conversaciones, administración) quedan
@@ -239,6 +242,7 @@ export default function App() {
         <Route path="/hermes/perfil/:id" element={<Profile />} />
         <Route path="/hermes/personalizar" element={<HermesCustomize />} />
         <Route path="/hermes/configuracion" element={<HermesSettings />} />
+        <Route path="/hermes/*" element={<HermesNotFound />} />
       </Route>
       <Route
         element={

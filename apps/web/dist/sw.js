@@ -11,13 +11,14 @@
  * Al cambiar VERSION se invalidan las cachés antiguas en la activación.
  */
 
-const VERSION = 'eton-lex-v33';
+const VERSION = 'eton-lex-v34';
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const CACHE_PREFIX = 'eton-lex-';
 
 const SHELL_ASSETS = [
   '/',
+  '/hermes',
   '/manifest.webmanifest',
   '/favicon.svg',
   '/icon-192.png',
@@ -92,6 +93,46 @@ const OFFLINE_HTML = `<!doctype html>
     <p class="muted">No pudimos cargar ETON LEX porque no hay red disponible.
       Tus datos guardados en este dispositivo siguen intactos.</p>
     <a class="retry" href="/">Reintentar</a>
+  </main>
+</body>
+</html>`;
+
+const HERMES_OFFLINE_HTML = `<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sin conexión — Hermes</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: #F1F1F3; color: #0A0A0A;
+    font-family: Arial, system-ui, -apple-system, 'Segoe UI', sans-serif; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #0A0A0B; color: #F4F4F6; }
+    .card { background: #121214 !important; border-color: #2C2C30 !important; }
+  }
+  .card { background: #fff; border: 1px solid #E0E0E3; border-radius: 24px;
+    padding: 40px 32px; max-width: 380px; text-align: center;
+    box-shadow: 0 24px 60px -40px rgba(0,0,0,.5); }
+  .mark { width: 64px; height: 64px; margin: 0 auto 20px; border-radius: 18px;
+    display: grid; place-items: center; overflow: hidden;
+    border: 1px solid #E0E0E3; background: #F5F5F7; }
+  .mark img { width: 100%; height: 100%; object-fit: contain; }
+  h1 { font-size: 19px; margin: 0 0 8px; }
+  p { font-size: 13px; line-height: 1.6; margin: 0 0 24px; opacity: .55; }
+  a.retry { display: inline-block; text-decoration: none; font-size: 13px;
+    font-weight: 500; border-radius: 999px; padding: 12px 22px;
+    background: #0A0A0A; color: #fff; }
+  @media (prefers-color-scheme: dark) { a.retry { background: #F4F4F6; color: #0A0A0B; } }
+</style>
+</head>
+<body>
+  <main class="card">
+    <div class="mark"><img src="/hermes-icon-192.png" alt="Hermes" /></div>
+    <h1>Sin conexión</h1>
+    <p>No pudimos cargar Hermes porque no hay red disponible. Tus documentos y tu progreso guardados siguen intactos.</p>
+    <a class="retry" href="/hermes">Reintentar</a>
   </main>
 </body>
 </html>`;
@@ -188,6 +229,17 @@ self.addEventListener('notificationclick', (event) => {
 
 async function networkFirstNavigation(request) {
   const cache = await caches.open(RUNTIME_CACHE);
+  const url = new URL(request.url);
+  const isHermes = url.pathname === '/hermes' || url.pathname.startsWith('/hermes/');
+  const offline = isHermes ? HERMES_OFFLINE_HTML : OFFLINE_HTML;
+  const fallbackPaths = isHermes ? ['/hermes'] : ['/'];
+  const cachedShell = async () => {
+    for (const path of fallbackPaths) {
+      const hit = await caches.match(path, { ignoreSearch: true });
+      if (hit) return hit;
+    }
+    return null;
+  };
   try {
     const response = await fetchWithTimeout(request, 4500);
     if (response.ok) {
@@ -196,18 +248,18 @@ async function networkFirstNavigation(request) {
       return response;
     }
     // 4xx/5xx de un proxy o del servidor (por ejemplo, mientras Suga reinicia):
-    // mejor la última copia de esa misma ruta que una página de error.
+    // mejor la última copia de esa misma ruta que una página de error. Hermes
+    // nunca cae en la portada de ETON LEX.
     return (
       (await caches.match(request, { ignoreSearch: true })) ||
-      (await caches.match('/', { ignoreSearch: true })) ||
+      (await cachedShell()) ||
       response
     );
   } catch {
     const cached =
-      (await caches.match(request, { ignoreSearch: true })) ||
-      (await caches.match('/', { ignoreSearch: true }));
+      (await caches.match(request, { ignoreSearch: true })) || (await cachedShell());
     if (cached) return cached;
-    return new Response(OFFLINE_HTML, {
+    return new Response(offline, {
       status: 200,
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
     });

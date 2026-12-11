@@ -14,10 +14,13 @@ páginas y no rellena preguntas cuando el archivo no tiene texto legible.
 | ETON LEX | https://a7yp4cd07ujg-production-zay69hs2.us-central1.suga.run/ |
 
 Hermes tiene su propio HTML inicial, canonical, iconos, manifest
-(`/hermes.webmanifest`) y datos estructurados. Comparte dominio, backend de
-cuentas y base de datos con ETON LEX por la arquitectura actual; no comparte su
-armazón, su navegación ni su identidad visual. Un dominio o servicio de hosting
-totalmente separado requeriría otro plan/host y separar usuarios y datos.
+(`/hermes.webmanifest`, con ámbito `/hermes`), página 404 y datos estructurados.
+Comparte dominio, backend de cuentas y base de datos con ETON LEX por la
+arquitectura actual; no comparte su armazón, su navegación ni su identidad
+visual. Si el service worker no puede cargar una ruta de Hermes, usa solo la
+copia de `/hermes` o una pantalla sin conexión propia: nunca muestra la portada
+de ETON LEX. Un dominio o servicio de hosting totalmente separado requeriría
+otro plan/host y separar usuarios y datos.
 
 ## Cobertura, velocidad y actualizaciones
 
@@ -25,8 +28,10 @@ totalmente separado requeriría otro plan/host y separar usuarios y datos.
   archivo (hasta 12 apartados, incluido el final) y exigen definiciones,
   diferencias, relación causa-efecto, aplicación y consecuencias. La tutoría pide
   entre 6 y 8 preguntas por apartado, con al menos 3 de razonamiento (por qué,
-  consecuencias, diferencias, relación o aplicación), y conserva las que ya trae
-  el documento. En la etapa «Comprobar» hay un botón **Mejorar preguntas** que
+  consecuencias, diferencias, relación o aplicación). Hermes pregunta solo por la
+  información expositiva: descarta las preguntas, cuestionarios, actividades y
+  ejercicios que el propio archivo traiga escritos, y no los copia ni los usa
+  como fuente. En la etapa «Comprobar» hay un botón **Mejorar preguntas** que
   renueva solo ese apartado en una llamada breve, sin reconstruir la lección.
 - **Sin límites de salida truncados**: las preguntas usan un presupuesto de
   tokens proporcional a la cantidad pedida (`500 + 190 × preguntas`), separado
