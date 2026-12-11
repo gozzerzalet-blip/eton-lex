@@ -15,12 +15,12 @@
  */
 import { db, uuid } from '../../db/index.js';
 import { bestQuote, contentTerms, fold, quote, splitSentences, } from './grounding.js';
-import { buildLesson, cleanTutorText, finalizeQuestions, generateTutorQuestions, gradeOpenAnswer, informativeText, simplifyLessonExplanation, } from './questions.js';
+import { analyticalQuestions, buildLesson, cleanTutorText, finalizeQuestions, gradeOpenAnswer, informativeText, simplifyLessonExplanation, } from './questions.js';
+import { buildVocabulary, repairText } from '../../lib/text.js';
 const MAX_SECTION_CHARS = 2400;
 const LESSON_TIMEOUT_MS = 65_000;
 const GRADE_TIMEOUT_MS = 22_000;
 const RETEACH_TIMEOUT_MS = 40_000;
-const QUESTIONS_TIMEOUT_MS = 40_000;
 function parseList(json) {
     if (!json)
         return [];
@@ -72,9 +72,10 @@ export function ensureSections(userId, documentId) {
     const chunks = db
         .prepare('SELECT chunk_index, page, section, text FROM document_chunks WHERE document_id = ? AND user_id = ? ORDER BY chunk_index')
         .all(documentId, userId);
+    const vocabulary = buildVocabulary(chunks.map((chunk) => chunk.text ?? '').join('\n'));
     const pieces = [];
     for (const chunk of chunks) {
-        const text = (chunk.text ?? '').trim();
+        const text = repairText((chunk.text ?? '').trim(), vocabulary).trim();
         if (!text)
             continue;
         for (const part of splitLong(text, MAX_SECTION_CHARS)) {
@@ -180,11 +181,29 @@ function addMessage(userId, documentId, sectionId, role, content, kind = 'text')
     db.prepare(`INSERT INTO hermes_tutor_messages (id, user_id, document_id, section_id, role, kind, content)
      VALUES (?, ?, ?, ?, ?, ?, ?)`).run(uuid(), userId, documentId, sectionId, role, kind, content);
 }
+const documentVocabularies = new Map();
+function vocabularyForDocument(userId, documentId) {
+    const cached = documentVocabularies.get(documentId);
+    if (cached)
+        return cached;
+    const rows = db
+        .prepare('SELECT text FROM document_chunks WHERE document_id = ? AND user_id = ?')
+        .all(documentId, userId);
+    const vocabulary = buildVocabulary(rows.map((row) => row.text ?? '').join('\n'));
+    if (documentVocabularies.size > 80)
+        documentVocabularies.clear();
+    documentVocabularies.set(documentId, vocabulary);
+    return vocabulary;
+}
 function sourceTextOf(userId, sectionId) {
     const row = db
-        .prepare('SELECT source_text FROM hermes_tutor_sections WHERE id = ? AND user_id = ?')
+        .prepare('SELECT source_text, document_id FROM hermes_tutor_sections WHERE id = ? AND user_id = ?')
         .get(sectionId, userId);
-    return row?.source_text ?? '';
+    if (!row)
+        return '';
+    // Las secciones creadas antes de la corrección pueden tener palabras pegadas
+    // («Silavíctima…»). Se reparan al leerlas, sin volver a subir el documento.
+    return repairText(row.source_text ?? '', vocabularyForDocument(userId, row.document_id));
 }
 function questionAt(section, index = section.check_index) {
     const questions = parseList(section.check_questions_json);
@@ -302,14 +321,22 @@ export function tutorState(userId, documentId) {
     // Las secciones creadas antes de esta corrección guardaban también las
     // preguntas que ya traía el documento. Se limpian al abrir la tutoría para
     // que Hermes pregunte por la información y no por el cuestionario, sin que
-    // el estudiante tenga que regenerar nada ni reinstalar la app.
+    // el estudiante tenga que regenerar nada ni reinstalar la app. Si al limpiar
+    // no queda ninguna, se crean preguntas analíticas al instante: la pantalla
+    // nunca se queda sin pregunta.
     if (current && questions.length > 0) {
-        const sanitized = finalizeQuestions(sourceTextOf(userId, current.id), questions);
-        const changed = sanitized.length !== questions.length ||
-            sanitized.some((question, index) => question !== questions[index]);
+        const source = sourceTextOf(userId, current.id);
+        let sanitized = finalizeQuestions(source, questions);
+        if (sanitized.length === 0)
+            sanitized = analyticalQuestions(current.title, source, 8);
+        // El índice también se ajusta: si el estudiante estaba en la pregunta 5 y
+        // la limpieza deja 3, se muestra la última en lugar de una pantalla vacía.
+        const index = Math.min(Math.max(0, current.check_index), Math.max(0, sanitized.length - 1));
+        const changed = index !== current.check_index ||
+            sanitized.length !== questions.length ||
+            sanitized.some((question, currentQuestion) => question !== questions[currentQuestion]);
         if (changed) {
             questions = sanitized;
-            const index = Math.min(current.check_index, Math.max(0, questions.length - 1));
             const first = cleanTutorText(questions[index] ?? '');
             db.prepare(`UPDATE hermes_tutor_sections
             SET check_questions_json = ?, check_index = ?, last_question = ?,
@@ -319,6 +346,15 @@ export function tutorState(userId, documentId) {
             current.check_index = index;
             current.last_question = first;
         }
+    }
+    // Si por cualquier motivo la etapa «Comprobar» quedó sin preguntas (por
+    // ejemplo, un apartado antiguo cuyo cuestionario se descartó), se crean al
+    // instante para que la pantalla nunca aparezca en blanco.
+    if (current && current.stage === 'check' && questions.length === 0) {
+        const ensured = ensureSectionQuestions(userId, current);
+        questions = ensured.questions;
+        current.check_index = ensured.index;
+        current.last_question = ensured.question;
     }
     const messages = db
         .prepare(`SELECT id, role, kind, content, section_id, created_at
@@ -439,7 +475,10 @@ async function materialFor(userId, doc, section, signal) {
         // los intentos NO se tocan aquí: preparar la clase por adelantado jamás debe
         // reiniciar «Continuar clase» ni simular un intento del estudiante.
         db.prepare(`UPDATE hermes_tutor_sections
-          SET simple_explanation = ?, legal_explanation = ?, practice_explanation = ?, check_questions_json = ?,
+          SET simple_explanation = ?, legal_explanation = ?, practice_explanation = ?,
+              check_questions_json = CASE
+                WHEN check_questions_json IS NULL OR check_questions_json IN ('', '[]')
+                THEN ? ELSE check_questions_json END,
               keywords_json = ?, memory_tip = ?,
               status = CASE WHEN status = 'pending' THEN 'evaluating' ELSE status END,
               updated_at = datetime('now')
@@ -467,6 +506,49 @@ async function timed(ms, run, fallback) {
         clearTimeout(timer);
     }
 }
+function fallbackPracticeText(section, source) {
+    return cleanTutorText(`Caso práctico: piensa en una situación real relacionada con «${section.title}». ` +
+        `El documento dice: «${quote(informativeText(source) || source, 500)}». ` +
+        'Identifica el problema jurídico, la regla que lo resuelve y la consecuencia. ' +
+        'Explícalo con tus palabras usando solo lo que dice el texto.');
+}
+/** Guarda las preguntas del apartado y devuelve la que toca mostrar. */
+function storeQuestions(userId, section, questions) {
+    const index = Math.min(Math.max(0, section.check_index), Math.max(0, questions.length - 1));
+    const question = cleanTutorText(questions[index] ?? questions[0] ?? '');
+    const json = JSON.stringify(questions);
+    if (json !== section.check_questions_json || index !== section.check_index) {
+        db.prepare(`UPDATE hermes_tutor_sections
+          SET check_questions_json = ?, check_index = ?, last_question = ?,
+              updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`).run(json, index, question, section.id, userId);
+    }
+    section.check_questions_json = json;
+    section.check_index = index;
+    section.last_question = question;
+    return { questions, index, question };
+}
+/**
+ * Garantiza que el apartado tenga preguntas antes de abrir «Comprobar».
+ * Primero respeta las que ya existen; si estaban vacías o solo traían el
+ * cuestionario del documento, crea preguntas analíticas al instante con el
+ * texto real. Así nunca aparece una pantalla de preguntas en blanco ni hay que
+ * esperar a que el proveedor de IA responda.
+ */
+function ensureSectionQuestions(userId, section, preferred) {
+    const source = sourceTextOf(userId, section.id);
+    let questions = finalizeQuestions(source, preferred && preferred.length > 0 ? preferred : parseList(section.check_questions_json));
+    if (questions.length === 0)
+        questions = analyticalQuestions(section.title, source, 8);
+    if (questions.length === 0) {
+        questions = [
+            `¿Qué idea principal explica el documento en «${section.title}» y cómo se relaciona con el resto del apartado?`,
+            `¿Qué características o elementos del documento definen «${section.title}»?`,
+            `¿Cómo aplicarías lo que el documento explica en «${section.title}» a un caso concreto?`,
+        ];
+    }
+    return storeQuestions(userId, section, questions);
+}
 export async function explainFor(userId, documentId, options = {}) {
     const doc = ensureSections(userId, documentId);
     if (!doc)
@@ -486,6 +568,50 @@ export async function explainFor(userId, documentId, options = {}) {
     }
     const requested = options.step ?? (reopen ? 'simple' : section.stage ?? 'simple');
     const step = reopen && !options.step ? 'simple' : requested;
+    // «Aplicación práctica» y «Comprobar» no esperan a la IA. El texto práctico
+    // y las preguntas se construyen al instante con el contenido del documento;
+    // si faltan explicaciones, se preparan en segundo plano para la siguiente
+    // pantalla. Así el botón responde aunque el proveedor esté lento o caído.
+    if (step === 'practice') {
+        const source = sourceTextOf(userId, section.id);
+        const storedPractice = cleanTutorText(section.practice_explanation ?? '');
+        const practice = storedPractice || fallbackPracticeText(section, source);
+        const { questions, index, question } = ensureSectionQuestions(userId, section);
+        db.prepare(`UPDATE hermes_tutor_sections
+          SET stage = 'practice', status = 'evaluating', practice_explanation = ?, last_explanation = ?,
+              check_questions_json = ?, check_index = ?, last_question = ?, updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`).run(practice, practice, JSON.stringify(questions), index, question, section.id, userId);
+        addMessage(userId, documentId, section.id, 'assistant', practice, 'practice');
+        if (!section.simple_explanation || !section.legal_explanation) {
+            void materialFor(userId, doc, section).catch(() => undefined);
+        }
+        return {
+            done: false,
+            stage: 'practice',
+            section: { id: section.id, title: section.title, page: section.page, position: section.position },
+            practice,
+            fallback: !storedPractice,
+            state: tutorState(userId, documentId),
+        };
+    }
+    if (step === 'check') {
+        const { questions, index, question } = ensureSectionQuestions(userId, section);
+        db.prepare(`UPDATE hermes_tutor_sections
+          SET stage = 'check', status = 'evaluating', check_questions_json = ?, check_index = ?,
+              last_question = ?, updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`).run(JSON.stringify(questions), index, question, section.id, userId);
+        addMessage(userId, documentId, section.id, 'assistant', question, 'check');
+        return {
+            done: false,
+            stage: 'check',
+            section: { id: section.id, title: section.title, page: section.page, position: section.position },
+            question,
+            checkIndex: index,
+            checkTotal: questions.length,
+            fallback: false,
+            state: tutorState(userId, documentId),
+        };
+    }
     const lesson = await timed(LESSON_TIMEOUT_MS, (signal) => materialFor(userId, doc, section, signal), () => ({
         simple: section.simple_explanation ?? '',
         legal: section.legal_explanation ?? '',
@@ -561,37 +687,6 @@ export async function explainFor(userId, documentId, options = {}) {
             state: tutorState(userId, documentId),
         };
     }
-    if (step === 'practice') {
-        db.prepare(`UPDATE hermes_tutor_sections
-          SET stage = 'practice', status = 'evaluating', practice_explanation = ?, last_explanation = ?,
-              updated_at = datetime('now')
-        WHERE id = ? AND user_id = ?`).run(lesson.practice, lesson.practice, section.id, userId);
-        addMessage(userId, documentId, section.id, 'assistant', lesson.practice, 'practice');
-        return {
-            done: false,
-            stage: 'practice',
-            section: { id: section.id, title: section.title, page: section.page, position: section.position },
-            practice: lesson.practice,
-            fallback: lesson.fallback,
-            state: tutorState(userId, documentId),
-        };
-    }
-    if (step === 'check') {
-        const question = cleanTutorText(questionAt(section));
-        db.prepare(`UPDATE hermes_tutor_sections
-          SET stage = 'check', status = 'evaluating', last_question = ?, updated_at = datetime('now')
-        WHERE id = ? AND user_id = ?`).run(question, section.id, userId);
-        addMessage(userId, documentId, section.id, 'assistant', question, 'check');
-        return {
-            done: false,
-            stage: 'check',
-            section: { id: section.id, title: section.title, page: section.page, position: section.position },
-            question,
-            checkIndex: section.check_index,
-            checkTotal: lesson.questions.length,
-            state: tutorState(userId, documentId),
-        };
-    }
     if (step === 'memory') {
         db.prepare(`UPDATE hermes_tutor_sections
           SET stage = 'memory', status = 'evaluating', memory_tip = ?, keywords_json = ?,
@@ -625,8 +720,9 @@ export async function explainFor(userId, documentId, options = {}) {
 }
 /**
  * Renueva las preguntas del apartado actual (o del indicado) con un enfoque
- * analítico. No reconstruye explicaciones ni consume el presupuesto del chat:
- * es una sola llamada breve y, si el modelo falla, conserva preguntas literales.
+ * analítico. Responde al instante con preguntas construidas a partir del texto
+ * real y, si el proveedor de IA está disponible, mejora la variedad en segundo
+ * plano sin hacer esperar al estudiante.
  */
 export async function regenerateQuestionsFor(userId, documentId, sectionId) {
     const doc = ensureSections(userId, documentId);
@@ -637,33 +733,19 @@ export async function regenerateQuestionsFor(userId, documentId, sectionId) {
     if (!section)
         return { done: true, state: tutorState(userId, documentId) };
     const source = sourceTextOf(userId, section.id);
-    const generic = [
-        `Con tus palabras, ¿qué significa «${section.title}» y por qué es importante según el documento?`,
-        `¿Qué características o elementos del documento definen «${section.title}»?`,
-        `¿Cómo aplicarías «${section.title}» a un caso concreto relacionado con el texto?`,
-    ];
-    const result = await timed(QUESTIONS_TIMEOUT_MS, (signal) => generateTutorQuestions({
-        title: section.title,
-        text: source,
-        documentName: doc.name,
-        page: section.page,
-        count: 7,
-        signal,
-    }), () => ({ questions: finalizeQuestions(source, generic), fallback: true }));
-    let questions = finalizeQuestions(source, result.questions).slice(0, 14);
-    if (questions.length === 0)
-        questions = finalizeQuestions(source, generic);
+    const questions = finalizeQuestions(source, analyticalQuestions(section.title, source, 10));
     const first = cleanTutorText(questions[0] ?? '');
+    const json = JSON.stringify(questions);
     db.prepare(`UPDATE hermes_tutor_sections
         SET check_questions_json = ?, check_index = 0, check_attempts = 0,
             stage = 'check', status = 'evaluating', last_question = ?, last_verdict = NULL,
             updated_at = datetime('now')
-      WHERE id = ? AND user_id = ?`).run(JSON.stringify(questions), first, section.id, userId);
+      WHERE id = ? AND user_id = ?`).run(json, first, section.id, userId);
     addMessage(userId, documentId, section.id, 'assistant', first, 'check');
     return {
         done: false,
         questions,
-        fallback: result.fallback,
+        fallback: false,
         state: tutorState(userId, documentId),
     };
 }

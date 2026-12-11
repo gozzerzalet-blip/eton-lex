@@ -12,6 +12,7 @@ import { requireAuth } from '../../lib/auth.js';
 import { asyncHandler, badRequest, conflict, notFound } from '../../lib/http.js';
 import { chunkDocument, extractDocument, safeUnlink, uploader } from '../../lib/files.js';
 import { safeFileName } from '../../lib/filenames.js';
+import { buildVocabulary, repairText } from '../../lib/text.js';
 import {
   citationFor,
   chunkToCitation,
@@ -83,19 +84,25 @@ function documentChunks(documentId: string, userId: string): HermesChunk[] {
        FROM document_chunks WHERE document_id = ? AND user_id = ? ORDER BY chunk_index`,
     )
     .all(documentId, userId) as any[];
-  if (rows.length > 0) return rows as HermesChunk[];
+  if (rows.length > 0) {
+    // PDFs viejos pueden tener palabras pegadas. Se reparan al leerlos, sin
+    // modificar la base de datos ni obligar a volver a subir el archivo.
+    const vocabulary = buildVocabulary(rows.map((row) => String(row.text ?? '')).join('\n'));
+    return rows.map((row) => ({ ...row, text: repairText(String(row.text ?? ''), vocabulary) })) as HermesChunk[];
+  }
 
   // Documentos muy cortos se guardan completos, sin fragmentos. Se usa el
   // texto extraído como un único fragmento sin inventar número de página.
   const doc = ownDocument(userId, documentId);
   if (!doc.extracted) return [];
+  const text = repairText(String(doc.extracted));
   return [{
     id: `doc_${doc.id}`,
     chunkIndex: 0,
     page: null,
     section: null,
     charOffset: 0,
-    text: String(doc.extracted),
+    text,
     label: doc.name,
   }];
 }

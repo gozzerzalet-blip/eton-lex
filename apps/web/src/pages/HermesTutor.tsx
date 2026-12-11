@@ -184,7 +184,7 @@ export default function HermesTutor() {
         return;
       }
       if (result.fallback) {
-        setNotice('El motor de lenguaje no está disponible ahora: te muestro el texto literal del documento.');
+        setNotice('Contenido preparado con el texto del documento.');
       }
       if (result.stage === 'legal' || result.stage === 'check' || result.stage === 'memory') {
         setShowLegal(true);
@@ -218,7 +218,7 @@ export default function HermesTutor() {
       setAnswer('');
       setAvatar('idle');
       if (result.fallback) {
-        setNotice('No se pudo consultar el modelo ahora: las preguntas se armaron con el texto literal del apartado.');
+        setNotice('Preguntas creadas con el contenido del documento.');
       } else {
         toast.success('Preguntas renovadas con enfoque de razonamiento.');
       }

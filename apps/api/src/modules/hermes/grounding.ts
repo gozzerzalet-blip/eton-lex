@@ -8,6 +8,8 @@
  * corrector con IA (questions.ts) pasan siempre por estas verificaciones.
  */
 
+import { buildVocabulary, repairText } from '../../lib/text.js';
+
 export type HermesChunk = {
   id: string;
   chunkIndex: number;
@@ -295,6 +297,8 @@ function questionFromCloze(
   kind: 'multiple' | 'cloze',
 ): HermesQuestion | null {
   const candidates = contentTerms(item.sentence).filter((w) => w.length >= 5).slice(0, 8);
+  if (item.sentence.replace(/\s+/g, ' ').trim().length < 70) return null;
+  if (/_{2,}|\uFFFD|\s{3,}/.test(item.sentence)) return null;
   for (const term of candidates) {
     const literal = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(term)}(?![\\p{L}\\p{N}])`, 'iu');
     if (!literal.test(item.sentence)) continue;
@@ -396,7 +400,12 @@ export function buildExtractiveQuestions(input: {
   difficulty: 'facil' | 'intermedio' | 'dificil';
   requestedKinds: HermesQuestionKind[];
 }): HermesQuestion[] {
-  const { chunks, count, difficulty } = input;
+  const vocabulary = buildVocabulary(input.chunks.map((chunk) => chunk.text ?? '').join('\n'));
+  const chunks = input.chunks.map((chunk) => ({
+    ...chunk,
+    text: repairText(chunk.text ?? '', vocabulary),
+  }));
+  const { count, difficulty } = input;
   const pool = termPool(chunks);
   const items = chunkSentences(chunks);
   if (items.length === 0 || pool.length < 4) return [];
@@ -485,8 +494,8 @@ export function buildExtractiveQuestions(input: {
         kind,
         prompt:
           kind === 'reasoning'
-            ? `Según el documento, relaciona y explica con tus palabras esta afirmación:\n\n«${item.sentence}»`
-            : `Según el documento, explica con tus palabras qué significa esta afirmación:\n\n«${item.sentence}»`,
+            ? `¿Por qué el documento sostiene que «${quote(item.sentence, 260)}» y qué consecuencia se desprende de esa idea?`
+            : `Explica con tus palabras qué significa esta afirmación del documento y cómo se relaciona con el tema:\n\n«${quote(item.sentence, 260)}»`,
         options: [],
         correctIndex: null,
         expected: item.sentence,

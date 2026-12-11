@@ -42,7 +42,7 @@ Comprobación realizada contra la URL pública, sin usar el servidor local:
 - `GET /api/system/health` → `200`, `ok: true`, `database: "ok"`, servicio
   `eton-lex-api`.
 - El HTML público sirve el mismo asset con hash que el build de `main`
-  (`/assets/index-B-UL6ssj.js`) y el Service Worker responde `eton-lex-v34`.
+  (`/assets/index-DE4Wnsy1.js`) y el Service Worker responde `eton-lex-v35`.
 - `sw.js`, `manifest.webmanifest` y `boot.js` responden con
   `Cache-Control: no-store` y `CDN-Cache-Control: no-store`; Cloudflare los
   marca `BYPASS`, así que una versión nueva no queda atrapada en el edge.
@@ -128,8 +128,8 @@ flujo recomendado es `develop → CI → main`.
 - El `index.html` se sirve con `Cache-Control: no-cache` y se reescribe en cada
   respuesta con el canonical correcto.
 - `sw.js` y `manifest.webmanifest` se sirven con `no-cache`.
-- El Service Worker usa cachés versionadas (`eton-lex-v34-shell`,
-  `eton-lex-v34-runtime`), navigation **network-first**, assets con hash
+- El Service Worker usa cachés versionadas (`eton-lex-v35-shell`,
+  `eton-lex-v35-runtime`), navigation **network-first**, assets con hash
   **cache-first**, y borra las cachés de versiones anteriores al activarse. La
   navegación se guarda por ruta, así `/hermes` no reutiliza el HTML de `/login`.
 - La app envía `SKIP_WAITING` cuando detecta un worker nuevo, para activarlo sin

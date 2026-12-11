@@ -764,8 +764,8 @@ function SetupForm({
               {creating ? 'Generando preguntas del documento…' : 'Comenzar examen'}
             </button>
             <p className="text-[11px] text-fg/40">
-              La generación puede tardar unos segundos. Si el proveedor de IA no responde, Hermes usa frases
-              literales del documento en lugar de inventar preguntas.
+              Hermes crea las preguntas solo con la información del documento, sin copiar sus cuestionarios y
+              sin inventar contenido.
             </p>
           </div>
         </div>

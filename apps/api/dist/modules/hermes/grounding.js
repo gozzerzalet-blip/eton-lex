@@ -7,6 +7,7 @@
  * Las funciones de este archivo no llaman a ningún modelo; el generador y el
  * corrector con IA (questions.ts) pasan siempre por estas verificaciones.
  */
+import { buildVocabulary, repairText } from '../../lib/text.js';
 const STOPWORDS = new Set(('de la el los las un una unos unas y o u que en del al por para con sin sobre como cual cuales ' +
     'quien quienes cuando donde porque esta este esto estas estos su sus mi mis tu tus se lo le les ' +
     'mas pero si no ni tambien ser son fue era han ha haber tener tiene tienen hace puede pueden debe ' +
@@ -200,6 +201,10 @@ function questionFromSwappedDefinition(pair, other, documentId) {
 }
 function questionFromCloze(item, pool, documentId, kind) {
     const candidates = contentTerms(item.sentence).filter((w) => w.length >= 5).slice(0, 8);
+    if (item.sentence.replace(/\s+/g, ' ').trim().length < 70)
+        return null;
+    if (/_{2,}|\uFFFD|\s{3,}/.test(item.sentence))
+        return null;
     for (const term of candidates) {
         const literal = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(term)}(?![\\p{L}\\p{N}])`, 'iu');
         if (!literal.test(item.sentence))
@@ -287,7 +292,12 @@ function questionFromTrueFalse(item, other, pool, documentId, forceFalse) {
  * preguntas (o ninguna), y la ruta lo informa en lugar de rellenar con inventos.
  */
 export function buildExtractiveQuestions(input) {
-    const { chunks, count, difficulty } = input;
+    const vocabulary = buildVocabulary(input.chunks.map((chunk) => chunk.text ?? '').join('\n'));
+    const chunks = input.chunks.map((chunk) => ({
+        ...chunk,
+        text: repairText(chunk.text ?? '', vocabulary),
+    }));
+    const { count, difficulty } = input;
     const pool = termPool(chunks);
     const items = chunkSentences(chunks);
     if (items.length === 0 || pool.length < 4)
@@ -376,8 +386,8 @@ export function buildExtractiveQuestions(input) {
             push({
                 kind,
                 prompt: kind === 'reasoning'
-                    ? `Según el documento, relaciona y explica con tus palabras esta afirmación:\n\n«${item.sentence}»`
-                    : `Según el documento, explica con tus palabras qué significa esta afirmación:\n\n«${item.sentence}»`,
+                    ? `¿Por qué el documento sostiene que «${quote(item.sentence, 260)}» y qué consecuencia se desprende de esa idea?`
+                    : `Explica con tus palabras qué significa esta afirmación del documento y cómo se relaciona con el tema:\n\n«${quote(item.sentence, 260)}»`,
                 options: [],
                 correctIndex: null,
                 expected: item.sentence,

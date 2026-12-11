@@ -72,6 +72,27 @@ try {
     assert.ok(Array.isArray(renewed.questions) && renewed.questions.length > 0);
     assert.equal(renewed.state.current.stage, 'check');
     assert.equal(renewed.state.current.checkIndex, 0);
+    // Regresión: un apartado antiguo puede quedar con el índice adelantado y sin
+    // preguntas guardadas. La pantalla debe recuperarse sola, sin quedarse en
+    // blanco ni mostrar «6 de 3».
+    db.prepare(`UPDATE hermes_tutor_sections
+        SET check_questions_json = '[]', check_index = 5, stage = 'check', last_question = NULL
+      WHERE id = ? AND user_id = ?`).run(sectionId, userId);
+    const recoveredRes = await fetch(`${base}/api/hermes/tutor/${documentId}`, { headers: auth });
+    assert.equal(recoveredRes.status, 200);
+    const recovered = (await recoveredRes.json());
+    assert.ok(recovered.current.checkTotal >= 3, 'debe reconstruir las preguntas del apartado');
+    assert.ok(recovered.current.checkIndex < recovered.current.checkTotal, 'el índice debe quedar dentro del total');
+    assert.ok(typeof recovered.current.question === 'string' && recovered.current.question.length > 5, 'la pregunta visible no puede quedar vacía');
+    const retryRes = await fetch(`${base}/api/hermes/tutor/${documentId}/explain`, {
+        method: 'POST',
+        headers: jsonHeaders,
+        body: JSON.stringify({ sectionId, step: 'check' }),
+    });
+    const retry = (await retryRes.json());
+    assert.equal(retryRes.status, 200);
+    assert.ok(typeof retry.question === 'string' && retry.question.length > 5);
+    assert.equal(retry.checkTotal, retry.state.current.checkTotal);
     console.log(JSON.stringify({ ok: true, stages: ['practice', 'check'], invalidRejected: true, renewed: renewed.questions.length }));
 }
 finally {

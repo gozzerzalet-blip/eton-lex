@@ -5,6 +5,7 @@ import multer from 'multer';
 import { config } from '../config.js';
 import { ApiError } from './http.js';
 import { repairMojibake } from './filenames.js';
+import { buildVocabulary, repairText } from './text.js';
 const ALLOWED = new Map([
     ['application/pdf', '.pdf'],
     ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.docx'],
@@ -154,6 +155,10 @@ export async function extractDocument(filePath, mime) {
     // mayoría de las cadenas de OCR. Se normaliza a salto de línea sin perder
     // la posición exacta de cada inicio de página.
     const parts = raw.text.split('\f');
+    // El vocabulario se construye con el documento completo antes de reparar:
+    // así una palabra pegada puede reconstruirse con las apariciones normales
+    // de esa misma palabra en otras páginas.
+    const vocabulary = buildVocabulary(parts.join('\n'));
     const pageStarts = [];
     let text = '';
     for (let i = 0; i < parts.length; i++) {
@@ -161,7 +166,7 @@ export async function extractDocument(filePath, mime) {
             text += '\n';
             pageStarts.push(text.length);
         }
-        text += parts[i];
+        text += repairText(parts[i], vocabulary);
     }
     return {
         text,

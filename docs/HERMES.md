@@ -33,10 +33,21 @@ otro plan/host y separar usuarios y datos.
   ejercicios que el propio archivo traiga escritos, y no los copia ni los usa
   como fuente. En la etapa «Comprobar» hay un botón **Mejorar preguntas** que
   renueva solo ese apartado en una llamada breve, sin reconstruir la lección.
+- **Texto legible siempre**: si el PDF llega con palabras pegadas
+  («Silavíctimatiene…») o con huecos de completar (`________`), Hermes
+  reconstruye los espacios con el vocabulario del propio documento y elimina
+  los huecos antes de explicar o preguntar. La reparación también se aplica a
+  los documentos ya subidos, sin volver a cargarlos.
+- **Práctica y preguntas sin espera**: «Aplicación práctica» y «Comprobar»
+  responden al instante con el texto del documento. Si el proveedor de IA está
+  lento o no responde, las preguntas se construyen con definiciones,
+  fundamentos, causas, consecuencias, diferencias y aplicación; nunca aparece
+  una pantalla vacía ni una pregunta sobre el cuestionario.
 - **Sin límites de salida truncados**: las preguntas usan un presupuesto de
   tokens proporcional a la cantidad pedida (`500 + 190 × preguntas`), separado
   del límite del chat normal. Si el modelo devuelve menos, se completa con
-  preguntas literales de los apartados que faltaban; nunca se inventa contenido.
+  preguntas analíticas construidas a partir de frases reales del documento;
+  nunca se inventa contenido.
 - **Respuesta más rápida**: al abrir la tutoría se prepara el material del
   apartado actual en segundo plano. «Más simple» y «otro ejemplo» se guardan en
   caché para que el segundo toque sea instantáneo. El chat muestra la burbuja de

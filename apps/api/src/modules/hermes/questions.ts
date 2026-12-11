@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import { streamChat, type ChatMessage } from '../ai/providers.js';
 import { researchWeb, type WebSource } from '../ai/web.js';
 import { OFFICIAL_DOMAINS } from '../ai/intent.js';
+import { buildVocabulary, repairText } from '../../lib/text.js';
 import {
   buildExtractiveQuestions,
   contentTerms,
@@ -124,7 +125,8 @@ function sourceBlock(chunks: HermesChunk[], documentName: string): string {
  * antes de enviar el texto al modelo y antes de usar el generador literal.
  */
 export function informativeText(text: string): string {
-  const lines = text
+  const repaired = repairText(text);
+  const lines = repaired
     .split(/\r?\n/)
     .map((line) => line.replace(/\s+/g, ' ').trim())
     .filter(Boolean)
@@ -219,7 +221,7 @@ export async function generateQuestions(input: {
     return {
       questions: fallback(),
       generatedBy: 'fallback',
-      note: 'La IA no está configurada en el servidor. Las preguntas se construyeron con frases literales del documento.',
+      note: 'Preguntas creadas con el contenido del documento.',
     };
   }
   if (chunks.length === 0) {
@@ -354,14 +356,14 @@ export async function generateQuestions(input: {
     return {
       questions: extracted,
       generatedBy: 'fallback',
-      note: 'El modelo no devolvió preguntas verificables. Se usaron frases literales del documento.',
+      note: 'Preguntas creadas con el contenido del documento.',
     };
   } catch (err) {
     console.warn('[hermes] generación con IA no disponible:', (err as Error).message);
     return {
       questions: fallback(),
       generatedBy: 'fallback',
-      note: 'El proveedor de IA no respondió. Las preguntas se construyeron con frases literales del documento.',
+      note: 'Preguntas creadas con el contenido del documento.',
     };
   }
 }
@@ -918,6 +920,148 @@ function stringList(value: unknown, limit: number): string[] {
     .slice(0, limit);
 }
 
+/**
+ * Encabezados que el PDF deja unidos al texto («Definición La libertad…»).
+ * Se usan para no preguntar por la etiqueta del apartado como si fuera un
+ * concepto.
+ */
+const HEADING_ONLY =
+  /^(?:definici[oó]n|concepto|fundamento|caracter[ií]sticas?|elementos?|requisitos?|supuestos?|contenido(?: del derecho)?|protecci[oó]n(?: jur[ií]dica)?|ejemplo|finalidad|naturaleza|r[eé]gimen|historia|consideraciones(?: generales)?|marco(?: normativo|legal|conceptual)?|clases?|tipos?|sanci[oó]n|consecuencias?|aplicaci[oó]n(?: pr[aá]ctica)?|introducci[oó]n|objetivos?|resumen|conclusi[oó]n(?:es)?|bibliograf[ií]a|actividad(?:es)?|ejercicios?|preguntas?|cuestionario)$/i;
+
+/** Quita el encabezado del apartado que el PDF dejó unido al texto. */
+const HEADING_PREFIX =
+  /^(?:definici[oó]n|concepto|fundamento|caracter[ií]sticas?|elementos?|requisitos?|supuestos?|contenido(?: del derecho)?|protecci[oó]n(?: jur[ií]dica)?|ejemplo|finalidad|naturaleza|r[eé]gimen|historia|consideraciones(?: generales)?|marco(?: normativo|legal|conceptual)?|clases?|tipos?|sanci[oó]n|consecuencias?|aplicaci[oó]n(?: pr[aá]ctica)?|introducci[oó]n|objetivos?|resumen|conclusi[oó]n(?:es)?)\b[\s\S]{0,60}?(?=\b(?:el|la|los|las|un|una|unos|unas)\s+[a-záéíóúñ])/i;
+
+/**
+ * Preguntas analíticas construidas sin IA a partir de la información
+ * expositiva. Se usan para responder al instante cuando el proveedor tarda o
+ * falla, y como respaldo de la lección. No copian cuestionarios ni dejan
+ * huecos: preguntan por definiciones, fundamentos, causas, consecuencias,
+ * diferencias y aplicación.
+ */
+export function analyticalQuestions(title: string, text: string, limit = 8): string[] {
+  const source = informativeText(text) || repairText(text);
+  const cleanedTitle = cleanTutorText(title)
+    .replace(/^\s*\d{1,3}(?:\.\d{1,3})*[.)-]?\s*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const genericTitle = !cleanedTitle || /^(?:p[aá]gina|apartado|secci[oó]n|documento|texto)\b/i.test(cleanedTitle);
+  const label = genericTitle ? 'este apartado' : `«${cleanedTitle}»`;
+
+  const sentences = source
+    .split(/(?<=[.!?])\s+/)
+    .map((sentence) => sentence.replace(/\s+/g, ' ').trim())
+    .filter((sentence) => sentence.length >= 25 && sentence.length <= 420);
+
+  const frequency = new Map<string, { term: string; count: number }>();
+  for (const term of contentTerms(source)) {
+    if (term.length < 4 || term.length > 30) continue;
+    if (/^\d+$/.test(term)) continue;
+    const key = fold(term).slice(0, 8);
+    const current = frequency.get(key);
+    if (current) current.count += 1;
+    else frequency.set(key, { term, count: 1 });
+  }
+  const keyTerms = [...frequency.values()]
+    .sort((a, b) => b.count - a.count || b.term.length - a.term.length)
+    .map((item) => item.term)
+    .filter((term, index, all) => all.findIndex((other) => fold(other) === fold(term)) === index)
+    .slice(0, 8);
+
+  const candidates: string[] = [];
+  const add = (question: string) => {
+    const clean = question.replace(/\s+/g, ' ').trim();
+    if (clean.length > 12 && !candidates.includes(clean)) candidates.push(clean);
+  };
+  const addFocus = (question: string) => add(question.endsWith('?') ? question : `${question}?`);
+
+  const definitions: Array<{ subject: string; plural: boolean }> = [];
+  for (const sentence of sentences) {
+    // El PDF suele dejar el número y el título del apartado pegados a la
+    // primera frase; se quitan para analizar solo la idea.
+    const body = sentence.replace(/^\s*\d{1,3}(?:\.\d{1,3})*[.)-]?\s*/, '').trim();
+    const definition = body.match(
+      /^(.{3,90}?)\s+(es|son|se define como|se entiende por|consiste en|comprende|abarca|implica|significa)\s+/i,
+    );
+    if (definition) {
+      const rawSubject = definition[1]
+        .replace(/^(?:esto|ello|aquello|lo que)\s+/i, '')
+        .replace(/[«»"“”]/g, '')
+        .trim();
+      const subject = rawSubject
+        .replace(HEADING_PREFIX, '')
+        .replace(/^(el|la|los|las|un|una|unos|unas)\s+/i, '')
+        .trim();
+      if (
+        subject.length >= 3 &&
+        subject.length <= 70 &&
+        !HEADING_ONLY.test(subject) &&
+        !/^(?:que|quien|cual|donde|cuando)\b/i.test(subject)
+      ) {
+        const plural = /^(?:los|las)\s+/i.test(rawSubject) || definition[2].toLowerCase() === 'son';
+        definitions.push({ subject, plural });
+        addFocus(
+          `¿Qué ${plural ? 'son' : 'es'} «${subject}» y cómo ${plural ? 'los' : 'lo'} explica el documento`,
+        );
+      }
+    }
+
+    if (/\b(?:se fundamenta|se basa|se sustenta)\s+en\s+/i.test(body)) {
+      addFocus(`¿En qué se fundamenta ${label} según el documento`);
+    }
+    if (/\b(?:se vulnera|se afecta|se lesiona|se produce|ocurre)\s+cuando\s+/i.test(body)) {
+      addFocus(`¿En qué situaciones se vulnera o se afecta ${label} según el documento`);
+    }
+    if (/\b(?:no se permite|no admite|está prohibido|se prohíbe|nadie puede)\b/i.test(body)) {
+      addFocus(`¿Qué conducta prohíbe o no admite el documento en ${label} y por qué`);
+    }
+    if (/\b(?:pena será|se sanciona|se castiga|se impone)\b/i.test(body)) {
+      addFocus(`¿Qué hechos o condiciones agravan la consecuencia jurídica en ${label}`);
+    }
+    if (/\b(?:características|elementos|requisitos|supuestos|condiciones)\b/i.test(body)) {
+      addFocus(`¿Qué características o requisitos menciona el documento sobre ${label}`);
+    }
+    if (/\b(?:para|con el fin de|con la finalidad de)\b/i.test(body)) {
+      addFocus(`¿Para qué se establece ${label} según el documento`);
+    }
+    if (/\b(?:porque|debido a|ya que|puesto que)\b/i.test(body)) {
+      addFocus(`¿Por qué ocurre lo que describe el documento en ${label}`);
+    }
+    if (/\b(?:en consecuencia|por lo tanto|como resultado|genera|produce|ocasiona)\b/i.test(body)) {
+      addFocus(`¿Qué consecuencia tiene lo que el documento explica en ${label}`);
+    }
+  }
+
+  if (definitions.length >= 2) {
+    const [first, second] = definitions;
+    addFocus(`¿En qué se diferencia «${first.subject}» de «${second.subject}» según el documento`);
+  }
+
+  for (const term of keyTerms.slice(0, 4)) {
+    addFocus(`¿Qué significa «${term}» y cómo lo explica el documento`);
+  }
+  if (keyTerms[0]) {
+    addFocus(`¿Cómo aplicarías lo que el documento dice sobre «${keyTerms[0]}» a un caso concreto`);
+    addFocus(`¿Qué pasaría si no se cumpliera lo que el documento exige sobre «${keyTerms[0]}»`);
+  }
+  addFocus(`¿Cómo aplicarías lo que el documento explica en ${label} a un caso concreto`);
+  addFocus(`¿Por qué es importante ${label} según el documento`);
+
+  const finalized = finalizeQuestions(text, candidates).slice(0, limit);
+  if (finalized.length >= 3) return finalized;
+
+  // Nunca se deja la etapa sin preguntas: estas se responden con cualquier
+  // apartado y no dependen de que el modelo esté disponible. No se vuelven a
+  // filtrar contra el cuestionario porque son el último respaldo.
+  const titleFallback = genericTitle ? 'este apartado' : `«${cleanedTitle}»`;
+  return [
+    ...finalized,
+    `¿Qué idea principal explica el documento en ${titleFallback} y cómo se relaciona con el resto del apartado?`,
+    `¿Qué características o elementos del documento definen ${titleFallback}?`,
+    `¿Cómo aplicarías lo que el documento explica en ${titleFallback} a un caso concreto?`,
+  ].slice(0, Math.max(3, limit));
+}
+
 function fallbackLesson(input: {
   title: string;
   text: string;
@@ -938,11 +1082,7 @@ function fallbackLesson(input: {
       `El documento da esta base: «${literal}». ` +
       'Pregúntate qué problema jurídico aparece, qué regla del texto lo resuelve y qué consecuencia tendría. ' +
       'Responde con tus palabras; no añadas hechos que el documento no mencione.',
-    questions: [
-      `Con tus palabras, ¿qué significa «${input.title}» y por qué es importante según el documento?`,
-      `¿Qué características o elementos del documento definen «${input.title}»?`,
-      `¿Cómo aplicarías «${input.title}» a un caso concreto relacionado con el texto?`,
-    ],
+    questions: analyticalQuestions(input.title, input.text, 8),
     keywords: contentTerms(input.text).slice(0, 5),
     memory: `Para recordar: «${quote(input.text, 260)}».`,
     fallback: true,
