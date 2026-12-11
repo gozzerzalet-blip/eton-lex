@@ -1047,7 +1047,7 @@ export function analyticalQuestions(title: string, text: string, limit = 8): str
   addFocus(`¿Cómo aplicarías lo que el documento explica en ${label} a un caso concreto`);
   addFocus(`¿Por qué es importante ${label} según el documento`);
 
-  const finalized = finalizeQuestions(text, candidates).slice(0, limit);
+  const finalized = finalizeQuestions(source, candidates).slice(0, limit);
   if (finalized.length >= 3) return finalized;
 
   // Nunca se deja la etapa sin preguntas: estas se responden con cualquier
@@ -1126,11 +1126,21 @@ export function finalizeQuestions(text: string, questions: string[]): string[] {
   // Las preguntas que ya venían en el material sirven solo para detectar
   // duplicados: nunca se muestran ni se anteponen a las nuevas.
   const sourceQuestions = questionsFromText(text);
+  const vocabulary = buildVocabulary(text);
+  // Una palabra larguísima que no existe en el documento reparado delata una
+  // tira de letras pegadas por el PDF; esa pregunta es ilegible.
+  const hasGluedText = (value: string) =>
+    (value.match(/\p{L}{16,}/gu) ?? []).some((token) => !vocabulary.has(fold(token)));
   const seen = new Set<string>();
   const out: string[] = [];
   for (const raw of questions) {
     const question = cleanTutorText(raw).trim();
     if (!question || isMetaQuestion(question)) continue;
+    // Una pregunta con una tira de letras sin espacios viene de un PDF mal
+    // extraído y resulta ilegible. Se descarta; si hace falta, se reconstruye
+    // con el texto reparado del apartado.
+    if (/\p{L}{24,}|_{2,}|\uFFFD/u.test(question)) continue;
+    if (hasGluedText(question)) continue;
     const key = questionKey(question);
     if (!key || seen.has(key)) continue;
     if (
@@ -1158,7 +1168,7 @@ export async function buildLesson(input: {
   const informative = informativeText(input.text);
   const source = informative || input.text;
   const safe = cleanLesson(fallbackLesson({ title, text: source }));
-  safe.questions = finalizeQuestions(input.text, safe.questions);
+  safe.questions = finalizeQuestions(source, safe.questions);
   if (!config.ai.configured) return safe;
 
   try {
@@ -1207,7 +1217,7 @@ export async function buildLesson(input: {
     const memory = typeof data?.memory === 'string' ? data.memory.trim() : '';
     if (!simple || !legal) throw new Error('material incompleto');
     let finalQuestions = finalizeQuestions(
-      input.text,
+      source,
       questions.length ? questions : safe.questions,
     );
     if (finalQuestions.length === 0) {
@@ -1247,7 +1257,7 @@ export async function generateTutorQuestions(input: {
   const informative = informativeText(input.text);
   const source = informative || input.text;
   let safe = finalizeQuestions(
-    input.text,
+      source,
     fallbackLesson({ title: input.title, text: source }).questions,
   ).slice(0, 10);
   if (safe.length === 0) {
@@ -1291,7 +1301,7 @@ export async function generateTutorQuestions(input: {
 
     const data = parseJsonObject(text) as Record<string, unknown> | null;
     const questions = finalizeQuestions(
-      input.text,
+      source,
       stringList(data?.questions, 10)
         .map((question) => cleanTutorText(question))
         .filter((question) => question.length > 8 && !/^¿?(sí|no)\b/i.test(question)),

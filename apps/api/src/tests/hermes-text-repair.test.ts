@@ -12,7 +12,7 @@ process.env.AI_FALLBACK_PROVIDER = 'none';
 process.env.AI_FALLBACK_MODEL = '';
 
 const { buildVocabulary, repairText } = await import('../lib/text.js');
-const { analyticalQuestions, informativeText } = await import('../modules/hermes/questions.js');
+const { analyticalQuestions, finalizeQuestions, informativeText } = await import('../modules/hermes/questions.js');
 
 test('repara palabras pegadas y elimina los huecos de completar', () => {
   const raw =
@@ -46,4 +46,15 @@ test('las preguntas de respaldo son analíticas y no hablan del cuestionario', (
   const informative = informativeText(`${text}\n¿Qué es la libertad sexual?\nActividad: responde las preguntas.`);
   assert.doesNotMatch(informative, /¿Qué es la libertad sexual\?/);
   assert.doesNotMatch(informative, /Actividad:/);
+});
+
+test('descarta preguntas guardadas con texto pegado de un PDF viejo', () => {
+  const text =
+    'La libertad sexual es el derecho personalísimo que reconoce a toda persona la facultad de decidir libremente.';
+  const kept = finalizeQuestions(text, [
+    '¿Qué es «libertad sexual» y cómo lo explica el documento?',
+    '¿Qué significa «Silavíctimatieneentrecatorceymenosdedieciochoañosdeedad»?',
+    'Explica qué implica «físicaosensorialy elagenteaprovecha».',
+  ]);
+  assert.deepEqual(kept, ['¿Qué es «libertad sexual» y cómo lo explica el documento?']);
 });
