@@ -27,12 +27,15 @@ otro plan/host y separar usuarios y datos.
 - **Cobertura del documento**: los exámenes reparten las fuentes por todo el
   archivo (hasta 12 apartados, incluido el final) y exigen definiciones,
   diferencias, relación causa-efecto, aplicación y consecuencias. La tutoría pide
-  entre 6 y 8 preguntas por apartado, con al menos 3 de razonamiento (por qué,
-  consecuencias, diferencias, relación o aplicación). Hermes pregunta solo por la
-  información expositiva: descarta las preguntas, cuestionarios, actividades y
-  ejercicios que el propio archivo traiga escritos, y no los copia ni los usa
-  como fuente. En la etapa «Comprobar» hay un botón **Mejorar preguntas** que
-  renueva solo ese apartado en una llamada breve, sin reconstruir la lección.
+  hasta 12 preguntas por apartado, ordenadas de lo básico a lo avanzado
+  (concepto, elementos, diferencias, aplicación y razonamiento crítico), con al
+  menos la mitad de razonamiento (por qué, consecuencias, diferencias, relación o
+  aplicación). Hermes pregunta solo por la información expositiva: descarta las
+  preguntas, cuestionarios, actividades y ejercicios que el propio archivo traiga
+  escritos, y no los copia ni los usa como fuente. Los conceptos se muestran
+  limpios: sin viñetas pegadas, sin numeración rota ni palabras unidas. En la
+  etapa «Comprobar» hay un botón **Mejorar preguntas** que renueva solo ese
+  apartado en una llamada breve, sin reconstruir la lección.
 - **Texto legible siempre**: si el PDF llega con palabras pegadas
   («Silavíctimatiene…») o con huecos de completar (`________`), Hermes
   reconstruye los espacios con el vocabulario del propio documento y elimina
