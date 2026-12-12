@@ -62,7 +62,9 @@ const COMMON_WORDS = new Set(
     'deudor deudores interes intereses mora moratoria compensacion novacion cesion subrogacion ' +
     'fianza aval garantia garantias incumplimiento resolucion rescision resarcimiento ' +
     'responsabilidad civil penal administrativa disciplinaria contractual extracontractual ' +
-    'subjetiva objetiva solidaria mancomunada limitada ilimitada directa indirecta'
+    'subjetiva objetiva solidaria mancomunada limitada ilimitada directa indirecta ' +
+    'base bases tipo tipos modalidad modalidades violacion violaciones acceso carnal ' +
+    'acto sexual actos sexuales consentido consentida consentimiento dignidad humana'
   ).split(/\s+/),
 );
 
@@ -83,7 +85,37 @@ export function buildVocabulary(text: string): Set<string> {
     if (!token || /^\d+$/.test(token)) continue;
     vocab.add(token);
   }
+  // Un PDF roto puede dejar «eldelitobasede» como si fuera una palabra. Si la
+  // tira se descompone por completo en palabras conocidas, no entra al
+  // vocabulario: así la reparación puede separarla en la siguiente pasada.
+  for (const token of [...vocab]) {
+    if (token.length < 12 || COMMON_WORDS.has(token)) continue;
+    if (fullySegments(token, vocab)) vocab.delete(token);
+  }
   return vocab;
+}
+
+/**
+ * Indica si una tira se puede cubrir entera con dos o más palabras conocidas.
+ * Se exige cobertura total para no confundir palabras largas legítimas
+ * («constitucionalidad») con texto pegado.
+ */
+function fullySegments(token: string, vocab: Set<string>): boolean {
+  const n = token.length;
+  if (n < 12) return false;
+  const reachable: Array<boolean> = Array(n + 1).fill(false);
+  reachable[0] = true;
+  for (let i = 0; i < n; i += 1) {
+    if (!reachable[i]) continue;
+    // Se excluye la pieza completa solo al inicio: hacen falta al menos dos palabras.
+    const maxLen = Math.min(24, i === 0 ? n - 1 : n - i);
+    for (let len = 1; len <= maxLen; len += 1) {
+      const piece = token.slice(i, i + len);
+      if (!vocab.has(piece) && !(len === 1 && SINGLE_LETTER_WORDS.has(piece))) continue;
+      reachable[i + len] = true;
+    }
+  }
+  return reachable[n];
 }
 
 type Segment = { start: number; end: number; known: boolean };
@@ -97,7 +129,7 @@ type Segment = { start: number; end: number; known: boolean };
 function segmentGlued(token: string, vocab: Set<string>): string | null {
   const folded = foldText(token);
   const n = folded.length;
-  if (n < 16) return null;
+  if (n < 13) return null;
   if (vocab.has(folded)) return null;
 
   const best: Array<{ cost: number; parts: number; prev: number; len: number } | null> = Array(n + 1).fill(null);
@@ -173,10 +205,13 @@ function repairLine(line: string, vocab: Set<string>): string {
       return `${punct} ${next}`;
     })
     .replace(/([»”’)])([\p{L}\p{N}¿¡«"(])/gu, '$1 $2')
-    .replace(/([\p{L}\p{N}])([¿¡«"“])/gu, '$1 $2');
+    .replace(/([\p{L}\p{N}])([¿¡«"“])/gu, '$1 $2')
+    // Viñetas pegadas al texto: «•Eldelitobasede» → «• El delito base de».
+    .replace(/([•▪◦‣·])([\p{L}\p{N}])/gu, '$1 $2')
+    .replace(/([\p{L}\p{N}])([•▪◦‣·])/gu, '$1 $2');
 
   // Reconstruye tiras largas sin espacios usando el vocabulario del documento.
-  out = out.replace(/[\p{L}]{16,}/gu, (token) => segmentGlued(token, vocab) ?? token);
+  out = out.replace(/[\p{L}]{13,}/gu, (token) => segmentGlued(token, vocab) ?? token);
 
   return out
     .replace(/[ \t]{2,}/g, ' ')

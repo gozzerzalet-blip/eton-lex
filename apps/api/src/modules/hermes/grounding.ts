@@ -226,38 +226,161 @@ function pickDistractors(correct: string, pool: string[], already: string[], nee
 const DEFINITION_RE =
   /^(.{3,72}?)\s+(es|son|se define como|se define|consiste en|comprende|abarca|se refiere a|se entiende como|está formado por|esta formado por)\s+(.{10,}?)[.]?$/iu;
 
+const CONCEPT_BULLET = /^[\s•▪◦‣·*‒–—-]+/;
+const CONCEPT_HEADING =
+  /^(?:definici[oó]n|concepto|fundamento|caracter[ií]sticas?|elementos?|requisitos?|supuestos?|contenido(?: del derecho)?|protecci[oó]n(?: jur[ií]dica)?|ejemplo|finalidad|naturaleza|r[eé]gimen|historia|consideraciones(?: generales)?|marco(?: normativo|legal|conceptual)?|clases?|tipos?|sanci[oó]n|consecuencias?|aplicaci[oó]n(?: pr[aá]ctica)?|introducci[oó]n|objetivos?|resumen|conclusi[oó]n(?:es)?)$/i;
+
+/** Limpia el sujeto de una definición: viñetas, numeración y palabras pegadas. */
+function cleanConcept(raw: string, vocabulary: Set<string>): string {
+  return repairText(raw, vocabulary)
+    .replace(CONCEPT_BULLET, '')
+    .replace(/^\s*\d{1,3}(?:\.\d{1,3})*[.)-]?\s*/, '')
+    // «Concepto La Trata de Personas» → «Trata de Personas».
+    .replace(
+      /^(?:definici[oó]n|concepto|fundamento|caracter[ií]sticas?|elementos?|requisitos?|supuestos?|finalidad|naturaleza|r[eé]gimen|historia|consideraciones(?: generales)?|marco(?: normativo|legal|conceptual)?|clases?|tipos?|sanci[oó]n|consecuencias?|introducci[oó]n|objetivos?|resumen|conclusiones?)\s+(?:(?:de|del)\s+)?(?:el|la|los|las)?\s*/i,
+      '',
+    )
+    .replace(/[«»"“”]/g, '')
+    .replace(/^(?:el|la|los|las|un|una|unos|unas)\s+/i, '')
+    // «Bien jurídico protegido El bien jurídico» → «bien jurídico».
+    .replace(
+      /^(?:bien(?:es)?\s+jur[ií]dico(?:s)?(?:\s+protegido(?:s)?)?|tipicidad(?:\s+(?:subjetiva|objetiva))?|antijuridicidad|culpabilidad|imputabilidad|sujeto\s+(?:activo|pasivo)|objeto\s+material|consumaci[oó]n|tentativa|autor[ií]a|participaci[oó]n|concurso(?:\s+de\s+delitos)?|reparaci[oó]n\s+civil)\s+(?:el|la|los|las)\s+(.+)$/i,
+      '$1',
+    )
+    .replace(/^(\p{Ll})/u, (first) => first.toUpperCase())
+    .replace(
+      /^(?:definici[oó]n|concepto|fundamento|caracter[ií]sticas?|elementos?|requisitos?|supuestos?|finalidad|naturaleza|r[eé]gimen|historia|consideraciones(?: generales)?|generales?|marco(?: normativo|legal|conceptual)?|clases?|tipos?|sanci[oó]n|consecuencias?|aplicaci[oó]n(?: pr[aá]ctica)?|introducci[oó]n|objetivos?|resumen|conclusi[oó]n(?:es)?)$/i,
+      '',
+    )
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[.,;:]+$/, '');
+}
+
+function conceptIsUsable(subject: string): boolean {
+  if (subject.length < 3 || subject.length > 72) return false;
+  if (CONCEPT_HEADING.test(subject)) return false;
+  // Nombres de archivo o etiquetas de maqueta no son conceptos jurídicos.
+  if (/\.(?:pdf|docx?|pptx?|txt)\b/i.test(subject) || /[_\\/]/.test(subject)) return false;
+  // Un concepto es un sintagma nominal, no una cláusula del PDF.
+  if (/,/.test(subject)) return false;
+  if (
+    /^(?:su|sus|mi|mis|tu|tus|nuestro|nuestra|nuestros|nuestras|vuestro|vuestra)\b/i.test(subject)
+  ) {
+    return false;
+  }
+  if (
+    /\b(?:que|como|cuando|mientras|aunque|porque|pues|sino|se|fue|han|ha|refleja|ataca|considera|ver[aá]|menciona|explica|implica|supone|genera)\b/i.test(
+      subject,
+    )
+  ) {
+    return false;
+  }
+  if (
+    /^(?:este|esta|estos|estas|ese|esa|esos|esas|aquel|aquella|aquellos|aquellas|dicho|dicha|que|quien|cual|cuales|donde|cuando|como|porque|y|o|pero|sino|aunque|mientras|si)\b/i.test(
+      subject,
+    )
+  ) {
+    return false;
+  }
+  if (
+    /^(?:primer[oa]s?|ultim[oa]s?|siguientes?|anteriores?|posteriores?|dos|tres|cuatro|cinco|varios|varias|muchos|muchas|pocos|pocas)\s+\p{L}+$/iu.test(
+      subject,
+    )
+  ) {
+    return false;
+  }
+  if (!/\p{L}{4,}/u.test(subject)) return false;
+  if (/\p{L}{14,}/u.test(subject)) return false;
+  return true;
+}
+
 type Planechunk = { chunk: HermesChunk; sentence: string };
+
+const ADMIN_SENTENCE =
+  /(?:material de estudio|derecho penal\s*\d|sesi[oó]n\s*\d+|semana\s*\d+|unidad\s*\d+|docente|asignatura|facultad|p[aá]gina\s*\d+)/i;
 
 function chunkSentences(chunks: HermesChunk[]): Planechunk[] {
   return chunks.flatMap((chunk) =>
-    splitSentences(chunk.text).map((sentence) => ({ chunk, sentence })),
+    splitSentences(chunk.text)
+      .filter((sentence) => !ADMIN_SENTENCE.test(sentence) && !/_{2,}|\uFFFD/.test(sentence))
+      .map((sentence) => ({ chunk, sentence })),
   );
 }
 
-function definitionPairs(chunks: HermesChunk[]): Array<{ chunk: HermesChunk; sentence: string; subject: string }> {
-  const out: Array<{ chunk: HermesChunk; sentence: string; subject: string }> = [];
+function definitionPairs(
+  chunks: HermesChunk[],
+  vocabulary: Set<string>,
+): Array<{ chunk: HermesChunk; sentence: string; subject: string; predicate: string }> {
+  const out: Array<{ chunk: HermesChunk; sentence: string; subject: string; predicate: string }> = [];
   for (const { chunk, sentence } of chunkSentences(chunks)) {
     const match = sentence.match(DEFINITION_RE);
     if (!match) continue;
-    const subject = match[1].trim();
-    if (subject.length < 3 || subject.length > 64) continue;
+    const subject = cleanConcept(match[1].trim(), vocabulary);
+    if (!conceptIsUsable(subject)) continue;
     if (contentTerms(subject).length === 0) continue;
-    out.push({ chunk, sentence, subject });
+    if (out.some((item) => fold(item.subject) === fold(subject))) continue;
+    out.push({ chunk, sentence, subject, predicate: match[3].trim() });
   }
   return out;
 }
 
 function questionFromDefinition(
   pair: { chunk: HermesChunk; sentence: string; subject: string },
+  variant: number,
+  kind: 'open' | 'reasoning' | 'definition',
   documentId: string,
 ): HermesQuestion {
+  const prompts = [
+    `¿Cómo le explicarías a un compañero qué es «${pair.subject}» con tus propias palabras?`,
+    `¿Qué rasgos permiten reconocer «${pair.subject}» y por qué se distingue de otras figuras?`,
+    `¿Qué elementos o requisitos de «${pair.subject}» hay que revisar antes de concluir que se configura?`,
+    `¿Por qué el documento considera relevante «${pair.subject}»? Distingue la razón principal de las secundarias.`,
+    `¿Qué pasaría si «${pair.subject}» se aplicara sin cumplir sus requisitos? Razona la consecuencia.`,
+    `Imagina un caso real de «${pair.subject}»: señala el hecho, la regla que aplicarías y la consecuencia.`,
+  ];
   return {
-    kind: 'definition',
-    prompt: `Según el documento, ¿cómo se define o qué se indica sobre «${pair.subject}»?`,
+    kind,
+    prompt: prompts[variant % prompts.length],
     options: [],
     correctIndex: null,
     expected: pair.sentence,
-    explanation: `El documento lo dice así: «${quote(pair.sentence)}».`,
+    explanation: `El documento lo explica así: «${quote(pair.sentence)}».`,
+    sourceText: pair.sentence,
+    page: pair.chunk.page,
+    section: pair.chunk.section,
+    chunkIndex: pair.chunk.chunkIndex,
+    citations: [chunkToCitation(pair.chunk, documentId, 'F1')],
+  };
+}
+
+/**
+ * Opción múltiple conceptual: se da un concepto y hay que reconocer la
+ * afirmación que el documento le atribuye. Todas las opciones son frases
+ * reales del propio documento; ninguna se inventa.
+ */
+function questionFromDefinitionChoice(
+  pair: { chunk: HermesChunk; sentence: string; subject: string; predicate: string },
+  others: Array<{ subject: string; predicate: string }>,
+  documentId: string,
+): HermesQuestion | null {
+  const correct = quote(pair.predicate, 150);
+  if (correct.length < 18) return null;
+  const distractors = others
+    .filter((other) => fold(other.subject) !== fold(pair.subject))
+    .map((other) => quote(other.predicate, 150))
+    .filter((predicate) => predicate.length >= 18 && fold(predicate) !== fold(correct))
+    .filter((predicate, index, all) => all.findIndex((item) => fold(item) === fold(predicate)) === index)
+    .slice(0, 3);
+  if (distractors.length < 2) return null;
+  const options = shuffle([correct, ...distractors]);
+  return {
+    kind: 'multiple',
+    prompt: `¿Cuál de estas afirmaciones describe mejor «${pair.subject}»?`,
+    options,
+    correctIndex: options.findIndex((option) => option === correct),
+    expected: correct,
+    explanation: `El documento dice: «${quote(pair.sentence)}».`,
     sourceText: pair.sentence,
     page: pair.chunk.page,
     section: pair.chunk.section,
@@ -277,7 +400,7 @@ function questionFromSwappedDefinition(
   if (fold(altered) === fold(pair.sentence)) return null;
   return {
     kind: 'truefalse',
-    prompt: `¿El documento afirma literalmente lo siguiente?\n\n«${altered}»`,
+    prompt: `Un compañero afirma: «${altered}»\n\n¿Está en lo correcto según el documento?`,
     options: ['Verdadero', 'Falso'],
     correctIndex: 1,
     expected: 'Falso',
@@ -308,7 +431,7 @@ function questionFromCloze(
       const options = shuffle([term, ...distractors]);
       return {
         kind,
-        prompt: `Según el documento, completa el fragmento con la palabra que corresponde:\n\n«${item.sentence.replace(literal, '________')}»`,
+        prompt: `Completa la idea con el término que falta:\n\n«${item.sentence.replace(literal, '________')}»`,
         options,
         correctIndex: options.findIndex((o) => fold(o) === fold(term)),
         expected: term,
@@ -322,7 +445,7 @@ function questionFromCloze(
     }
     return {
       kind,
-      prompt: `Completa este fragmento del documento:\n\n«${item.sentence.replace(literal, '________')}»`,
+      prompt: `Completa la idea con el término que falta:\n\n«${item.sentence.replace(literal, '________')}»`,
       options: [],
       correctIndex: null,
       expected: term,
@@ -350,7 +473,7 @@ function questionFromTrueFalse(
   if (!forceFalse) {
     return {
       kind: 'truefalse',
-      prompt: `¿El documento afirma literalmente lo siguiente?\n\n«${item.sentence}»`,
+      prompt: `Un compañero afirma: «${item.sentence}»\n\n¿Está en lo correcto según el documento?`,
       options: ['Verdadero', 'Falso'],
       correctIndex: 0,
       expected: 'Verdadero',
@@ -374,7 +497,7 @@ function questionFromTrueFalse(
   if (altered === item.sentence) return null;
   return {
     kind: 'truefalse',
-    prompt: `¿El documento afirma literalmente lo siguiente?\n\n«${altered}»`,
+    prompt: `Un compañero afirma: «${altered}»\n\n¿Está en lo correcto según el documento?`,
     options: ['Verdadero', 'Falso'],
     correctIndex: 1,
     expected: 'Falso',
@@ -410,14 +533,30 @@ export function buildExtractiveQuestions(input: {
   const items = chunkSentences(chunks);
   if (items.length === 0 || pool.length < 4) return [];
 
-  const definitions = definitionPairs(chunks);
+  const definitions = definitionPairs(chunks, vocabulary);
+  // Reparte las definiciones por todo el documento: una por fragmento antes de
+  // repetir fragmento, para que el examen no se quede en las primeras páginas.
+  if (definitions.length > 1) {
+    const byChunk = new Map<number, typeof definitions>();
+    for (const pair of definitions) {
+      const list = byChunk.get(pair.chunk.chunkIndex);
+      if (list) list.push(pair);
+      else byChunk.set(pair.chunk.chunkIndex, [pair]);
+    }
+    const spaced: typeof definitions = [];
+    for (const list of byChunk.values()) spaced.push(list[0]);
+    for (const list of byChunk.values()) spaced.push(...list.slice(1));
+    definitions.splice(0, definitions.length, ...spaced);
+  }
   const scope: HermesQuestionKind[] = input.requestedKinds.length
     ? input.requestedKinds
     : difficulty === 'dificil'
-      ? ['reasoning', 'definition', 'cloze', 'open']
+      ? ['reasoning', 'definition', 'open', 'cloze']
       : difficulty === 'facil'
-        ? ['truefalse', 'multiple', 'definition']
-        : ['multiple', 'truefalse', 'definition', 'open', 'cloze'];
+        ? ['definition', 'multiple', 'truefalse']
+        : ['definition', 'open', 'reasoning', 'multiple', 'truefalse', 'cloze'];
+  const wants = (kind: HermesQuestionKind) => scope.includes(kind);
+  const analyticalKind: 'reasoning' | 'open' = wants('reasoning') ? 'reasoning' : 'open';
 
   const out: HermesQuestion[] = [];
   const used = new Set<string>();
@@ -429,83 +568,213 @@ export function buildExtractiveQuestions(input: {
     out.push(question);
   };
 
-  // 1. Definiciones reales ("X es ...") cuando el documento las contiene.
-  // Se limita su proporción para que el examen no sea solo de definiciones
-  // cuando el estudiante pidió varios tipos de pregunta.
-  const definitionQuota = scope.includes('definition')
-    ? scope.length > 1
-      ? Math.max(1, Math.ceil(count * 0.4))
-      : count
-    : 0;
-  for (const pair of shuffle(definitions)) {
-    if (out.length >= Math.min(count, definitionQuota)) break;
-    push(questionFromDefinition(pair, input.documentId));
+  const topicOf = (chunk: HermesChunk) => {
+    const section = cleanConcept(chunk.section ?? '', vocabulary);
+    if (conceptIsUsable(section) && !/^(?:p[aá]gina|apartado|secci[oó]n|documento)\b/i.test(section)) {
+      return `«${section}»`;
+    }
+    // Si el PDF no trae un apartado legible, se usa el primer concepto que el
+    // propio fragmento define, para no preguntar siempre por «este apartado».
+    const own = definitions.find(
+      (pair) => pair.chunk.chunkIndex === chunk.chunkIndex && conceptIsUsable(pair.subject),
+    );
+    if (own) return `«${own.subject}»`;
+    const label = cleanConcept(chunk.label ?? '', vocabulary);
+    if (conceptIsUsable(label) && fold(label) !== fold(input.documentName)) return `«${label}»`;
+    return 'este apartado';
+  };
+
+  const fromSentence = (
+    item: Planechunk,
+    prompt: string,
+    kind: HermesQuestionKind,
+  ): HermesQuestion => ({
+    kind,
+    prompt,
+    options: [],
+    correctIndex: null,
+    expected: item.sentence,
+    explanation: `El documento lo explica así: «${quote(item.sentence)}».`,
+    sourceText: item.sentence,
+    page: item.chunk.page,
+    section: item.chunk.section,
+    chunkIndex: item.chunk.chunkIndex,
+    citations: [chunkToCitation(item.chunk, input.documentId, 'F1')],
+  });
+
+  // 1. Preguntas de comprensión y razonamiento sobre cada definición real del
+  // documento. Se pide explicar, distinguir, relacionar y aplicar; nunca se
+  // copia la etiqueta rota del PDF ni se pregunta «qué se indica sobre…».
+  // Las preguntas de comprensión ocupan la mayor parte del examen, pero se
+  // reserva espacio para los tipos objetivos que pidió el estudiante.
+  const analyticalCap = Math.max(3, Math.ceil(count * 0.65));
+  const openWanted = wants('definition') || wants('open') || wants('reasoning');
+  if (openWanted) {
+    for (let index = 0; index < definitions.length && out.length < analyticalCap; index += 1) {
+      const pair = definitions[index];
+      // Definición y comprensión.
+      push(questionFromDefinition(pair, index, analyticalKind, input.documentId));
+      // Elementos o requisitos.
+      if (out.length < analyticalCap) {
+        push(questionFromDefinition(pair, index + 2, analyticalKind, input.documentId));
+      }
+      // Razonamiento o aplicación, solo si hay espacio y el documento lo permite.
+      if (out.length < analyticalCap && difficulty !== 'facil') {
+        push(questionFromDefinition(pair, index + (difficulty === 'dificil' ? 4 : 3), analyticalKind, input.documentId));
+      }
+    }
   }
 
-  // 2. Relacionar conceptos con sus definiciones, solo si hay al menos dos.
-  if (scope.includes('match') && definitions.length >= 2) {
-    const pairs = shuffle(definitions).slice(0, Math.min(3, definitions.length));
-    const left = pairs.map((p, i) => `${i + 1}. ${p.subject}`).join('\n');
-    const right = shuffle(pairs.map((p, i) => `${String.fromCharCode(65 + i)}. ${quote(p.sentence, 180)}`)).join('\n');
-    const expected = pairs
-      .map((p) => `${p.subject}: «${quote(p.sentence, 180)}»`)
-      .join('\n');
-    const first = pairs[0];
-    push({
-      kind: 'match',
-      prompt: `Relaciona cada concepto con lo que el documento dice de él:\n\n${left}\n\n${right}`,
-      options: [],
-      correctIndex: null,
-      expected,
-      explanation: 'Las relaciones correctas son las que aparecen literalmente en el documento, en el orden indicado en la respuesta esperada.',
-      sourceText: pairs.map((p) => p.sentence).join(' '),
-      page: first.chunk.page,
-      section: first.chunk.section,
-      chunkIndex: first.chunk.chunkIndex,
-      citations: pairs.map((p, i) => chunkToCitation(p.chunk, input.documentId, `F${i + 1}`)),
-    });
+  // 2. Preguntas analíticas a partir de las estructuras que el texto sí
+  // desarrolla: elementos, finalidad, causa-efecto, prohibición y sanción.
+  if (openWanted) {
+    const patterns: Array<{ test: RegExp; build: (topic: string) => string[] }> = [
+      {
+        test: /\b(?:elementos?|caracter[ií]sticas?|requisitos?|supuestos?|condiciones?|comprende|abarca|se compone)\b/i,
+        build: (topic) => [
+          `¿Cuáles son los elementos o requisitos que el texto exige en ${topic} y por qué cada uno importa?`,
+          `Clasifica los componentes que menciona ${topic} y explica el criterio de esa clasificación.`,
+        ],
+      },
+      {
+        test: /\b(?:se fundamenta|se basa|se sustenta|tiene como finalidad|sirve para|con el fin de|con la finalidad de)\b/i,
+        build: (topic) => [
+          `¿Qué finalidad persigue ${topic} y a quién protege? Fundamenta con el texto.`,
+          `¿Por qué existe lo que regula ${topic}? Distingue la razón principal de las secundarias.`,
+        ],
+      },
+      {
+        test: /\b(?:porque|debido a|ya que|puesto que|en consecuencia|por lo tanto|como resultado|genera|produce|ocasiona)\b/i,
+        build: (topic) => [
+          `¿Qué relación de causa y efecto describe ${topic}? Explica qué hecho provoca qué consecuencia.`,
+          `Si se alterara la condición que menciona ${topic}, ¿qué efecto se seguiría? Razona tu respuesta.`,
+        ],
+      },
+      {
+        test: /\b(?:no se permite|no admite|está prohibido|se prohíbe|nadie puede)\b/i,
+        build: (topic) => [
+          `¿Qué conducta queda prohibida en ${topic} y por qué el texto la considera lesiva?`,
+        ],
+      },
+      {
+        test: /\b(?:pena será|se sanciona|se castiga|se impone|agravante|circunstancia agravante)\b/i,
+        build: (topic) => [
+          `¿De qué depende la gravedad de la consecuencia jurídica en ${topic} y por qué?`,
+          `¿Qué circunstancias agravan el resultado en ${topic}? Explícalas con un ejemplo.`,
+        ],
+      },
+    ];
+
+    const seenPatterns = new Set<string>();
+    for (const item of items) {
+      if (out.length >= analyticalCap) break;
+      for (const pattern of patterns) {
+        if (!pattern.test.test(item.sentence)) continue;
+        const topic = topicOf(item.chunk);
+        for (const prompt of pattern.build(topic)) {
+          if (out.length >= analyticalCap) break;
+          const key = `${pattern.test.source}:${fold(topic)}`;
+          if (seenPatterns.has(key)) continue;
+          seenPatterns.add(key);
+          push(fromSentence(item, prompt, analyticalKind));
+        }
+      }
+    }
   }
 
-  // 3. Verdadero/falso falso construido intercambiando dos sujetos reales del
+  // 3. Comparación entre dos instituciones que el documento define.
+  if (openWanted && definitions.length >= 2 && out.length < count) {
+    const [first, second] = definitions;
+    push(
+      fromSentence(
+        { chunk: first.chunk, sentence: first.sentence },
+        `¿Qué diferencia hay entre «${first.subject}» y «${second.subject}»? Usa al menos un criterio que aparezca en el documento.`,
+        analyticalKind,
+      ),
+    );
+  }
+
+  // 4. Opción múltiple conceptual: reconocer la afirmación que el documento
+  // atribuye a un concepto. Las opciones son frases reales, no inventadas.
+  if (wants('multiple') && definitions.length >= 3 && out.length < count) {
+    const quota = Math.max(1, Math.ceil(count * 0.25));
+    let added = 0;
+    for (const pair of definitions) {
+      if (out.length >= count || added >= quota) break;
+      const question = questionFromDefinitionChoice(pair, definitions, input.documentId);
+      if (!question) continue;
+      const before = out.length;
+      push(question);
+      if (out.length > before) added += 1;
+    }
+  }
+
+  // 5. Verdadero/falso construido intercambiando dos sujetos reales del
   // documento, para que la frase alterada siga siendo gramatical.
-  if (scope.includes('truefalse') && definitions.length >= 2 && out.length < count) {
-    const pairs = shuffle(definitions).slice(0, Math.min(2, definitions.length));
-    for (let i = 0; i < pairs.length && out.length < count; i += 1) {
-      const a = pairs[i];
-      const b = pairs[(i + 1) % pairs.length];
+  if (wants('truefalse') && definitions.length >= 2 && out.length < count) {
+    for (let index = 0; index < definitions.length && out.length < count; index += 1) {
+      const a = definitions[index];
+      const b = definitions[(index + 1) % definitions.length];
       push(questionFromSwappedDefinition(a, b, input.documentId));
     }
   }
 
-  // 4. Preguntas sobre frases literales: opción múltiple, completar y V/F.
-  const tailKinds = scope.filter((kind) => kind !== 'definition');
-  const kindsPool = tailKinds.length > 0 ? tailKinds : scope;
-  let turn = 0;
-  for (const item of shuffle(items)) {
-    if (out.length >= count) break;
-    const kind = kindsPool[turn % kindsPool.length] ?? 'open';
-    turn += 1;
-    if (kind === 'multiple' || kind === 'cloze') {
-      push(questionFromCloze(item, pool, input.documentId, kind));
-    } else if (kind === 'truefalse') {
-      push(questionFromTrueFalse(item, null, pool, input.documentId, false));
-    } else if (kind === 'open' || kind === 'reasoning') {
-      push({
-        kind,
-        prompt:
-          kind === 'reasoning'
-            ? `¿Por qué el documento sostiene que «${quote(item.sentence, 260)}» y qué consecuencia se desprende de esa idea?`
-            : `Explica con tus palabras qué significa esta afirmación del documento y cómo se relaciona con el tema:\n\n«${quote(item.sentence, 260)}»`,
-        options: [],
-        correctIndex: null,
-        expected: item.sentence,
-        explanation: `El documento lo dice así: «${quote(item.sentence)}».`,
-        sourceText: item.sentence,
-        page: item.chunk.page,
-        section: item.chunk.section,
-        chunkIndex: item.chunk.chunkIndex,
-        citations: [chunkToCitation(item.chunk, input.documentId, 'F1')],
-      });
+  // 6. Relacionar conceptos con sus definiciones, solo si hay al menos dos.
+  if (wants('match') && definitions.length >= 2 && out.length < count) {
+    const pairs = definitions.slice(0, Math.min(3, definitions.length));
+    const left = pairs.map((pair, index) => `${index + 1}. ${pair.subject}`).join('\n');
+    const right = shuffle(pairs.map((pair, index) => `${String.fromCharCode(65 + index)}. ${quote(pair.predicate, 150)}`)).join('\n');
+    const expected = pairs.map((pair) => `${pair.subject}: «${quote(pair.predicate, 150)}»`).join('\n');
+    const first = pairs[0];
+    push({
+      kind: 'match',
+      prompt: `Relaciona cada concepto con la afirmación que el documento le atribuye:\n\n${left}\n\n${right}`,
+      options: [],
+      correctIndex: null,
+      expected,
+      explanation:
+        'Cada relación correcta aparece en el documento: la afirmación de la derecha corresponde al concepto de la izquierda según el texto.',
+      sourceText: pairs.map((pair) => pair.sentence).join(' '),
+      page: first.chunk.page,
+      section: first.chunk.section,
+      chunkIndex: first.chunk.chunkIndex,
+      citations: pairs.map((pair, index) => chunkToCitation(pair.chunk, input.documentId, `F${index + 1}`)),
+    });
+  }
+
+  // 7. Completar espacios solo si el estudiante lo pidió expresamente. No se
+  // usa para opción múltiple: una pregunta de opción múltiple debe evaluar una
+  // idea, no obligar a adivinar una palabra suelta.
+  if (wants('cloze') && out.length < count) {
+    let added = 0;
+    for (const item of items) {
+      if (out.length >= count || added >= 2) break;
+      const before = out.length;
+      push(questionFromCloze(item, pool, input.documentId, 'cloze'));
+      if (out.length > before) added += 1;
+    }
+  }
+
+  // 8. Si todavía falta cobertura, se plantean preguntas analíticas sobre los
+  // apartados que no se han tocado. Nunca se rellena con frases para copiar.
+  if (out.length < count) {
+    const prompts = [
+      (topic: string) => `¿Qué problema jurídico plantea ${topic} y con qué regla lo resuelve el texto?`,
+      (topic: string) => `¿Qué hechos, sujetos y consecuencias distingue ${topic}? Organízalos y explícalos.`,
+      (topic: string) => `¿Qué requisito, si faltara en un caso de ${topic}, cambiaría la conclusión? Justifica.`,
+      (topic: string) => `¿Cómo resumirías ${topic} en un esquema de causa, regla y consecuencia?`,
+      (_topic: string, sentence: string) =>
+        `Explica qué se deduce de esta idea y qué consecuencia jurídica tiene:\n\n«${quote(sentence, 260)}»`,
+      (_topic: string, sentence: string) =>
+        `¿Qué regla o criterio se desprende de esta afirmación y cómo se aplicaría a un caso distinto?\n\n«${quote(sentence, 260)}»`,
+    ];
+    let turn = 0;
+    for (const item of items) {
+      if (out.length >= count) break;
+      const topic = topicOf(item.chunk);
+      const prompt = prompts[turn % prompts.length](topic, item.sentence);
+      turn += 1;
+      push(fromSentence(item, prompt, analyticalKind));
     }
   }
 
@@ -523,6 +792,11 @@ export function normalizeModelQuestion(
   const kind = kinds.includes(raw.kind) ? (raw.kind as HermesQuestionKind) : 'open';
   const prompt = typeof raw.prompt === 'string' ? raw.prompt.trim() : '';
   if (prompt.length < 12 || prompt.length > 2200) return null;
+  // Rechaza etiquetas rotas y el molde que pedía solo repetir el documento.
+  if (/[•▪◦‣·]/.test(prompt)) return null;
+  if (/se\s+indica\s+sobre|c[oó]mo\s+se\s+define\s+o\s+qu[eé]/i.test(prompt)) return null;
+  const chunkVocabulary = buildVocabulary(chunk.text ?? '');
+  if ((prompt.match(/\p{L}{15,}/gu) ?? []).some((token: string) => !chunkVocabulary.has(fold(token)))) return null;
 
   let options: string[] = Array.isArray(raw.options)
     ? raw.options.filter((o: unknown) => typeof o === 'string').map((o: string) => o.trim()).filter(Boolean).slice(0, 6)

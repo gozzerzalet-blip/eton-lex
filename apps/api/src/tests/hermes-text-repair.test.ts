@@ -13,6 +13,7 @@ process.env.AI_FALLBACK_MODEL = '';
 
 const { buildVocabulary, repairText } = await import('../lib/text.js');
 const { analyticalQuestions, finalizeQuestions, informativeText } = await import('../modules/hermes/questions.js');
+const { buildExtractiveQuestions } = await import('../modules/hermes/grounding.js');
 
 test('repara palabras pegadas y elimina los huecos de completar', () => {
   const raw =
@@ -67,4 +68,46 @@ test('descarta preguntas guardadas con texto pegado de un PDF viejo', () => {
     'Explica qué implica «físicaosensorialy elagenteaprovecha».',
   ]);
   assert.deepEqual(kept, ['¿Qué es «libertad sexual» y cómo lo explica el documento?']);
+});
+
+test('separa la viñeta pegada al concepto y no deja etiquetas rotas', () => {
+  const vocabulary = buildVocabulary(
+    'El delito base de violación sexual se regula en el artículo 170. La víctima es la persona afectada. ' +
+      'El delito base de violación sexual exige acceso carnal.',
+  );
+  const fixed = repairText('•Eldelitobasede violación sexual', vocabulary);
+  assert.match(fixed, /El delito base de violación sexual/i);
+  assert.doesNotMatch(fixed, /Eldelitobasede/);
+});
+
+test('las preguntas del examen empiezan por comprensión y no usan moldes ni viñetas', () => {
+  const text =
+    'El delito base de violación sexual es la conducta que vulnera la libertad sexual mediante acceso carnal. ' +
+    'La víctima es la persona sobre la que recae la conducta. ' +
+    'La pena será mayor cuando la víctima tiene entre catorce y menos de dieciocho años. ' +
+    'El consentimiento no se presume cuando existe violencia o amenaza. ' +
+    'La finalidad de la norma es proteger la dignidad y la indemnidad sexual.';
+  const questions = buildExtractiveQuestions({
+    chunks: [
+      {
+        id: 'chunk-1',
+        chunkIndex: 0,
+        page: 1,
+        section: 'Delito base de violación sexual',
+        label: 'Sesión 14',
+        text,
+        charOffset: 0,
+      },
+    ],
+    documentId: 'doc-1',
+    documentName: 'Sesión 14',
+    count: 6,
+    difficulty: 'intermedio',
+    requestedKinds: ['open', 'reasoning', 'multiple', 'truefalse'],
+  });
+  assert.ok(questions.length >= 4);
+  assert.ok(!questions.some((question) => /[•▪◦‣·]/.test(question.prompt)));
+  assert.ok(!questions.some((question) => /se indica sobre|c[oó]mo se define o qu[eé]/i.test(question.prompt)));
+  assert.ok(!questions.some((question) => /Eldelitobasede|Silavíctima/i.test(question.prompt)));
+  assert.ok(['reasoning', 'open', 'definition'].includes(questions[0].kind));
 });

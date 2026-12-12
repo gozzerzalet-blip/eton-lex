@@ -351,7 +351,7 @@ export function tutorState(userId, documentId, focusSectionId) {
         const source = sourceTextOf(userId, current.id);
         let sanitized = finalizeQuestions(source, questions);
         if (sanitized.length === 0)
-            sanitized = analyticalQuestions(current.title, source, 8);
+            sanitized = analyticalQuestions(current.title, source, 12);
         // El índice también se ajusta: si el estudiante estaba en la pregunta 5 y
         // la limpieza deja 3, se muestra la última en lugar de una pantalla vacía.
         const index = Math.min(Math.max(0, current.check_index), Math.max(0, sanitized.length - 1));
@@ -573,7 +573,7 @@ function ensureSectionQuestions(userId, section, preferred) {
     const source = sourceTextOf(userId, section.id);
     let questions = finalizeQuestions(source, preferred && preferred.length > 0 ? preferred : parseList(section.check_questions_json));
     if (questions.length === 0)
-        questions = analyticalQuestions(section.title, source, 8);
+        questions = analyticalQuestions(section.title, source, 12);
     if (questions.length === 0) {
         questions = [
             `¿Qué idea principal explica el documento en «${section.title}» y cómo se relaciona con el resto del apartado?`,
@@ -770,7 +770,7 @@ export async function regenerateQuestionsFor(userId, documentId, sectionId) {
     if (!section)
         return { done: true, state: tutorState(userId, documentId) };
     const source = sourceTextOf(userId, section.id);
-    const questions = finalizeQuestions(source, analyticalQuestions(section.title, source, 10));
+    const questions = finalizeQuestions(source, analyticalQuestions(section.title, source, 12));
     const first = cleanTutorText(questions[0] ?? '');
     const json = JSON.stringify(questions);
     db.prepare(`UPDATE hermes_tutor_sections
