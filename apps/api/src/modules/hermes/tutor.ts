@@ -28,6 +28,7 @@ import {
   buildLesson,
   cleanTutorText,
   finalizeQuestions,
+  generateTutorQuestionsWithAI,
   gradeOpenAnswer,
   informativeText,
   simplifyLessonExplanation,
@@ -462,7 +463,7 @@ export function tutorState(userId: string, documentId: string, focusSectionId?: 
   if (current && questions.length > 0) {
     const source = sourceTextOf(userId, current.id);
     let sanitized = finalizeQuestions(source, questions);
-    if (sanitized.length === 0) sanitized = analyticalQuestions(current.title, source, 12);
+    if (sanitized.length === 0) sanitized = finalizeQuestions(source, analyticalQuestions(current.title, source, 12));
     // El índice también se ajusta: si el estudiante estaba en la pregunta 5 y
     // la limpieza deja 3, se muestra la última en lugar de una pantalla vacía.
     const index = Math.min(Math.max(0, current.check_index), Math.max(0, sanitized.length - 1));
@@ -740,7 +741,7 @@ function ensureSectionQuestions(userId: string, section: SectionRow, preferred?:
     source,
     preferred && preferred.length > 0 ? preferred : parseList(section.check_questions_json),
   );
-  if (questions.length === 0) questions = analyticalQuestions(section.title, source, 12);
+  if (questions.length === 0) questions = finalizeQuestions(source, analyticalQuestions(section.title, source, 12));
   if (questions.length === 0) {
     questions = [
       `¿Qué idea principal explica el documento en «${section.title}» y cómo se relaciona con el resto del apartado?`,
@@ -749,6 +750,118 @@ function ensureSectionQuestions(userId: string, section: SectionRow, preferred?:
     ];
   }
   return storeQuestions(userId, section, questions);
+}
+
+/**
+ * ¿Este lote lo construyó el generador local? Se usa para saber si conviene
+ * pedir a la IA un lote mejor sin pisar preguntas que el estudiante ya está
+ * respondiendo.
+ */
+function looksDeterministic(questions: string[]): boolean {
+  if (questions.length === 0) return true;
+  const stems = [
+    /^¿Cómo le explicarías a un compañero/,
+    /^¿Qué elementos o requisitos de/,
+    /^¿Qué rasgos permiten reconocer/,
+    /^Explica la idea de/,
+    /^¿Qué problema o necesidad explica/,
+    /^¿Qué pasaría si/,
+    /^¿Por qué el documento considera relevante/,
+    /^Si cambiaras una condición/,
+    /^Imagina un caso real de/,
+    /^¿Cómo aplicarías/,
+    /^¿Qué problema jurídico/,
+    /^¿Qué hechos, sujetos y consecuencias/,
+    /^¿Qué requisito, si faltara/,
+    /^¿Cómo resumirías/,
+    /^¿Qué idea de/,
+    /^Explica qué se deduce de esta idea/,
+    /^¿Qué regla o criterio se desprende/,
+  ];
+  return (
+    questions.filter((question) => stems.some((stem) => stem.test(question))).length >=
+    Math.ceil(questions.length / 2)
+  );
+}
+
+const aiWarmups = new Set<string>();
+
+/**
+ * Preguntas del paso actual. Si el apartado todavía tiene el lote local, se
+ * pide a la IA un lote mejor con una espera corta; si responde, se usa desde la
+ * primera pregunta. Si falla o tarda demasiado, se muestra el lote local sin
+ * dejar la pantalla vacía. Cuando el estudiante ya está en una pregunta
+ * avanzada, nunca se reordena la lista bajo sus pies.
+ */
+async function questionsForStep(
+  userId: string,
+  documentId: string,
+  section: SectionRow,
+  source: string,
+) {
+  const stored = finalizeQuestions(source, parseList(section.check_questions_json));
+  const canReplace = section.stage !== 'check' || section.check_index === 0;
+  if (!canReplace || (stored.length >= 3 && !looksDeterministic(stored))) {
+    return ensureSectionQuestions(userId, section, stored.length > 0 ? stored : undefined);
+  }
+  const ai = await generateTutorQuestionsWithAI({
+    title: section.title,
+    text: source,
+    count: 8,
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (ai.length >= 3) return storeQuestions(userId, section, ai);
+  return ensureSectionQuestions(userId, section, stored.length > 0 ? stored : undefined);
+}
+
+/**
+ * Mejora en segundo plano las preguntas del apartado con el modelo. La
+ * respuesta al estudiante ya salió con el lote local; cuando la IA termina, se
+ * guarda para las siguientes preguntas. Nunca se cambia la pregunta que ya se
+ * está mostrando: si está en «Comprueba», se conserva al inicio de la lista.
+ */
+function warmQuestionsWithAI(
+  userId: string,
+  documentId: string,
+  section: SectionRow,
+  source: string,
+) {
+  if (aiWarmups.has(section.id)) return;
+  if (section.stage === 'check' && section.check_index > 0) return;
+  if (!looksDeterministic(parseList(section.check_questions_json))) return;
+  aiWarmups.add(section.id);
+  void (async () => {
+    try {
+      const ai = await generateTutorQuestionsWithAI({
+        title: section.title,
+        text: source,
+        count: 10,
+        signal: AbortSignal.timeout(45_000),
+      });
+      if (ai.length < 3) return;
+      const fresh = sectionsOf(userId, documentId).find((item) => item.id === section.id);
+      if (!fresh || !looksDeterministic(parseList(fresh.check_questions_json))) return;
+      if (fresh.stage === 'check' && fresh.check_index > 0) return;
+      const current = cleanTutorText(fresh.last_question ?? '');
+      const list =
+        fresh.stage === 'check' && current
+          ? [current, ...ai.filter((question) => question !== current)]
+          : ai;
+      db.prepare(
+        `UPDATE hermes_tutor_sections
+            SET check_questions_json = ?, check_index = 0,
+                last_question = ?, updated_at = datetime('now')
+          WHERE id = ? AND user_id = ?`,
+      ).run(JSON.stringify(list), list[0] ?? current, section.id, userId);
+    } catch (err) {
+      console.warn(
+        '[hermes] no se pudieron mejorar las preguntas en segundo plano:',
+        (err as Error).message,
+      );
+    } finally {
+      aiWarmups.delete(section.id);
+    }
+  })();
 }
 
 export async function explainFor(
@@ -789,7 +902,7 @@ export async function explainFor(
     const source = sourceTextOf(userId, section.id);
     const storedPractice = cleanTutorText(section.practice_explanation ?? '');
     const practice = storedPractice || fallbackPracticeText(section, source);
-    const { questions, index, question } = ensureSectionQuestions(userId, section);
+    const { questions, index, question } = await questionsForStep(userId, documentId, section, source);
     db.prepare(
       `UPDATE hermes_tutor_sections
           SET stage = 'practice', status = 'evaluating', practice_explanation = ?, last_explanation = ?,
@@ -797,6 +910,10 @@ export async function explainFor(
         WHERE id = ? AND user_id = ?`,
     ).run(practice, practice, JSON.stringify(questions), index, question, section.id, userId);
     addMessage(userId, documentId, section.id, 'assistant', practice, 'practice');
+    section.stage = 'practice';
+    section.check_index = index;
+    section.last_question = question;
+    warmQuestionsWithAI(userId, documentId, section, source);
     if (!section.simple_explanation || !section.legal_explanation) {
       void materialFor(userId, doc, section).catch(() => undefined);
     }
@@ -811,7 +928,12 @@ export async function explainFor(
   }
 
   if (step === 'check') {
-    const { questions, index, question } = ensureSectionQuestions(userId, section);
+    const { questions, index, question } = await questionsForStep(
+      userId,
+      documentId,
+      section,
+      sourceTextOf(userId, section.id),
+    );
     db.prepare(
       `UPDATE hermes_tutor_sections
           SET stage = 'check', status = 'evaluating', check_questions_json = ?, check_index = ?,
@@ -819,6 +941,10 @@ export async function explainFor(
         WHERE id = ? AND user_id = ?`,
     ).run(JSON.stringify(questions), index, question, section.id, userId);
     addMessage(userId, documentId, section.id, 'assistant', question, 'check');
+    section.stage = 'check';
+    section.check_index = index;
+    section.last_question = question;
+    warmQuestionsWithAI(userId, documentId, section, sourceTextOf(userId, section.id));
     return {
       done: false as const,
       stage: 'check' as const,
@@ -989,7 +1115,19 @@ export async function regenerateQuestionsFor(userId: string, documentId: string,
   if (!section) return { done: true as const, state: tutorState(userId, documentId) };
 
   const source = sourceTextOf(userId, section.id);
-  const questions = finalizeQuestions(source, analyticalQuestions(section.title, source, 12));
+  // «Mejorar preguntas» sí usa el modelo: el estudiante pidió expresamente
+  // preguntas nuevas y acepta una espera breve. Si el proveedor falla, se
+  // conserva el generador analítico local para no dejar la pantalla vacía.
+  const ai = await generateTutorQuestionsWithAI({
+    title: section.title,
+    text: source,
+    count: 10,
+    signal: AbortSignal.timeout(25_000),
+  });
+  const questions = finalizeQuestions(
+    source,
+    ai.length >= 3 ? ai : analyticalQuestions(section.title, source, 12),
+  );
   const first = cleanTutorText(questions[0] ?? '');
   const json = JSON.stringify(questions);
   db.prepare(

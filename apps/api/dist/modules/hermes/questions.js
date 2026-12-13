@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import { streamChat } from '../ai/providers.js';
 import { researchWeb } from '../ai/web.js';
 import { OFFICIAL_DOMAINS } from '../ai/intent.js';
-import { buildVocabulary, repairText } from '../../lib/text.js';
+import { buildVocabulary, repairText, stripHeadingLabel } from '../../lib/text.js';
 import { buildExtractiveQuestions, contentTerms, fold, gradeWithDocument, normalizeModelQuestion, parseJsonArray, parseJsonObject, queryTerms, quote, splitSentences, } from './grounding.js';
 const ALL_KINDS = ['multiple', 'truefalse', 'cloze', 'open', 'definition', 'reasoning', 'match'];
 export const NO_INFO_ANSWER = 'No encuentro esa información en los documentos que me proporcionaste. ¿Quieres que revisemos juntos otra sección?';
@@ -323,6 +323,87 @@ export async function generateQuestions(input) {
             generatedBy: 'fallback',
             note: 'Preguntas creadas con el contenido del documento.',
         };
+    }
+}
+/**
+ * Preguntas abiertas de tutoría redactadas por el modelo. Se usan al pedir
+ * «Mejorar preguntas» y para completar en segundo plano un apartado que aún
+ * solo tiene el lote determinista. El resultado pasa por las mismas reglas de
+ * limpieza que el resto de Hermes; si el modelo falla, se devuelve [] y el
+ * llamador conserva las preguntas locales.
+ */
+export async function generateTutorQuestionsWithAI(input) {
+    if (!config.ai.configured)
+        return [];
+    const source = informativeText(input.text);
+    if (source.length < 120)
+        return [];
+    const title = cleanConcept(input.title) || 'este apartado';
+    const prompt = [
+        'TEXTO DEL APARTADO (única fuente permitida):',
+        quote(source, Math.min(12_000, Math.max(2_500, config.ai.contextChars))),
+        '',
+        `TAREA: actúa como un profesor universitario de Derecho y redacta exactamente ${input.count} preguntas abiertas sobre este apartado.`,
+        `El apartado se llama «${title}».`,
+        '',
+        'CÓMO PREGUNTAR:',
+        '1. Sigue un orden progresivo: comprensión del concepto, elementos o requisitos, diferencias, causas y consecuencias, aplicación a un caso y razonamiento crítico.',
+        '2. Al menos la mitad deben empezar por «Por qué», «Qué pasaría si», «En qué se diferencia», «Cómo aplicarías» o «Qué consecuencia tiene».',
+        '3. Cada pregunta debe ser autosuficiente: quien la lea debe saber qué concepto jurídico se evalúa.',
+        '4. Usa el vocabulario del texto. No inventes artículos, penas, cifras, sujetos ni hechos que no aparezcan.',
+        '5. No preguntes por el título, la página, el autor, el curso ni por el cuestionario o los ejercicios del material.',
+        '6. Prohibido el molde «Según el documento, ¿cómo se define o qué se indica sobre…?» y prohibido copiar una frase literal para preguntar «qué significa».',
+        '7. Escribe los conceptos limpios: sin viñetas, sin MAYÚSCULAS de rótulo y sin palabras unidas.',
+        '8. No repitas la misma pregunta ni juntes dos preguntas en una.',
+        '',
+        'FORMATO: SOLO un arreglo JSON de cadenas, sin markdown ni texto adicional:',
+        '["¿...?", "¿...?"]',
+    ].join('\n');
+    try {
+        const raw = await askModel([
+            {
+                role: 'system',
+                content: 'Eres Hermes, un profesor universitario de Derecho exigente y claro. Solo puedes usar el texto que recibes. ' +
+                    'Formula preguntas que obliguen a comprender, relacionar y aplicar, no a repetir etiquetas. ' +
+                    'Devuelve exclusivamente JSON válido.',
+            },
+            { role: 'user', content: prompt },
+        ], input.signal, undefined, questionBudget(input.count));
+        const parsed = parseJsonArray(raw);
+        const out = [];
+        const seen = new Set();
+        for (const item of parsed) {
+            const value = typeof item === 'string'
+                ? item
+                : item && typeof item === 'object' && typeof item.prompt === 'string'
+                    ? String(item.prompt)
+                    : '';
+            const question = cleanTutorText(value).replace(/\s+/g, ' ').trim();
+            if (question.length < 18 || !question.includes('?'))
+                continue;
+            if (/[•▪◦‣·]/u.test(question))
+                continue;
+            if (/se\s+indica\s+sobre|c[oó]mo\s+se\s+define\s+o\s+qu[eé]/i.test(question))
+                continue;
+            if (/\p{Lu}{2,}(?:\s+\p{Lu}{2,}){1,}/u.test(question))
+                continue;
+            if (/\p{L}{24,}|_{2,}|\uFFFD/u.test(question))
+                continue;
+            if (isMetaQuestion(question))
+                continue;
+            const key = questionKey(question);
+            if (!key || seen.has(key))
+                continue;
+            seen.add(key);
+            out.push(question);
+            if (out.length >= input.count)
+                break;
+        }
+        return finalizeQuestions(source, out);
+    }
+    catch (err) {
+        console.warn('[hermes] no se pudieron generar preguntas de tutoría con IA:', err.message);
+        return [];
     }
 }
 function inferVerdict(value) {
@@ -840,7 +921,7 @@ const DOCUMENT_NOISE = new Set([
  * debe leer una etiqueta rota.
  */
 function cleanConcept(value) {
-    return repairText(value)
+    return stripHeadingLabel(repairText(value))
         .replace(BULLET_EDGE, '')
         .replace(/^\s*\d{1,3}(?:\.\d{1,3})*[.)-]?\s*/, '')
         .replace(HEADING_PREFIX, '')
@@ -860,6 +941,12 @@ function conceptIsUsable(subject) {
     if (subject.length < 3 || subject.length > 72)
         return false;
     if (HEADING_ONLY.test(subject))
+        return false;
+    // Una etiqueta con viñetas o un rótulo entero en mayúsculas no es un
+    // concepto: es maqueta del PDF.
+    if (/[•▪◦‣·]/u.test(subject))
+        return false;
+    if (/\p{Lu}{2,}(?:\s+\p{Lu}{2,}){1,}/u.test(subject))
         return false;
     // Nombres de archivo o etiquetas de maqueta no son conceptos jurídicos.
     if (/\.(?:pdf|docx?|pptx?|txt)\b/i.test(subject) || /[_\\/]/.test(subject))
@@ -932,13 +1019,13 @@ export function analyticalQuestions(title, text, limit = 8) {
     const definitionStems = [
         (subject) => `¿Cómo le explicarías a un compañero qué es «${subject}» con tus propias palabras`,
         (subject) => `¿Qué rasgos permiten reconocer «${subject}» y por qué se distingue de otras figuras`,
-        (subject) => `Explica la idea de «${subject}» como si tuvieras que enseñarla en clase`,
+        (subject) => `¿Cómo explicarías «${subject}» si tuvieras que enseñarlo en clase`,
         (subject) => `¿Qué problema o necesidad explica la existencia de «${subject}»`,
     ];
     const structureStems = [
         (subject) => `¿Qué elementos o requisitos de «${subject}» hay que revisar antes de concluir que se configura`,
         (subject) => `¿Cómo se relacionan entre sí los componentes de «${subject}» que describe el texto`,
-        (subject) => `Distingue, dentro de «${subject}», lo esencial de lo que solo es una consecuencia`,
+        (subject) => `¿Qué es esencial en «${subject}» y qué es solo una consecuencia`,
     ];
     const reasoningStems = [
         (subject) => `¿Qué pasaría si «${subject}» se aplicara sin cumplir sus requisitos? Razona la consecuencia`,
@@ -946,7 +1033,7 @@ export function analyticalQuestions(title, text, limit = 8) {
         (subject) => `Si cambiaras una condición de «${subject}», ¿cómo cambiaría el resultado? Explica el porqué`,
     ];
     const applicationStems = [
-        (subject) => `Imagina un caso real de «${subject}»: señala el hecho, la regla que aplicarías y la consecuencia`,
+        (subject) => `¿Cómo aplicarías «${subject}» a un caso real? Señala el hecho, la regla y la consecuencia`,
         (subject) => `¿Cómo aplicarías «${subject}» a una situación concreta? Describe el caso y justifica la decisión`,
     ];
     definitions.slice(0, 6).forEach((definition, index) => {
@@ -1122,7 +1209,9 @@ export function finalizeQuestions(text, questions) {
         // Una pregunta con viñetas pegadas o con la plantilla «¿qué se indica
         // sobre…?» no enseña nada: se descarta y se reconstruye con el texto
         // reparado del apartado.
-        if (/[•▪◦‣·]/.test(question))
+        if (/[•▪◦‣·]/u.test(question))
+            continue;
+        if (/\p{Lu}{2,}(?:\s+\p{Lu}{2,}){1,}/u.test(question))
             continue;
         if (/se\s+indica\s+sobre|c[oó]mo\s+se\s+define\s+o\s+qu[eé]/i.test(question))
             continue;

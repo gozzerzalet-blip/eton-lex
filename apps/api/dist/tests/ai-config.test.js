@@ -43,7 +43,7 @@ test('un respaldo gratuito se promueve a principal cuando no hay proveedor', () 
     });
     assert.equal(out.configured, true, 'el chat debe ver un proveedor activo');
     assert.equal(out.provider, 'pollinations');
-    assert.equal(out.model, 'openai-fast');
+    assert.equal(out.model, 'openai', 'los modelos retirados se cambian por openai');
     assert.equal(out.fallbackConfigured, false, 'no debe repetirse el mismo destino como respaldo');
 });
 test('sin proveedor ni respaldo el modo degradado sigue siendo honesto', () => {

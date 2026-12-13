@@ -8,7 +8,7 @@
  * corrector con IA (questions.ts) pasan siempre por estas verificaciones.
  */
 
-import { buildVocabulary, repairText } from '../../lib/text.js';
+import { buildVocabulary, repairText, stripHeadingLabel } from '../../lib/text.js';
 
 export type HermesChunk = {
   id: string;
@@ -232,7 +232,7 @@ const CONCEPT_HEADING =
 
 /** Limpia el sujeto de una definición: viñetas, numeración y palabras pegadas. */
 function cleanConcept(raw: string, vocabulary: Set<string>): string {
-  return repairText(raw, vocabulary)
+  return stripHeadingLabel(repairText(raw, vocabulary))
     .replace(CONCEPT_BULLET, '')
     .replace(/^\s*\d{1,3}(?:\.\d{1,3})*[.)-]?\s*/, '')
     // «Concepto La Trata de Personas» → «Trata de Personas».
@@ -260,6 +260,10 @@ function cleanConcept(raw: string, vocabulary: Set<string>): string {
 function conceptIsUsable(subject: string): boolean {
   if (subject.length < 3 || subject.length > 72) return false;
   if (CONCEPT_HEADING.test(subject)) return false;
+  // Una etiqueta con viñetas o un rótulo entero en mayúsculas no es un
+  // concepto: es maqueta del PDF.
+  if (/[•▪◦‣·]/u.test(subject)) return false;
+  if (/\p{Lu}{2,}(?:\s+\p{Lu}{2,}){1,}/u.test(subject)) return false;
   // Nombres de archivo o etiquetas de maqueta no son conceptos jurídicos.
   if (/\.(?:pdf|docx?|pptx?|txt)\b/i.test(subject) || /[_\\/]/.test(subject)) return false;
   // Un concepto es un sintagma nominal, no una cláusula del PDF.
@@ -794,6 +798,7 @@ export function normalizeModelQuestion(
   if (prompt.length < 12 || prompt.length > 2200) return null;
   // Rechaza etiquetas rotas y el molde que pedía solo repetir el documento.
   if (/[•▪◦‣·]/.test(prompt)) return null;
+  if (/\p{Lu}{2,}(?:\s+\p{Lu}{2,}){1,}/u.test(prompt)) return null;
   if (/se\s+indica\s+sobre|c[oó]mo\s+se\s+define\s+o\s+qu[eé]/i.test(prompt)) return null;
   const chunkVocabulary = buildVocabulary(chunk.text ?? '');
   if ((prompt.match(/\p{L}{15,}/gu) ?? []).some((token: string) => !chunkVocabulary.has(fold(token)))) return null;

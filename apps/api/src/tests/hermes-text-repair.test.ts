@@ -59,6 +59,24 @@ test('no convierte una frase con negación en una definición rara', () => {
   assert.ok(questions.some((question) => /trata de personas|explotación|dignidad/i.test(question)));
 });
 
+test('no deja rótulos de PDF en mayúsculas ni viñetas dentro de la pregunta', () => {
+  const text =
+    'El bien jurídico protegido es la libertad sexual de la persona. ' +
+    'La conducta típica consiste en acceder carnalmente sin consentimiento. ' +
+    'La pena será mayor cuando la víctima es menor de edad.';
+  const label = 'BIEN JURIDICO PROTEGIDO • El bien jurídico protegido';
+  const questions = analyticalQuestions(label, text, 12);
+  assert.ok(questions.length >= 3);
+  assert.ok(!questions.some((question) => /BIEN JURIDICO|•/i.test(question)));
+  assert.ok(questions.some((question) => /bien jurídico protegido/i.test(question)));
+
+  const cached = finalizeQuestions(text, [
+    '¿Cómo le explicarías a un compañero qué es «BIEN JURIDICO PROTEGIDO • El bien jurídico protegido»?',
+    '¿Por qué el texto considera relevante el bien jurídico protegido?',
+  ]);
+  assert.deepEqual(cached, ['¿Por qué el texto considera relevante el bien jurídico protegido?']);
+});
+
 test('descarta preguntas guardadas con texto pegado de un PDF viejo', () => {
   const text =
     'La libertad sexual es el derecho personalísimo que reconoce a toda persona la facultad de decidir libremente.';

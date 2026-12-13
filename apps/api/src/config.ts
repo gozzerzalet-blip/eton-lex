@@ -28,6 +28,20 @@ type ProviderSeed = { provider: string; model: string; baseUrl: string; apiKey: 
 
 const cleanProvider = (value: string | undefined) => (value ?? '').trim().toLowerCase();
 
+/**
+ * Pollinations retiró del acceso gratuito los modelos `openai-fast` y
+ * `mistral` (responden 402). `openai` sigue disponible sin clave y responde
+ * con calidad suficiente para preguntas de tutoría. Si una instalación
+ * antigua apunta a los modelos retirados, se usa `openai` para no caer siempre
+ * al generador local.
+ */
+const workingModel = (provider: string, model: string) => {
+  if (provider !== 'pollinations') return model;
+  const normalized = model.trim();
+  if (!normalized) return '';
+  return normalized === 'openai-fast' || normalized === 'mistral' ? 'openai' : normalized;
+};
+
 /** Un proveedor solo está listo si tiene nombre, modelo y credencial cuando toca. */
 const providerReady = ({ provider, model, apiKey }: ProviderSeed) =>
   provider !== '' && provider !== 'none' && Boolean(model)
@@ -35,14 +49,17 @@ const providerReady = ({ provider, model, apiKey }: ProviderSeed) =>
 
 const primarySeed: ProviderSeed = {
   provider: cleanProvider(process.env.AI_PROVIDER),
-  model: process.env.AI_MODEL ?? '',
+  model: workingModel(cleanProvider(process.env.AI_PROVIDER), process.env.AI_MODEL ?? ''),
   baseUrl: process.env.AI_BASE_URL ?? '',
   apiKey: process.env.AI_API_KEY ?? '',
 };
 
 const fallbackSeed: ProviderSeed = {
   provider: cleanProvider(process.env.AI_FALLBACK_PROVIDER),
-  model: process.env.AI_FALLBACK_MODEL ?? '',
+  model: workingModel(
+    cleanProvider(process.env.AI_FALLBACK_PROVIDER),
+    process.env.AI_FALLBACK_MODEL ?? '',
+  ),
   baseUrl: process.env.AI_FALLBACK_BASE_URL ?? '',
   apiKey: process.env.AI_FALLBACK_API_KEY ?? process.env.AI_API_KEY ?? '',
 };
@@ -92,7 +109,10 @@ const resolvedTtsProvider: 'elevenlabs' | 'openai' | 'xtts' | 'none' =
  */
 const roleConfig = (prefix: string) => ({
   provider: cleanProvider(process.env[`${prefix}_PROVIDER`]),
-  model: process.env[`${prefix}_MODEL`] ?? '',
+  model: workingModel(
+    cleanProvider(process.env[`${prefix}_PROVIDER`]),
+    process.env[`${prefix}_MODEL`] ?? '',
+  ),
   baseUrl: process.env[`${prefix}_BASE_URL`] ?? '',
   apiKey: process.env[`${prefix}_API_KEY`] ?? '',
   get configured() {

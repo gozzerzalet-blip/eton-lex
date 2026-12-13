@@ -7,7 +7,7 @@
  * Las funciones de este archivo no llaman a ningún modelo; el generador y el
  * corrector con IA (questions.ts) pasan siempre por estas verificaciones.
  */
-import { buildVocabulary, repairText } from '../../lib/text.js';
+import { buildVocabulary, repairText, stripHeadingLabel } from '../../lib/text.js';
 const STOPWORDS = new Set(('de la el los las un una unos unas y o u que en del al por para con sin sobre como cual cuales ' +
     'quien quienes cuando donde porque esta este esto estas estos su sus mi mis tu tus se lo le les ' +
     'mas pero si no ni tambien ser son fue era han ha haber tener tiene tienen hace puede pueden debe ' +
@@ -149,7 +149,7 @@ const CONCEPT_BULLET = /^[\s•▪◦‣·*‒–—-]+/;
 const CONCEPT_HEADING = /^(?:definici[oó]n|concepto|fundamento|caracter[ií]sticas?|elementos?|requisitos?|supuestos?|contenido(?: del derecho)?|protecci[oó]n(?: jur[ií]dica)?|ejemplo|finalidad|naturaleza|r[eé]gimen|historia|consideraciones(?: generales)?|marco(?: normativo|legal|conceptual)?|clases?|tipos?|sanci[oó]n|consecuencias?|aplicaci[oó]n(?: pr[aá]ctica)?|introducci[oó]n|objetivos?|resumen|conclusi[oó]n(?:es)?)$/i;
 /** Limpia el sujeto de una definición: viñetas, numeración y palabras pegadas. */
 function cleanConcept(raw, vocabulary) {
-    return repairText(raw, vocabulary)
+    return stripHeadingLabel(repairText(raw, vocabulary))
         .replace(CONCEPT_BULLET, '')
         .replace(/^\s*\d{1,3}(?:\.\d{1,3})*[.)-]?\s*/, '')
         // «Concepto La Trata de Personas» → «Trata de Personas».
@@ -168,6 +168,12 @@ function conceptIsUsable(subject) {
     if (subject.length < 3 || subject.length > 72)
         return false;
     if (CONCEPT_HEADING.test(subject))
+        return false;
+    // Una etiqueta con viñetas o un rótulo entero en mayúsculas no es un
+    // concepto: es maqueta del PDF.
+    if (/[•▪◦‣·]/u.test(subject))
+        return false;
+    if (/\p{Lu}{2,}(?:\s+\p{Lu}{2,}){1,}/u.test(subject))
         return false;
     // Nombres de archivo o etiquetas de maqueta no son conceptos jurídicos.
     if (/\.(?:pdf|docx?|pptx?|txt)\b/i.test(subject) || /[_\\/]/.test(subject))
@@ -643,6 +649,8 @@ export function normalizeModelQuestion(raw, chunk, documentId) {
         return null;
     // Rechaza etiquetas rotas y el molde que pedía solo repetir el documento.
     if (/[•▪◦‣·]/.test(prompt))
+        return null;
+    if (/\p{Lu}{2,}(?:\s+\p{Lu}{2,}){1,}/u.test(prompt))
         return null;
     if (/se\s+indica\s+sobre|c[oó]mo\s+se\s+define\s+o\s+qu[eé]/i.test(prompt))
         return null;

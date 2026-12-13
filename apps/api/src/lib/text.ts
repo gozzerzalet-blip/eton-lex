@@ -237,3 +237,35 @@ export function repairText(text: string, vocabulary?: Set<string>): string {
     .map((line) => repairLine(line, vocab))
     .join('\n');
 }
+
+/** ¿Todo el texto está en mayúsculas, como un rótulo de diapositiva? */
+function isShouty(value: string): boolean {
+  const letters = value.replace(/[^\p{L}]/gu, '');
+  if (letters.length < 4) return false;
+  return letters === letters.toLocaleUpperCase('es') && /\p{L}/u.test(letters);
+}
+
+/**
+ * Separa un rótulo de PDF que llegó unido a su contenido:
+ * «BIEN JURÍDICO PROTEGIDO • El bien jurídico protegido» → «El bien jurídico
+ * protegido». Se queda con el segmento legible, no con el encabezado gritado,
+ * y convierte un rótulo totalmente en mayúsculas a escritura natural.
+ */
+export function stripHeadingLabel(value: string): string {
+  if (!value) return value;
+  const parts = value
+    .split(/[•▪◦‣·]+/u)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  let candidate =
+    parts.length > 1
+      ? ([...parts].reverse().find((part) => !isShouty(part)) ?? parts[parts.length - 1])
+      : value.trim();
+  // «BIEN JURÍDICO PROTEGIDO El bien jurídico» → «El bien jurídico».
+  candidate = candidate.replace(
+    /^(?:\p{Lu}{2,}(?:\s+\p{Lu}{2,}){1,8})\s+(?=\p{Lu}?\p{Ll})/u,
+    '',
+  );
+  if (isShouty(candidate)) candidate = candidate.toLocaleLowerCase('es');
+  return candidate.trim();
+}

@@ -786,7 +786,10 @@ export default function HermesTutor() {
                             onClick={() => explain.mutate({ sectionId: current.id, step: 'practice' })}
                             disabled={busy}
                           >
-                            Ver aplicación práctica <ChevronRight size={13} />
+                            {explain.isPending && explain.variables?.step === 'practice'
+                              ? 'Preparando con IA…'
+                              : 'Ver aplicación práctica'}{' '}
+                            <ChevronRight size={13} />
                           </button>
                           <button
                             className="btn btn-sm"
@@ -815,7 +818,10 @@ export default function HermesTutor() {
                             onClick={() => explain.mutate({ sectionId: current.id, step: 'check' })}
                             disabled={busy}
                           >
-                            Comenzar las preguntas <ChevronRight size={13} />
+                            {explain.isPending && explain.variables?.step === 'check'
+                              ? 'Preparando preguntas con IA…'
+                              : 'Comenzar las preguntas'}{' '}
+                            <ChevronRight size={13} />
                           </button>
                           <button
                             className="btn btn-sm"
@@ -835,7 +841,10 @@ export default function HermesTutor() {
                       onClick={() => explain.mutate({ sectionId: current.id, step: 'practice' })}
                       disabled={busy}
                     >
-                      <BookOpen size={13} /> Preparar aplicación práctica
+                      <BookOpen size={13} />{' '}
+                      {explain.isPending && explain.variables?.step === 'practice'
+                        ? 'Preparando con IA…'
+                        : 'Preparar aplicación práctica'}
                     </button>
                   )}
 
