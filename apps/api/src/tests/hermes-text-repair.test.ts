@@ -11,9 +11,10 @@ process.env.AI_MODEL = '';
 process.env.AI_FALLBACK_PROVIDER = 'none';
 process.env.AI_FALLBACK_MODEL = '';
 
-const { buildVocabulary, repairText } = await import('../lib/text.js');
+const { buildVocabulary, normalizeSpanishText, repairText } = await import('../lib/text.js');
 const { analyticalQuestions, finalizeQuestions, informativeText } = await import('../modules/hermes/questions.js');
 const { buildExtractiveQuestions } = await import('../modules/hermes/grounding.js');
+const { isQuestionAcceptable, normalizeQuestionText } = await import('../modules/hermes/question-quality.js');
 
 test('repara palabras pegadas y elimina los huecos de completar', () => {
   const raw =
@@ -129,4 +130,45 @@ test('las preguntas del examen empiezan por comprensión y no usan moldes ni vi�
   assert.ok(!questions.some((question) => /se indica sobre|c[oó]mo se define o qu[eé]/i.test(question.prompt)));
   assert.ok(!questions.some((question) => /Eldelitobasede|Silavíctima/i.test(question.prompt)));
   assert.ok(['reasoning', 'open', 'definition'].includes(questions[0].kind));
+});
+
+test('normaliza mayúsculas mezcladas y quita el rótulo pegado al contenido', () => {
+  const fixed = normalizeSpanishText(
+    'bIEN JURIDICO PROTEGIDO • El bien jurídico protegido es la Libertad Sexual.',
+  );
+  assert.equal(fixed, 'El bien jurídico protegido es la libertad sexual.');
+  assert.doesNotMatch(fixed, /bIEN|JURIDICO|•|Libertad Sexual/);
+});
+
+test('no muestra preguntas con mayúsculas mezcladas, rótulos ni fórmulas artificiales', () => {
+  const malas = [
+    'El texto sostiene que bIEN JURIDICO PROTEGIDO • El bien jurídico protegido es la Libertad Sexual. ¿Qué consecuencia se sigue de esa afirmación?',
+    '¿Qué es «BIEN JURIDICO PROTEGIDO»?',
+    'Considerando lo desarrollado en el apartado de la tipicidad objetiva, ¿qué implicancia se desprende de la configuración de la conducta?',
+  ];
+  for (const mala of malas) {
+    const fixed = normalizeQuestionText(mala);
+    assert.ok(
+      !isQuestionAcceptable(fixed),
+      `debió rechazarse (${isQuestionAcceptable(fixed) ? 'aceptada' : 'rechazada'}): ${fixed}`,
+    );
+  }
+  assert.ok(isQuestionAcceptable('¿Qué bien jurídico protege el delito de violación sexual?'));
+});
+
+test('la tutoría formula preguntas naturales y sin rótulos del PDF', () => {
+  const text =
+    'bIEN JURIDICO PROTEGIDO • El bien jurídico protegido es la Libertad Sexual. ' +
+    'La conducta típica consiste en acceder carnalmente sin consentimiento. ' +
+    'La pena será mayor cuando la víctima es menor de edad. ' +
+    'La finalidad de la norma es proteger la indemnidad sexual.';
+  const questions = analyticalQuestions('Delito de violación sexual', text, 8);
+  assert.ok(questions.length >= 4);
+  for (const question of questions) {
+    assert.doesNotMatch(question, /bIEN|JURIDICO|•/);
+    assert.doesNotMatch(question, /El texto sostiene que|El texto afirma que/);
+    assert.doesNotMatch(question, /¿Qué es «/);
+    assert.match(question, /^¿[A-ZÁÉÍÓÚÑ]/);
+  }
+  assert.ok(questions.some((question) => /¿Qué bien jurídico protege el delito de violación sexual\?/.test(question)));
 });

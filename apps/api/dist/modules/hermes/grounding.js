@@ -7,7 +7,8 @@
  * Las funciones de este archivo no llaman a ningún modelo; el generador y el
  * corrector con IA (questions.ts) pasan siempre por estas verificaciones.
  */
-import { buildVocabulary, repairText, stripHeadingLabel } from '../../lib/text.js';
+import { buildVocabulary, normalizeSpanishText, repairText, stripHeadingLabel } from '../../lib/text.js';
+import { isQuestionAcceptable, normalizeQuestionText, withSpanishArticle, withSpanishArticleOf, } from './question-quality.js';
 const STOPWORDS = new Set(('de la el los las un una unos unas y o u que en del al por para con sin sobre como cual cuales ' +
     'quien quienes cuando donde porque esta este esto estas estos su sus mi mis tu tus se lo le les ' +
     'mas pero si no ni tambien ser son fue era han ha haber tener tiene tienen hace puede pueden debe ' +
@@ -195,6 +196,18 @@ function conceptIsUsable(subject) {
     }
     if (!/\p{L}{4,}/u.test(subject))
         return false;
+    // Un sintagma nominal no empieza con preposición ni con una cláusula verbal:
+    // «Para ejercitar o contestar una acción» no es un concepto, es un fragmento.
+    if (/^(?:para|por|con|sin|seg[uú]n|desde|hasta|entre|sobre|bajo|tras|durante|mediante|contra|hacia|ante|salvo|excepto|adem[aá]s|tambi[eé]n|as[ií]|cuando|donde|si)\b/i.test(subject)) {
+        return false;
+    }
+    if (/\b(?:ejercitar|contestar|acceder|realizar|configurar|debe|deben|puede|pueden|tiene|tienen|hace|hacen)\b/i.test(subject)) {
+        return false;
+    }
+    if (/\s+o\s+/i.test(subject))
+        return false;
+    if (subject.split(/\s+/).length > 8)
+        return false;
     if (/\p{L}{14,}/u.test(subject))
         return false;
     return true;
@@ -223,19 +236,38 @@ function definitionPairs(chunks, vocabulary) {
     return out;
 }
 function questionFromDefinition(pair, variant, kind, documentId) {
-    const claim = pair.sentence.replace(/\s+/g, ' ').replace(/[.;:]+$/, '').trim();
-    const shortClaim = claim.length <= 170
-        ? claim
-        : claim.slice(0, claim.lastIndexOf(' ', 170) > 90 ? claim.lastIndexOf(' ', 170) : 170);
-    const lowerFirst = (value) => value ? value.charAt(0).toLocaleLowerCase('es') + value.slice(1) : value;
-    const prompts = [
-        `El texto sostiene que ${lowerFirst(shortClaim)}. ¿Qué consecuencia se sigue de esa afirmación y qué caso la pondría a prueba?`,
-        `¿Qué rasgos permiten reconocer «${pair.subject}» y por qué se distingue de otras figuras?`,
-        `¿Qué elementos o requisitos de «${pair.subject}» hay que revisar antes de concluir que se configura?`,
-        `¿Por qué es relevante «${pair.subject}» en este apartado? Distingue la razón principal de las secundarias.`,
-        `¿Qué pasaría si «${pair.subject}» se aplicara sin cumplir sus requisitos? Razona la consecuencia.`,
-        `Imagina un caso real de «${pair.subject}»: señala el hecho, la regla que aplicarías y la consecuencia.`,
-    ];
+    const section = stripHeadingLabel(pair.chunk.section ?? '');
+    // Un rótulo de estructura («Sesión 14», «Capítulo II») no es un tema: no se
+    // usa dentro del enunciado.
+    const usableSection = conceptIsUsable(section) &&
+        !/^(?:p[aá]gina|apartado|secci[oó]n|documento|tema|t[ií]tulo|cap[ií]tulo|unidad|sesi[oó]n|semana|parte|anexo)\b/i.test(section);
+    const topicRef = usableSection ? withSpanishArticle(section) : 'este apartado';
+    const inTopic = usableSection ? ` en ${topicRef}` : '';
+    const named = withSpanishArticle(pair.subject);
+    const isBien = /^bien(?:es)?\s+jur[ií]dico/i.test(pair.subject);
+    const prompts = isBien
+        ? [
+            usableSection
+                ? `¿Qué bien jurídico protege ${topicRef}?`
+                : '¿Qué bien jurídico se protege en este apartado?',
+            `¿Por qué es importante ${named}${inTopic}?`,
+            `¿Qué conducta afecta ${named}${inTopic}?`,
+            `¿Cómo se vulnera ${named}${inTopic}?`,
+            `¿Qué caso pondría en riesgo ${named}${inTopic}?`,
+            `¿Qué consecuencia produce vulnerar ${named}${inTopic}?`,
+        ]
+        : [
+            `¿En qué consiste ${named}${inTopic}?`,
+            `¿Qué rasgos permiten reconocer ${named}${inTopic}?`,
+            // Solo una figura jurídica «se configura» con requisitos; una finalidad
+            // o un sujeto no se configuran.
+            /(?:delito|conducta|tipo|tipicidad|antijuricidad|antijuridicidad|culpabilidad|autor[ií]a|participaci[oó]n|tentativa|consumaci[oó]n|agravante|atenuante|circunstancia|requisito|elemento|supuesto|condici[oó]n|pena|sanci[oó]n|infracci[oó]n|il[ií]cito)/i.test(pair.subject)
+                ? `¿Qué requisitos deben presentarse para que se configure ${named}${inTopic}?`
+                : `¿Qué papel cumple ${named}${inTopic}?`,
+            `¿Por qué es importante ${named}${inTopic}?`,
+            `¿Cómo aplicarías ${named} a un caso concreto?`,
+            `¿Qué consecuencia jurídica se deriva ${withSpanishArticleOf(named)}${inTopic}?`,
+        ];
     return {
         kind,
         prompt: prompts[variant % prompts.length],
@@ -270,7 +302,7 @@ function questionFromDefinitionChoice(pair, others, documentId) {
     const options = shuffle([correct, ...distractors]);
     return {
         kind: 'multiple',
-        prompt: `¿Cuál de estas afirmaciones describe mejor «${pair.subject}»?`,
+        prompt: `¿Cuál de estas afirmaciones describe mejor ${withSpanishArticle(pair.subject)}?`,
         options,
         correctIndex: options.findIndex((option) => option === correct),
         expected: correct,
@@ -291,7 +323,7 @@ function questionFromSwappedDefinition(pair, other, documentId) {
         return null;
     return {
         kind: 'truefalse',
-        prompt: `Un compañero afirma: «${altered}»\n\n¿Está en lo correcto según el documento?`,
+        prompt: `Un compañero afirma: «${altered}»\n\n¿Es correcta esa afirmación?`,
         options: ['Verdadero', 'Falso'],
         correctIndex: 1,
         expected: 'Falso',
@@ -378,7 +410,7 @@ function questionFromTrueFalse(item, other, pool, documentId, forceFalse) {
         return null;
     return {
         kind: 'truefalse',
-        prompt: `Un compañero afirma: «${altered}»\n\n¿Está en lo correcto según el documento?`,
+        prompt: `Un compañero afirma: «${altered}»\n\n¿Es correcta esa afirmación?`,
         options: ['Verdadero', 'Falso'],
         correctIndex: 1,
         expected: 'Falso',
@@ -439,27 +471,44 @@ export function buildExtractiveQuestions(input) {
     const push = (question) => {
         if (!question)
             return;
-        const key = fold(question.prompt);
+        // Última revisión antes de mostrarla: escritura natural y enunciado claro.
+        const prompt = normalizeQuestionText(question.prompt);
+        if (!isQuestionAcceptable(prompt, {
+            allowDefinition: question.kind === 'definition',
+            requireQuestionMark: question.kind !== 'cloze' && question.kind !== 'match',
+        })) {
+            return;
+        }
+        const key = fold(prompt);
         if (used.has(key))
             return;
         used.add(key);
-        out.push(question);
+        out.push({ ...question, prompt });
     };
     const topicOf = (chunk) => {
         const section = cleanConcept(chunk.section ?? '', vocabulary);
-        if (conceptIsUsable(section) && !/^(?:p[aá]gina|apartado|secci[oó]n|documento)\b/i.test(section)) {
-            return `«${section}»`;
+        if (conceptIsUsable(section) &&
+            !/^(?:p[aá]gina|apartado|secci[oó]n|documento|tema|t[ií]tulo|cap[ií]tulo|unidad|sesi[oó]n|semana|parte|anexo)\b/i.test(section)) {
+            return section.charAt(0).toLocaleLowerCase('es') + section.slice(1);
         }
         // Si el PDF no trae un apartado legible, se usa el primer concepto que el
         // propio fragmento define, para no preguntar siempre por «este apartado».
         const own = definitions.find((pair) => pair.chunk.chunkIndex === chunk.chunkIndex && conceptIsUsable(pair.subject));
-        if (own)
-            return `«${own.subject}»`;
+        if (own) {
+            const bare = own.subject.charAt(0).toLocaleLowerCase('es') + own.subject.slice(1);
+            return bare;
+        }
         const label = cleanConcept(chunk.label ?? '', vocabulary);
-        if (conceptIsUsable(label) && fold(label) !== fold(input.documentName))
-            return `«${label}»`;
+        if (conceptIsUsable(label) && fold(label) !== fold(input.documentName)) {
+            return label.charAt(0).toLocaleLowerCase('es') + label.slice(1);
+        }
         return 'este apartado';
     };
+    // El tema se usa dentro de la oración con su artículo y la contracción
+    // correcta: «el delito de violación sexual», «en el delito…», «del delito…».
+    const asSubject = (topic) => (topic === 'este apartado' ? topic : withSpanishArticle(topic));
+    const within = (topic) => topic === 'este apartado' ? 'en este apartado' : `en ${withSpanishArticle(topic)}`;
+    const regarding = (topic) => topic === 'este apartado' ? 'de este apartado' : withSpanishArticleOf(topic);
     const fromSentence = (item, prompt, kind) => ({
         kind,
         prompt,
@@ -502,35 +551,35 @@ export function buildExtractiveQuestions(input) {
             {
                 test: /\b(?:elementos?|caracter[ií]sticas?|requisitos?|supuestos?|condiciones?|comprende|abarca|se compone)\b/i,
                 build: (topic) => [
-                    `¿Cuáles son los elementos o requisitos que el texto exige en ${topic} y por qué cada uno importa?`,
-                    `Clasifica los componentes que menciona ${topic} y explica el criterio de esa clasificación.`,
+                    `¿Qué elementos o requisitos deben presentarse ${within(topic)} y por qué cada uno importa?`,
+                    `¿Cómo se clasifican los componentes ${regarding(topic)} y cuál es el criterio de esa clasificación?`,
                 ],
             },
             {
                 test: /\b(?:se fundamenta|se basa|se sustenta|tiene como finalidad|sirve para|con el fin de|con la finalidad de)\b/i,
                 build: (topic) => [
-                    `¿Qué finalidad persigue ${topic} y a quién protege? Fundamenta con el texto.`,
-                    `¿Por qué existe lo que regula ${topic}? Distingue la razón principal de las secundarias.`,
+                    `¿Qué finalidad persigue ${asSubject(topic)} y a quién protege?`,
+                    `¿Por qué existe ${asSubject(topic)} y cuál es su razón principal?`,
                 ],
             },
             {
                 test: /\b(?:porque|debido a|ya que|puesto que|en consecuencia|por lo tanto|como resultado|genera|produce|ocasiona)\b/i,
                 build: (topic) => [
-                    `¿Qué relación de causa y efecto describe ${topic}? Explica qué hecho provoca qué consecuencia.`,
-                    `Si se alterara la condición que menciona ${topic}, ¿qué efecto se seguiría? Razona tu respuesta.`,
+                    `¿Qué hecho provoca qué consecuencia ${within(topic)}?`,
+                    `Si se alterara una condición ${regarding(topic)}, ¿qué efecto se seguiría?`,
                 ],
             },
             {
                 test: /\b(?:no se permite|no admite|está prohibido|se prohíbe|nadie puede)\b/i,
                 build: (topic) => [
-                    `¿Qué conducta queda prohibida en ${topic} y por qué el texto la considera lesiva?`,
+                    `¿Qué conducta está prohibida ${within(topic)} y por qué se considera lesiva?`,
                 ],
             },
             {
                 test: /\b(?:pena será|se sanciona|se castiga|se impone|agravante|circunstancia agravante)\b/i,
                 build: (topic) => [
-                    `¿De qué depende la gravedad de la consecuencia jurídica en ${topic} y por qué?`,
-                    `¿Qué circunstancias agravan el resultado en ${topic}? Explícalas con un ejemplo.`,
+                    `¿De qué depende la gravedad de la sanción ${within(topic)}?`,
+                    `¿Qué circunstancias agravan el resultado ${within(topic)}? Explícalas con un ejemplo.`,
                 ],
             },
         ];
@@ -557,7 +606,7 @@ export function buildExtractiveQuestions(input) {
     // 3. Comparación entre dos instituciones que el documento define.
     if (openWanted && definitions.length >= 2 && out.length < count) {
         const [first, second] = definitions;
-        push(fromSentence({ chunk: first.chunk, sentence: first.sentence }, `¿Qué diferencia hay entre «${first.subject}» y «${second.subject}»? Usa al menos un criterio que aparezca en el documento.`, analyticalKind));
+        push(fromSentence({ chunk: first.chunk, sentence: first.sentence }, `¿Qué diferencia hay entre ${withSpanishArticle(first.subject)} y ${withSpanishArticle(second.subject)}? Explica al menos un criterio.`, analyticalKind));
     }
     // 4. Opción múltiple conceptual: reconocer la afirmación que el documento
     // atribuye a un concepto. Las opciones son frases reales, no inventadas.
@@ -624,19 +673,19 @@ export function buildExtractiveQuestions(input) {
     // apartados que no se han tocado. Nunca se rellena con frases para copiar.
     if (out.length < count) {
         const prompts = [
-            (topic) => `¿Qué problema jurídico plantea ${topic} y con qué regla lo resuelve el texto?`,
-            (topic) => `¿Qué hechos, sujetos y consecuencias distingue ${topic}? Organízalos y explícalos.`,
-            (topic) => `¿Qué requisito, si faltara en un caso de ${topic}, cambiaría la conclusión? Justifica.`,
-            (topic) => `¿Cómo resumirías ${topic} en un esquema de causa, regla y consecuencia?`,
-            (_topic, sentence) => `Explica qué se deduce de esta idea y qué consecuencia jurídica tiene:\n\n«${quote(sentence, 260)}»`,
-            (_topic, sentence) => `¿Qué regla o criterio se desprende de esta afirmación y cómo se aplicaría a un caso distinto?\n\n«${quote(sentence, 260)}»`,
+            (topic) => `¿Qué problema jurídico plantea ${asSubject(topic)} y con qué regla lo resuelve?`,
+            (topic) => `¿Qué hechos, sujetos y consecuencias distingue ${asSubject(topic)}? Organízalos y explícalos.`,
+            (topic) => `¿Qué requisito, si faltara ${within(topic)}, cambiaría la conclusión? Justifica.`,
+            (topic) => `¿Cómo resumirías ${asSubject(topic)} en un esquema de causa, regla y consecuencia?`,
+            (topic) => `¿Cómo aplicarías lo que regula ${asSubject(topic)} a un caso concreto?`,
+            (topic) => `¿Qué idea ${regarding(topic)} es la más difícil de aplicar y por qué?`,
         ];
         let turn = 0;
         for (const item of items) {
             if (out.length >= count)
                 break;
             const topic = topicOf(item.chunk);
-            const prompt = prompts[turn % prompts.length](topic, item.sentence);
+            const prompt = prompts[turn % prompts.length](topic);
             turn += 1;
             push(fromSentence(item, prompt, analyticalKind));
         }
@@ -649,21 +698,26 @@ export function normalizeModelQuestion(raw, chunk, documentId) {
         return null;
     const kinds = ['multiple', 'truefalse', 'cloze', 'open', 'definition', 'reasoning', 'match'];
     const kind = kinds.includes(raw.kind) ? raw.kind : 'open';
-    const prompt = typeof raw.prompt === 'string' ? raw.prompt.trim() : '';
+    const prompt = normalizeQuestionText(typeof raw.prompt === 'string' ? raw.prompt.trim() : '');
     if (prompt.length < 12 || prompt.length > 2200)
         return null;
-    // Rechaza etiquetas rotas y el molde que pedía solo repetir el documento.
-    if (/[•▪◦‣·]/.test(prompt))
+    // Revisión final: escritura natural, sin rótulos del PDF, sin fórmulas
+    // artificiales y con una sola idea comprensible.
+    if (!isQuestionAcceptable(prompt, {
+        allowDefinition: kind === 'definition',
+        requireQuestionMark: kind !== 'cloze' && kind !== 'match',
+    })) {
         return null;
-    if (/\p{Lu}{2,}(?:\s+\p{Lu}{2,}){1,}/u.test(prompt))
-        return null;
-    if (/se\s+indica\s+sobre|c[oó]mo\s+se\s+define\s+o\s+qu[eé]/i.test(prompt))
-        return null;
+    }
     const chunkVocabulary = buildVocabulary(chunk.text ?? '');
     if ((prompt.match(/\p{L}{15,}/gu) ?? []).some((token) => !chunkVocabulary.has(fold(token))))
         return null;
     let options = Array.isArray(raw.options)
-        ? raw.options.filter((o) => typeof o === 'string').map((o) => o.trim()).filter(Boolean).slice(0, 6)
+        ? raw.options
+            .filter((o) => typeof o === 'string')
+            .map((o) => normalizeSpanishText(o.trim()))
+            .filter(Boolean)
+            .slice(0, 6)
         : [];
     let correctIndex = null;
     if (kind === 'multiple' || kind === 'cloze' || kind === 'truefalse') {

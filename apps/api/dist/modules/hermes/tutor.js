@@ -575,10 +575,22 @@ function ensureSectionQuestions(userId, section, preferred) {
     if (questions.length === 0)
         questions = finalizeQuestions(source, analyticalQuestions(section.title, source, 12));
     if (questions.length === 0) {
+        const rawTitle = cleanTutorText(section.title).replace(/[«»"“”]/g, '').trim();
+        const topic = rawTitle
+            ? rawTitle.charAt(0).toLocaleLowerCase('es') + rawTitle.slice(1)
+            : 'este apartado';
+        questions = finalizeQuestions(source, [
+            `¿Qué problema jurídico plantea ${topic} y cómo lo resuelve?`,
+            `¿Qué requisitos o elementos deben presentarse en ${topic}?`,
+            `¿Cómo aplicarías ${topic} a un caso concreto?`,
+        ]);
+    }
+    if (questions.length === 0) {
+        // Último recurso: preguntas claras que se responden con cualquier apartado.
         questions = [
-            `¿Qué idea principal explica el documento en «${section.title}» y cómo se relaciona con el resto del apartado?`,
-            `¿Qué características o elementos del documento definen «${section.title}»?`,
-            `¿Cómo aplicarías lo que el documento explica en «${section.title}» a un caso concreto?`,
+            '¿Qué problema jurídico plantea este apartado y cómo lo resuelve?',
+            '¿Qué requisitos o elementos deben presentarse?',
+            '¿Cómo aplicarías esta idea a un caso concreto?',
         ];
     }
     return storeQuestions(userId, section, questions);
@@ -592,28 +604,31 @@ function looksDeterministic(questions) {
     if (questions.length === 0)
         return true;
     const stems = [
+        /^El texto sostiene que/,
         /^¿Cómo le explicarías a un compañero/,
         /^¿Qué es «/,
         /^¿Qué significa «/,
-        /^El texto afirma que/,
-        /^¿Por qué el apartado sostiene que/,
-        /^¿Cuál es la tesis central/,
-        /^¿Qué elementos o requisitos de/,
-        /^¿Qué rasgos permiten reconocer/,
-        /^Explica la idea de/,
-        /^¿Qué problema o necesidad explica/,
-        /^¿Qué pasaría si/,
-        /^¿Por qué es relevante/,
-        /^Si cambiaras una condición/,
-        /^Imagina un caso real de/,
-        /^¿Cómo aplicarías/,
+        /^¿Cuál es el bien jurídico/,
+        /^¿En qué consiste /,
+        /^¿Cuál es (?:el|la) /,
+        /^¿Qué requisitos deben presentarse/,
+        /^¿Por qué es importante /,
+        /^¿Qué diferencia hay entre /,
+        /^¿Qué elementos o requisitos deben presentarse/,
+        /^¿Qué finalidad persigue /,
+        /^¿Qué hecho provoca qué consecuencia/,
+        /^¿De qué depende la gravedad/,
+        /^¿Qué conducta está prohibida/,
+        /^¿Qué papel cumple/,
         /^¿Qué problema jurídico/,
         /^¿Qué hechos, sujetos y consecuencias/,
+        /^¿Qué afirmación /,
+        /^¿Qué ejemplo /,
         /^¿Qué requisito, si faltara/,
         /^¿Cómo resumirías/,
-        /^¿Qué idea de/,
-        /^Explica qué se deduce de esta idea/,
-        /^¿Qué regla o criterio se desprende/,
+        /^¿Qué idea de /,
+        /^¿Cuál es la idea central/,
+        /^¿Cómo aplicarías/,
     ];
     return (questions.filter((question) => stems.some((stem) => stem.test(question))).length >=
         Math.ceil(questions.length / 2));

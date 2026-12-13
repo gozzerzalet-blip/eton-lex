@@ -38,6 +38,17 @@ otro plan/host y separar usuarios y datos.
   conceptos se muestran limpios: sin viñetas pegadas, sin numeración rota ni
   palabras unidas. En la etapa «Comprobar» hay un botón **Mejorar preguntas** que
   renueva solo ese apartado en una llamada breve, sin reconstruir la lección.
+- **Escritura natural y control de calidad**: cada pregunta se redacta como la
+  haría un profesor en clase, con una sola idea y comprensible a la primera. Se
+  escribe en español normal —mayúscula solo al inicio y en nombres propios,
+  minúsculas en los nombres comunes, tildes correctas— y nunca se copian
+  encabezados del PDF, rótulos en caja alta («BIEN JURIDICO PROTEGIDO») ni
+  viñetas dentro del enunciado. Antes de mostrarse, todo enunciado pasa por un
+  control automático que repara mayúsculas mezcladas y rótulos pegados, y
+  descarta lo que siga sin entenderse, repita fórmulas artificiales («El texto
+  sostiene que…», «¿Qué consecuencia se sigue de esa afirmación?») o pregunte por
+  la evaluación en lugar del contenido. El mismo control se aplica al examen
+  oral, al examen escrito y a la tutoría.
 - **Texto legible siempre**: si el PDF llega con palabras pegadas
   («Silavíctimatiene…») o con huecos de completar (`________`), Hermes
   reconstruye los espacios con el vocabulario del propio documento y elimina

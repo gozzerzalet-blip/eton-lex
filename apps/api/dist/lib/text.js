@@ -236,7 +236,11 @@ function isShouty(value) {
     const letters = value.replace(/[^\p{L}]/gu, '');
     if (letters.length < 4)
         return false;
-    return letters === letters.toLocaleUpperCase('es') && /\p{L}/u.test(letters);
+    const upper = letters.replace(/[^\p{Lu}]/gu, '').length;
+    // Un rótulo puede traer una letra suelta en minúscula por la extracción
+    // («bIEN JURIDICO PROTEGIDO»); se considera gritado si casi todo va en caja
+    // alta.
+    return upper / letters.length >= 0.8;
 }
 /**
  * Separa un rótulo de PDF que llegó unido a su contenido:
@@ -259,5 +263,287 @@ export function stripHeadingLabel(value) {
     if (isShouty(candidate))
         candidate = candidate.toLocaleLowerCase('es');
     return candidate.trim();
+}
+/**
+ * Quita de un texto corrido los rótulos de PDF que quedaron pegados al
+ * contenido, incluso en medio de una oración:
+ * «bIEN JURIDICO PROTEGIDO • El bien jurídico protegido es la Libertad Sexual.»
+ * → «El bien jurídico protegido es la libertad sexual.»
+ */
+export function stripHeadingLabels(value) {
+    if (!value)
+        return value;
+    let out = value;
+    for (let pass = 0; pass < 3; pass += 1) {
+        const before = out;
+        // Segmentos separados por viñetas: se descarta el que es un rótulo.
+        out = out
+            .split(/[•▪◦‣·]+/u)
+            .map((part) => part.trim())
+            .filter((part) => part && !isShouty(part))
+            .join(' ');
+        // Rótulo sin viñeta al inicio: «BIEN JURIDICO PROTEGIDO El bien…».
+        out = out.replace(/^(?:\p{Lu}[\p{Lu}\p{M}]{1,}\s+){1,8}(?=[\p{Lu}]?[\p{Ll}])/u, '');
+        if (out === before)
+            break;
+    }
+    return out.replace(/[•▪◦‣·]+/gu, ' ').replace(/[ \t]{2,}/g, ' ').trim();
+}
+/**
+ * Palabras jurídicas frecuentes que un PDF en mayúsculas deja sin tilde.
+ * Solo se aplica a términos inequívocos para no cambiar verbos ni nombres.
+ */
+const SPANISH_ACCENTS = {
+    juridico: 'jurídico',
+    juridica: 'jurídica',
+    juridicos: 'jurídicos',
+    juridicas: 'jurídicas',
+    victima: 'víctima',
+    victimas: 'víctimas',
+    sancion: 'sanción',
+    sanciones: 'sanciones',
+    aplicacion: 'aplicación',
+    aplicaciones: 'aplicaciones',
+    definicion: 'definición',
+    definiciones: 'definiciones',
+    regulacion: 'regulación',
+    regulaciones: 'regulaciones',
+    proteccion: 'protección',
+    protecciones: 'protecciones',
+    configuracion: 'configuración',
+    configuraciones: 'configuraciones',
+    relacion: 'relación',
+    relaciones: 'relaciones',
+    obligacion: 'obligación',
+    obligaciones: 'obligaciones',
+    legislacion: 'legislación',
+    legislaciones: 'legislaciones',
+    interpretacion: 'interpretación',
+    interpretaciones: 'interpretaciones',
+    constitucion: 'constitución',
+    constituciones: 'constituciones',
+    decision: 'decisión',
+    decisiones: 'decisiones',
+    ejecucion: 'ejecución',
+    ejecuciones: 'ejecuciones',
+    investigacion: 'investigación',
+    investigaciones: 'investigaciones',
+    valoracion: 'valoración',
+    valoraciones: 'valoraciones',
+    motivacion: 'motivación',
+    motivaciones: 'motivaciones',
+    notificacion: 'notificación',
+    notificaciones: 'notificaciones',
+    citacion: 'citación',
+    citaciones: 'citaciones',
+    tipificacion: 'tipificación',
+    calificacion: 'calificación',
+    calificaciones: 'calificaciones',
+    apelacion: 'apelación',
+    apelaciones: 'apelaciones',
+    casacion: 'casación',
+    casaciones: 'casaciones',
+    prision: 'prisión',
+    prisiones: 'prisiones',
+    detencion: 'detención',
+    detenciones: 'detenciones',
+    reclusion: 'reclusión',
+    reparacion: 'reparación',
+    reparaciones: 'reparaciones',
+    indemnizacion: 'indemnización',
+    indemnizaciones: 'indemnizaciones',
+    prescripcion: 'prescripción',
+    informacion: 'información',
+    informaciones: 'informaciones',
+    fundamentacion: 'fundamentación',
+    argumentacion: 'argumentación',
+    conclusion: 'conclusión',
+    conclusiones: 'conclusiones',
+    introduccion: 'introducción',
+    sesion: 'sesión',
+    sesiones: 'sesiones',
+    capitulo: 'capítulo',
+    capitulos: 'capítulos',
+    articulo: 'artículo',
+    articulos: 'artículos',
+    parrafo: 'párrafo',
+    parrafos: 'párrafos',
+    codigo: 'código',
+    codigos: 'códigos',
+    pagina: 'página',
+    paginas: 'páginas',
+    fiscalia: 'fiscalía',
+    genero: 'género',
+    etnico: 'étnico',
+    etnica: 'étnica',
+    politico: 'político',
+    politica: 'política',
+    economico: 'económico',
+    economica: 'económica',
+    publico: 'público',
+    publica: 'pública',
+    basico: 'básico',
+    basica: 'básica',
+    practico: 'práctico',
+    practica: 'práctica',
+    teorico: 'teórico',
+    teorica: 'teórica',
+    analisis: 'análisis',
+    diagnostico: 'diagnóstico',
+    tramite: 'trámite',
+    tramites: 'trámites',
+    metodo: 'método',
+    metodos: 'métodos',
+    caracter: 'carácter',
+    regimen: 'régimen',
+    examenes: 'exámenes',
+    asi: 'así',
+    segun: 'según',
+    tambien: 'también',
+    ademas: 'además',
+    despues: 'después',
+    razon: 'razón',
+    habia: 'había',
+    tenia: 'tenía',
+    podia: 'podía',
+    debia: 'debía',
+    solo: 'solo',
+};
+/** Siglas que no deben convertirse a minúsculas al normalizar un rótulo. */
+const KEEP_ACRONYMS = new Set([
+    'onu',
+    'oea',
+    'ue',
+    'tcp',
+    'tc',
+    'pnp',
+    'mp',
+    'reniec',
+    'sunat',
+    'sunarp',
+    'inei',
+    'dni',
+    'ruc',
+    'igv',
+    'iva',
+    'ong',
+    'sav',
+    'sac',
+    'eirl',
+    'cadh',
+    'dudh',
+    'pidcp',
+    'corteidh',
+]);
+/** Nombres comunes que, tras un artículo, van en minúscula en español. */
+const COMMON_LOWERCASE = new Set([
+    'libertad',
+    'sexual',
+    'sexuales',
+    'delito',
+    'delitos',
+    'pena',
+    'penas',
+    'conducta',
+    'conductas',
+    'tipicidad',
+    'antijuricidad',
+    'antijuridicidad',
+    'culpabilidad',
+    'consentimiento',
+    'victima',
+    'victimas',
+    'agente',
+    'agentes',
+    'autor',
+    'autores',
+    'sujeto',
+    'sujetos',
+    'objeto',
+    'bien',
+    'bienes',
+    'juridico',
+    'juridica',
+    'juridicos',
+    'juridicas',
+    'protegido',
+    'protegida',
+    'protegidos',
+    'protegidas',
+    'norma',
+    'normas',
+    'elemento',
+    'elementos',
+    'requisito',
+    'requisitos',
+    'consecuencia',
+    'consecuencias',
+    'finalidad',
+    'finalidades',
+    'hecho',
+    'hechos',
+    'acto',
+    'actos',
+    'apartado',
+    'documento',
+]);
+const applyAccents = (word) => SPANISH_ACCENTS[foldText(word)] ?? word;
+const capitalizeFirst = (word) => word ? word.charAt(0).toLocaleUpperCase('es') + word.slice(1) : word;
+/**
+ * Deja un texto en escritura natural: quita rótulos gritados, corrige
+ * mayúsculas mezcladas («bIEN», «JURIDICO») y repone tildes en palabras
+ * jurídicas frecuentes. No cambia nombres propios ni el contenido.
+ */
+export function normalizeSpanishText(value) {
+    if (!value)
+        return value;
+    let out = stripHeadingLabels(value);
+    // Secuencias de dos o más palabras en caja alta: eran encabezados.
+    out = out.replace(/(?<![\p{L}])(?:\p{Lu}[\p{Lu}\p{M}]{1,}\s+){1,}\p{Lu}[\p{Lu}\p{M}]{1,}(?![\p{L}])/gu, (run) => {
+        const words = run.trim().split(/\s+/);
+        return words
+            .map((word, index) => {
+            if (KEEP_ACRONYMS.has(foldText(word)))
+                return word;
+            const low = applyAccents(word.toLocaleLowerCase('es'));
+            return index === 0 ? capitalizeFirst(low) : low;
+        })
+            .join(' ');
+    });
+    // Palabras sueltas: «bIEN» → «bien», «JURIDICO» → «jurídico».
+    out = out.replace(/[\p{L}\p{M}]+/gu, (word) => {
+        if ([...word].length < 2)
+            return word;
+        if (KEEP_ACRONYMS.has(foldText(word)))
+            return word;
+        const upper = word === word.toLocaleUpperCase('es');
+        const lower = word === word.toLocaleLowerCase('es');
+        if (lower)
+            return applyAccents(word);
+        if (upper)
+            return applyAccents(word.toLocaleLowerCase('es'));
+        const rest = word.slice(1);
+        if (rest === rest.toLocaleLowerCase('es'))
+            return applyAccents(word);
+        return applyAccents(word.toLocaleLowerCase('es'));
+    });
+    // «la Libertad Sexual» → «la libertad sexual» cuando son nombres comunes.
+    out = out.replace(/\b(el|la|los|las|un|una|unos|unas|del|de la|de los|de las)\s+(\p{Lu}\p{Ll}+)(?:[ \t]+(\p{Lu}\p{Ll}+))?/gu, (match, article, first, second) => {
+        const firstLower = COMMON_LOWERCASE.has(foldText(first))
+            ? first.toLocaleLowerCase('es')
+            : first;
+        const secondLower = second && COMMON_LOWERCASE.has(foldText(second))
+            ? second.toLocaleLowerCase('es')
+            : second;
+        return `${article} ${firstLower}${second ? ` ${secondLower}` : ''}`;
+    });
+    // Mayúscula inicial de oración y después de los signos de apertura.
+    out = out
+        .replace(/(^|[.!?]\s+)([\p{Ll}])/gu, (_m, start, letter) => start + letter.toLocaleUpperCase('es'))
+        .replace(/([¿¡])(\s*)([\p{Ll}])/gu, (_m, sign, space, letter) => sign + space + letter.toLocaleUpperCase('es'));
+    return out
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/[ \t]+([,.;:!?])/g, '$1')
+        .trim();
 }
 //# sourceMappingURL=text.js.map
