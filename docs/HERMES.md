@@ -25,27 +25,30 @@ otro plan/host y separar usuarios y datos.
 ## Cobertura, velocidad y actualizaciones
 
 - **Cobertura del documento**: los exámenes reparten las fuentes por todo el
-  archivo (hasta 12 apartados, incluido el final) y exigen definiciones,
+  archivo (hasta 12 apartados, incluido el final) y exigen requisitos,
   diferencias, relación causa-efecto, aplicación y consecuencias. La tutoría pide
-  hasta 12 preguntas por apartado, ordenadas de lo básico a lo avanzado
-  (concepto, elementos, diferencias, aplicación y razonamiento crítico), con al
-  menos la mitad de razonamiento (por qué, consecuencias, diferencias, relación o
-  aplicación). Hermes pregunta solo por la información expositiva: descarta las
-  preguntas, cuestionarios, actividades y ejercicios que el propio archivo traiga
-  escritos, y no los copia ni los usa como fuente. Los conceptos se muestran
-  limpios: sin viñetas pegadas, sin numeración rota ni palabras unidas. En la
-  etapa «Comprobar» hay un botón **Mejorar preguntas** que renueva solo ese
-  apartado en una llamada breve, sin reconstruir la lección.
+  hasta 12 preguntas por apartado, ordenadas de lo concreto a lo avanzado
+  (función del concepto en el problema, elementos, diferencias, aplicación y
+  razonamiento crítico), con al menos la mitad de razonamiento (por qué,
+  consecuencias, diferencias, relación o aplicación). Hermes pregunta solo por la
+  información expositiva: descarta las preguntas, cuestionarios, actividades y
+  ejercicios que el propio archivo traiga escritos, y no los copia ni los usa
+  como fuente. No pregunta «¿qué es…?» ni «¿cómo le explicarías qué es…?» sobre un
+  término que el apartado ya nombra: evalúa lo que el texto afirma sobre él. Los
+  conceptos se muestran limpios: sin viñetas pegadas, sin numeración rota ni
+  palabras unidas. En la etapa «Comprobar» hay un botón **Mejorar preguntas** que
+  renueva solo ese apartado en una llamada breve, sin reconstruir la lección.
 - **Texto legible siempre**: si el PDF llega con palabras pegadas
   («Silavíctimatiene…») o con huecos de completar (`________`), Hermes
   reconstruye los espacios con el vocabulario del propio documento y elimina
   los huecos antes de explicar o preguntar. La reparación también se aplica a
   los documentos ya subidos, sin volver a cargarlos.
 - **Práctica y preguntas sin espera**: «Aplicación práctica» y «Comprobar»
-  responden al instante con el texto del documento. Si el proveedor de IA está
-  lento o no responde, las preguntas se construyen con definiciones,
-  fundamentos, causas, consecuencias, diferencias y aplicación; nunca aparece
-  una pantalla vacía ni una pregunta sobre el cuestionario.
+  piden primero las preguntas a la IA (modelo gratuito `openai` de Pollinations,
+  con 10 s de espera) y las guardan por apartado. Si el proveedor está lento o no
+  responde, las preguntas se construyen al instante con afirmaciones, requisitos,
+  causas, consecuencias, diferencias y aplicación del propio documento; nunca
+  aparece una pantalla vacía ni una pregunta sobre el cuestionario.
 - **Sin límites de salida truncados**: las preguntas usan un presupuesto de
   tokens proporcional a la cantidad pedida (`500 + 190 × preguntas`), separado
   del límite del chat normal. Si el modelo devuelve menos, se completa con

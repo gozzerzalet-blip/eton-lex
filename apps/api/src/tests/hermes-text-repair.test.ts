@@ -68,6 +68,7 @@ test('no deja rótulos de PDF en mayúsculas ni viñetas dentro de la pregunta',
   const questions = analyticalQuestions(label, text, 12);
   assert.ok(questions.length >= 3);
   assert.ok(!questions.some((question) => /BIEN JURIDICO|•/i.test(question)));
+  assert.ok(!questions.some((question) => /¿Qué es «|cómo le explicarías/i.test(question)));
   assert.ok(questions.some((question) => /bien jurídico protegido/i.test(question)));
 
   const cached = finalizeQuestions(text, [
@@ -77,7 +78,7 @@ test('no deja rótulos de PDF en mayúsculas ni viñetas dentro de la pregunta',
   assert.deepEqual(cached, ['¿Por qué el texto considera relevante el bien jurídico protegido?']);
 });
 
-test('descarta preguntas guardadas con texto pegado de un PDF viejo', () => {
+test('descarta definiciones obvias guardadas y preguntas con texto pegado de un PDF viejo', () => {
   const text =
     'La libertad sexual es el derecho personalísimo que reconoce a toda persona la facultad de decidir libremente.';
   const kept = finalizeQuestions(text, [
@@ -85,7 +86,7 @@ test('descarta preguntas guardadas con texto pegado de un PDF viejo', () => {
     '¿Qué significa «Silavíctimatieneentrecatorceymenosdedieciochoañosdeedad»?',
     'Explica qué implica «físicaosensorialy elagenteaprovecha».',
   ]);
-  assert.deepEqual(kept, ['¿Qué es «libertad sexual» y cómo lo explica el documento?']);
+  assert.deepEqual(kept, []);
 });
 
 test('separa la viñeta pegada al concepto y no deja etiquetas rotas', () => {

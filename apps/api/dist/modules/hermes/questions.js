@@ -134,6 +134,26 @@ function isMetaQuestion(question) {
     }
     return false;
 }
+/**
+ * El nombre de un concepto ya está en el apartado: preguntar «¿qué es…?» no
+ * evalúa el contenido, solo la memoria de la etiqueta. Hermes debe preguntar
+ * por lo que el texto afirma sobre ese concepto (requisitos, distinciones,
+ * consecuencias, casos límite), no por su significado obvio.
+ */
+function isBasicDefinitionQuestion(question) {
+    const value = question.replace(/\s+/g, ' ').trim();
+    if (/c[oó]mo le explicar[ií]as a un compa[nñ]ero/i.test(value))
+        return true;
+    if (/\bc[oó]mo explicar[ií]as\b[^?]{0,90}\b(?:en clase|ense[nñ]arlo|a alguien)\b/i.test(value)) {
+        return true;
+    }
+    if (/\b(?:qu[eé] es|qu[eé] significa|qu[eé] se entiende por|c[oó]mo se define|define)\s+«[^»]{2,70}»/iu.test(value)) {
+        return true;
+    }
+    if (/^\s*¿?\s*(?:define|defina)\s+«[^»]{2,70}»/iu.test(value))
+        return true;
+    return false;
+}
 function kindsForRequest(types, mode, difficulty) {
     const requested = types.filter((t) => ALL_KINDS.includes(t));
     if (requested.length)
@@ -220,12 +240,13 @@ export async function generateQuestions(input) {
         '9. Al menos la mitad de las preguntas deben pedir razonar, explicar por qué, diferenciar, relacionar o aplicar a un caso; no todas pueden ser de memoria.',
         '10. Redacta como un profesor: claro, natural y jurídicamente correcto. Evita preguntas infantiles, ambiguas o que junten varias preguntas en una.',
         '11. PROHIBIDO el molde «Según el documento, ¿cómo se define o qué se indica sobre…?» y cualquier pregunta que solo pida repetir una etiqueta o el título del apartado.',
-        '12. Escribe los conceptos limpios: sin viñetas pegadas, sin numeración rota y sin palabras unidas («•Eldelitobasede»).',
-        '13. "explanation" debe ser breve (una sola frase) para que el JSON quepa completo.',
-        '14. No preguntes sobre las preguntas, el cuestionario o los ejercicios que aparezcan en el material: usa solo sus afirmaciones expositivas.',
+        '12. PROHIBIDO preguntar «¿Qué es…?», «¿Qué significa…?» o «¿Cómo le explicarías qué es…?» sobre un término que el apartado ya nombra. El nombre del concepto ya se conoce: evalúa lo que el texto afirma sobre él (requisitos, diferencias, consecuencias, casos límite), no su significado obvio.',
+        '13. Escribe los conceptos limpios: sin viñetas pegadas, sin numeración rota y sin palabras unidas («•Eldelitobasede»).',
+        '14. "explanation" debe ser breve (una sola frase) para que el JSON quepa completo.',
+        '15. No preguntes sobre las preguntas, el cuestionario o los ejercicios que aparezcan en el material: usa solo sus afirmaciones expositivas.',
         ...(input.avoid && input.avoid.length > 0
             ? [
-                '15. PROHIBIDO repetir o parafrasear estas preguntas que ya se trabajaron en clase:',
+                '16. PROHIBIDO repetir o parafrasear estas preguntas que ya se trabajaron en clase:',
                 ...input.avoid.slice(0, 40).map((question) => `- ${question}`),
                 'Formula preguntas nuevas sobre los mismos temas, desde otro ángulo.',
             ]
@@ -242,6 +263,7 @@ export async function generateQuestions(input) {
                 content: 'Eres Hermes, un profesor universitario de Derecho exigente, claro y justo. Solo puedes usar los fragmentos que recibes. ' +
                     'Pregunta únicamente por el contenido del documento: nada sobre el profesor, el curso, la universidad ni la evaluación. ' +
                     'Formula preguntas variadas, progresivas y bien redactadas; al menos la mitad deben exigir razonar, diferenciar o aplicar. ' +
+                    'Nunca preguntes «qué es» o «qué significa» un término que el propio apartado ya nombra: pregunta por sus requisitos, diferencias, consecuencias y casos límite. ' +
                     'Prohibido usar el molde «Según el documento, ¿cómo se define o qué se indica sobre…?» o copiar etiquetas rotas del PDF. ' +
                     'Si algo no está en los fragmentos, no lo preguntes. Devuelve exclusivamente JSON válido.',
             },
@@ -258,6 +280,8 @@ export async function generateQuestions(input) {
                 continue;
             const question = normalizeModelQuestion(item, chunk, input.documentId);
             if (!question)
+                continue;
+            if (question.kind !== 'definition' && isBasicDefinitionQuestion(question.prompt))
                 continue;
             const key = question.prompt.toLowerCase();
             if (used.has(key))
@@ -347,14 +371,16 @@ export async function generateTutorQuestionsWithAI(input) {
         `El apartado se llama «${title}».`,
         '',
         'CÓMO PREGUNTAR:',
-        '1. Sigue un orden progresivo: comprensión del concepto, elementos o requisitos, diferencias, causas y consecuencias, aplicación a un caso y razonamiento crítico.',
+        '1. Sigue un orden progresivo: función del concepto en el problema, elementos o requisitos, diferencias, causas y consecuencias, aplicación a un caso y razonamiento crítico.',
         '2. Al menos la mitad deben empezar por «Por qué», «Qué pasaría si», «En qué se diferencia», «Cómo aplicarías» o «Qué consecuencia tiene».',
         '3. Cada pregunta debe ser autosuficiente: quien la lea debe saber qué concepto jurídico se evalúa.',
         '4. Usa el vocabulario del texto. No inventes artículos, penas, cifras, sujetos ni hechos que no aparezcan.',
         '5. No preguntes por el título, la página, el autor, el curso ni por el cuestionario o los ejercicios del material.',
-        '6. Prohibido el molde «Según el documento, ¿cómo se define o qué se indica sobre…?» y prohibido copiar una frase literal para preguntar «qué significa».',
-        '7. Escribe los conceptos limpios: sin viñetas, sin MAYÚSCULAS de rótulo y sin palabras unidas.',
-        '8. No repitas la misma pregunta ni juntes dos preguntas en una.',
+        '6. PROHIBIDO preguntar «¿Qué es…?», «¿Qué significa…?», «¿Cómo le explicarías a un compañero qué es…?» o «Define…» sobre un término que el apartado ya nombra. El nombre del concepto ya se sabe: pregunta por lo que el texto afirma sobre él, no por su significado obvio.',
+        '7. Ancla cada pregunta en una afirmación concreta del apartado (una tesis, un requisito, una distinción, un ejemplo, una consecuencia) y haz que el alumno razone sobre esa afirmación. Nada de preguntas genéricas que servirían para cualquier tema.',
+        '8. Prohibido el molde «Según el documento, ¿cómo se define o qué se indica sobre…?» y prohibido copiar una frase literal para preguntar «qué significa».',
+        '9. Escribe los conceptos limpios: sin viñetas, sin MAYÚSCULAS de rótulo y sin palabras unidas.',
+        '10. No repitas la misma pregunta ni juntes dos preguntas en una.',
         '',
         'FORMATO: SOLO un arreglo JSON de cadenas, sin markdown ni texto adicional:',
         '["¿...?", "¿...?"]',
@@ -365,6 +391,7 @@ export async function generateTutorQuestionsWithAI(input) {
                 role: 'system',
                 content: 'Eres Hermes, un profesor universitario de Derecho exigente y claro. Solo puedes usar el texto que recibes. ' +
                     'Formula preguntas que obliguen a comprender, relacionar y aplicar, no a repetir etiquetas. ' +
+                    'Nunca preguntes qué es o qué significa un término que el propio texto ya nombra: pregunta por sus requisitos, diferencias, consecuencias y casos límite. ' +
                     'Devuelve exclusivamente JSON válido.',
             },
             { role: 'user', content: prompt },
@@ -384,6 +411,8 @@ export async function generateTutorQuestionsWithAI(input) {
             if (/[•▪◦‣·]/u.test(question))
                 continue;
             if (/se\s+indica\s+sobre|c[oó]mo\s+se\s+define\s+o\s+qu[eé]/i.test(question))
+                continue;
+            if (isBasicDefinitionQuestion(question))
                 continue;
             if (/\p{Lu}{2,}(?:\s+\p{Lu}{2,}){1,}/u.test(question))
                 continue;
@@ -1005,7 +1034,7 @@ export function analyticalQuestions(title, text, limit = 8) {
             continue;
         definitions.push({ subject, sentence: body, predicate });
     }
-    const recall = [];
+    const substance = [];
     const structure = [];
     const reasoning = [];
     const application = [];
@@ -1016,11 +1045,22 @@ export function analyticalQuestions(title, text, limit = 8) {
             bucket.push(clean);
     };
     const addFocus = (bucket, question) => add(bucket, question.includes('?') ? question : `${question}?`);
-    const definitionStems = [
-        (subject) => `¿Cómo le explicarías a un compañero qué es «${subject}» con tus propias palabras`,
-        (subject) => `¿Qué rasgos permiten reconocer «${subject}» y por qué se distingue de otras figuras`,
-        (subject) => `¿Cómo explicarías «${subject}» si tuvieras que enseñarlo en clase`,
-        (subject) => `¿Qué problema o necesidad explica la existencia de «${subject}»`,
+    // Una definición del texto no se convierte en «¿qué es…?»: el concepto ya
+    // está nombrado. Se usa la afirmación completa para preguntar qué se sigue
+    // de ella, por qué se sostiene o qué caso la pondría a prueba.
+    const shortClaim = (value) => {
+        const clean = value.replace(/\s+/g, ' ').replace(/[.;:]+$/, '').trim();
+        if (clean.length <= 170)
+            return clean;
+        const cut = clean.slice(0, 170);
+        const lastBreak = Math.max(cut.lastIndexOf(', '), cut.lastIndexOf('; '), cut.lastIndexOf(' '));
+        const slice = cut.slice(0, lastBreak > 90 ? lastBreak : 170).replace(/[,;:]+$/, '');
+        return `${slice}…`;
+    };
+    const lowerFirst = (value) => value ? value.charAt(0).toLocaleLowerCase('es') + value.slice(1) : value;
+    const claimStems = [
+        (claim) => `El texto sostiene que ${lowerFirst(claim)}. ¿Qué consecuencia se sigue de esa afirmación y qué caso la pondría a prueba`,
+        (claim) => `¿Por qué el apartado sostiene que ${lowerFirst(claim)}? Explica la razón y qué cambiaría si no fuera así`,
     ];
     const structureStems = [
         (subject) => `¿Qué elementos o requisitos de «${subject}» hay que revisar antes de concluir que se configura`,
@@ -1029,7 +1069,7 @@ export function analyticalQuestions(title, text, limit = 8) {
     ];
     const reasoningStems = [
         (subject) => `¿Qué pasaría si «${subject}» se aplicara sin cumplir sus requisitos? Razona la consecuencia`,
-        (subject) => `¿Por qué el documento considera relevante «${subject}»? Separa la razón principal de las secundarias`,
+        (subject) => `¿Por qué es relevante «${subject}» en este apartado? Distingue la razón principal de las secundarias`,
         (subject) => `Si cambiaras una condición de «${subject}», ¿cómo cambiaría el resultado? Explica el porqué`,
     ];
     const applicationStems = [
@@ -1037,7 +1077,8 @@ export function analyticalQuestions(title, text, limit = 8) {
         (subject) => `¿Cómo aplicarías «${subject}» a una situación concreta? Describe el caso y justifica la decisión`,
     ];
     definitions.slice(0, 6).forEach((definition, index) => {
-        addFocus(recall, definitionStems[index % definitionStems.length](definition.subject));
+        const claim = shortClaim(definition.sentence.replace(/^\s*\d{1,3}(?:\.\d{1,3})*[.)-]?\s*/, ''));
+        addFocus(substance, claimStems[index % claimStems.length](claim));
         addFocus(structure, structureStems[index % structureStems.length](definition.subject));
         if (index < 4)
             addFocus(reasoning, reasoningStems[index % reasoningStems.length](definition.subject));
@@ -1120,11 +1161,11 @@ export function analyticalQuestions(title, text, limit = 8) {
         `¿Cómo resumirías ${topic} en un esquema de causa, regla y consecuencia?`,
     ];
     for (const question of thinking) {
-        if (recall.length + structure.length + reasoning.length + application.length + closing.length >= limit)
+        if (substance.length + structure.length + reasoning.length + application.length + closing.length >= limit)
             break;
         addFocus(closing, question);
     }
-    const ordered = [...recall, ...structure, ...reasoning, ...application, ...closing];
+    const ordered = [...substance, ...structure, ...reasoning, ...application, ...closing];
     const finalized = finalizeQuestions(source, ordered).slice(0, limit);
     if (finalized.length >= 3)
         return finalized;
@@ -1133,7 +1174,7 @@ export function analyticalQuestions(title, text, limit = 8) {
     const titleFallback = genericTitle ? 'este tema' : `«${cleanedTitle}»`;
     return [
         ...finalized,
-        `¿Cómo le explicarías a un compañero la idea principal de ${titleFallback}?`,
+        `¿Cuál es la tesis central de ${titleFallback} y con qué afirmación del texto se sostiene?`,
         `¿Qué elementos del texto permiten comprender ${titleFallback} y cómo se relacionan?`,
         `¿Cómo aplicarías lo que explica ${titleFallback} a un caso concreto?`,
     ].slice(0, Math.max(3, limit));
@@ -1214,6 +1255,8 @@ export function finalizeQuestions(text, questions) {
         if (/\p{Lu}{2,}(?:\s+\p{Lu}{2,}){1,}/u.test(question))
             continue;
         if (/se\s+indica\s+sobre|c[oó]mo\s+se\s+define\s+o\s+qu[eé]/i.test(question))
+            continue;
+        if (isBasicDefinitionQuestion(question))
             continue;
         // Una pregunta con una tira de letras sin espacios viene de un PDF mal
         // extraído y resulta ilegible. Se descarta; si hace falta, se reconstruye

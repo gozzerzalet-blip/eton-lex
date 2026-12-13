@@ -223,11 +223,16 @@ function definitionPairs(chunks, vocabulary) {
     return out;
 }
 function questionFromDefinition(pair, variant, kind, documentId) {
+    const claim = pair.sentence.replace(/\s+/g, ' ').replace(/[.;:]+$/, '').trim();
+    const shortClaim = claim.length <= 170
+        ? claim
+        : claim.slice(0, claim.lastIndexOf(' ', 170) > 90 ? claim.lastIndexOf(' ', 170) : 170);
+    const lowerFirst = (value) => value ? value.charAt(0).toLocaleLowerCase('es') + value.slice(1) : value;
     const prompts = [
-        `¿Cómo le explicarías a un compañero qué es «${pair.subject}» con tus propias palabras?`,
+        `El texto sostiene que ${lowerFirst(shortClaim)}. ¿Qué consecuencia se sigue de esa afirmación y qué caso la pondría a prueba?`,
         `¿Qué rasgos permiten reconocer «${pair.subject}» y por qué se distingue de otras figuras?`,
         `¿Qué elementos o requisitos de «${pair.subject}» hay que revisar antes de concluir que se configura?`,
-        `¿Por qué el documento considera relevante «${pair.subject}»? Distingue la razón principal de las secundarias.`,
+        `¿Por qué es relevante «${pair.subject}» en este apartado? Distingue la razón principal de las secundarias.`,
         `¿Qué pasaría si «${pair.subject}» se aplicara sin cumplir sus requisitos? Razona la consecuencia.`,
         `Imagina un caso real de «${pair.subject}»: señala el hecho, la regla que aplicarías y la consecuencia.`,
     ];

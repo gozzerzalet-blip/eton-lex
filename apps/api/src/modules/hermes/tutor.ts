@@ -761,12 +761,17 @@ function looksDeterministic(questions: string[]): boolean {
   if (questions.length === 0) return true;
   const stems = [
     /^¿Cómo le explicarías a un compañero/,
+    /^¿Qué es «/,
+    /^¿Qué significa «/,
+    /^El texto afirma que/,
+    /^¿Por qué el apartado sostiene que/,
+    /^¿Cuál es la tesis central/,
     /^¿Qué elementos o requisitos de/,
     /^¿Qué rasgos permiten reconocer/,
     /^Explica la idea de/,
     /^¿Qué problema o necesidad explica/,
     /^¿Qué pasaría si/,
-    /^¿Por qué el documento considera relevante/,
+    /^¿Por qué es relevante/,
     /^Si cambiaras una condición/,
     /^Imagina un caso real de/,
     /^¿Cómo aplicarías/,
