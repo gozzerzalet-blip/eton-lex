@@ -267,13 +267,16 @@ export async function createFinalExam(userId: string, documentId: string) {
     generatedQuestions = generated.questions;
     generatedBy = generated.generatedBy;
     note = generated.note;
-    // Lo que respondió la IA se guarda para los próximos exámenes.
-    for (const question of generatedQuestions) {
-      const owner =
-        bankSections.find((section) => section.title === question.section) ??
-        bankSections.find((section) => section.position === question.chunkIndex) ??
-        bankSections[0];
-      if (owner) saveBankQuestions(userId, documentId, hash, owner, [question]);
+    // Lo que respondió la IA se guarda para los próximos exámenes. El respaldo
+    // determinista no entra al banco: es solo una salida de emergencia.
+    if (generated.generatedBy === 'ai') {
+      for (const question of generatedQuestions) {
+        const owner =
+          bankSections.find((section) => section.title === question.section) ??
+          bankSections.find((section) => section.position === question.chunkIndex) ??
+          bankSections[0];
+        if (owner) saveBankQuestions(userId, documentId, hash, owner, [question]);
+      }
     }
   }
 

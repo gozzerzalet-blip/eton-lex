@@ -602,12 +602,14 @@ hermesRouter.post('/exams', asyncHandler(async (req, res) => {
       types: data.types,
       avoid: fromBank.map((question) => question.prompt),
     });
-    for (const question of generated.questions) {
-      const owner =
-        bankSections.find((section) => section.title === question.section) ??
-        bankSections.find((section) => section.chunkIndex === question.chunkIndex) ??
-        bankSections[0];
-      if (owner) saveBankQuestions(req.user!.id, doc.id, hash, owner, [question]);
+    if (generated.generatedBy === 'ai') {
+      for (const question of generated.questions) {
+        const owner =
+          bankSections.find((section) => section.title === question.section) ??
+          bankSections.find((section) => section.chunkIndex === question.chunkIndex) ??
+          bankSections[0];
+        if (owner) saveBankQuestions(req.user!.id, doc.id, hash, owner, [question]);
+      }
     }
   }
 

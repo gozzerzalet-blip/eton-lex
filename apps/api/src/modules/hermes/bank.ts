@@ -156,6 +156,7 @@ export function bankPromptsForSection(
     .prepare(
       `SELECT prompt FROM hermes_question_bank
         WHERE user_id = ? AND document_id = ? AND content_hash = ? AND section_position = ?
+          AND kind IN ('open', 'definition', 'reasoning', 'truefalse')
         ORDER BY rowid ASC`,
     )
     .all(userId, documentId, hash, sectionPosition)
@@ -311,6 +312,9 @@ export function warmDocumentBank(
             types: ['open', 'definition', 'reasoning', 'multiple', 'truefalse'],
             signal: AbortSignal.timeout(120_000),
           });
+          // El banco es material de la IA. Las preguntas deterministas son solo
+          // un respaldo instantáneo y no deben mezclarse con las del modelo.
+          if (generated.generatedBy !== 'ai') continue;
           saveBankQuestions(userId, documentId, hash, section, generated.questions);
         } catch (err) {
           console.warn(
