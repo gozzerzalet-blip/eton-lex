@@ -25,6 +25,9 @@ function readConfig(extra: Record<string, string>): Record<string, any> {
     AI_FALLBACK_MODEL: '',
     AI_FALLBACK_BASE_URL: '',
     AI_FALLBACK_API_KEY: '',
+    OPENAI_API_KEY: '',
+    OPENAI_MODEL: '',
+    OPENAI_BASE_URL: '',
     ...extra,
   };
   const result = spawnSync(process.execPath, ['--import', 'tsx', path.join(here, 'ai-config-probe.ts')], {
@@ -59,4 +62,40 @@ test('sin proveedor ni respaldo el modo degradado sigue siendo honesto', () => {
 test('un proveedor sin modelo no se anuncia como conectado', () => {
   const out = readConfig({ AI_PROVIDER: 'pollinations' });
   assert.equal(out.configured, false);
+});
+
+test('OPENAI_API_KEY activa la API oficial de OpenAI sin configurar AI_*', () => {
+  const out = readConfig({
+    AI_PROVIDER: '',
+    AI_MODEL: '',
+    AI_API_KEY: '',
+    OPENAI_API_KEY: 'sk-prueba',
+  });
+  assert.equal(out.configured, true, 'la clave oficial debe bastar para conectar');
+  assert.equal(out.provider, 'openai');
+  assert.equal(out.model, 'gpt-4o-mini', 'se usa un modelo oficial por defecto');
+});
+
+test('OPENAI_MODEL permite elegir el modelo oficial', () => {
+  const out = readConfig({
+    AI_PROVIDER: 'openai',
+    AI_MODEL: '',
+    AI_API_KEY: '',
+    OPENAI_API_KEY: 'sk-prueba',
+    OPENAI_MODEL: 'gpt-4o',
+  });
+  assert.equal(out.configured, true);
+  assert.equal(out.provider, 'openai');
+  assert.equal(out.model, 'gpt-4o');
+});
+
+test('una clave oficial no se envía a un proveedor compatible de terceros', () => {
+  const out = readConfig({
+    AI_PROVIDER: 'openai',
+    AI_MODEL: '',
+    AI_API_KEY: '',
+    AI_BASE_URL: 'https://api.groq.com/openai/v1',
+    OPENAI_API_KEY: 'sk-oficial',
+  });
+  assert.equal(out.configured, false, 'falta la clave propia del proveedor');
 });

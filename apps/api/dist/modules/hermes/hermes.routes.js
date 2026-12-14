@@ -22,6 +22,8 @@ import { analysisRouter } from './analysis.routes.js';
 import { gamesRouter } from './games.routes.js';
 import { meRouter } from './me.routes.js';
 import { remindersRouter } from './reminders.routes.js';
+import { ensureSections } from './tutor.js';
+import { bankHash, bankQuestionsForExam, documentBankSections, saveBankQuestions, } from './bank.js';
 export const hermesRouter = Router();
 hermesRouter.use(requireAuth);
 hermesRouter.use('/courses', coursesRouter);
@@ -512,29 +514,54 @@ hermesRouter.post('/exams', asyncHandler(async (req, res) => {
         throw badRequest('Este archivo no tiene texto legible. Si es un PDF escaneado, necesitas OCR, que no está configurado en el servidor. Hermes no inventará preguntas sobre contenido que no puede leer.');
     }
     const selected = selectChunks(chunks, data.section, data.scope, data.questionCount);
-    const generated = await generateQuestions({
-        chunks: selected,
-        documentId: doc.id,
-        documentName: doc.name,
-        count: data.questionCount,
-        difficulty: data.difficulty,
-        mode: data.studyMode,
-        types: data.types,
-    });
-    if (generated.questions.length === 0) {
+    // El banco del documento ya tiene preguntas aprobadas. Se usan primero y solo
+    // se pide a la IA lo que falte; lo nuevo también se guarda para el próximo
+    // cuestionario. Así dos intentos seguidos no repiten las mismas preguntas.
+    ensureSections(req.user.id, doc.id);
+    const bankSections = documentBankSections(req.user.id, doc.id);
+    const hash = bankHash(bankSections);
+    const titles = [...new Set(selected.map((chunk) => (chunk.section ?? '').trim()).filter(Boolean))];
+    const fromBank = bankSections.length > 0
+        ? bankQuestionsForExam(req.user.id, doc.id, hash, data.questionCount, [], titles)
+        : [];
+    const missing = Math.max(0, data.questionCount - fromBank.length);
+    let generated = null;
+    if (missing > 0) {
+        generated = await generateQuestions({
+            chunks: selected,
+            documentId: doc.id,
+            documentName: doc.name,
+            count: missing,
+            difficulty: data.difficulty,
+            mode: data.studyMode,
+            types: data.types,
+            avoid: fromBank.map((question) => question.prompt),
+        });
+        for (const question of generated.questions) {
+            const owner = bankSections.find((section) => section.title === question.section) ??
+                bankSections.find((section) => section.chunkIndex === question.chunkIndex) ??
+                bankSections[0];
+            if (owner)
+                saveBankQuestions(req.user.id, doc.id, hash, owner, [question]);
+        }
+    }
+    const questions = [...fromBank, ...(generated?.questions ?? [])];
+    if (questions.length === 0) {
         throw badRequest('No hay suficiente texto verificable para crear preguntas con este documento. Prueba otra sección o sube un archivo con más contenido legible.');
     }
+    const generatedBy = generated && fromBank.length === 0 ? generated.generatedBy : 'bank';
+    const note = generated?.note ?? null;
     const examId = uuid();
     const title = `Hermes · ${doc.name}`;
     const inserted = [];
     db.exec('BEGIN');
     try {
         db.prepare(`INSERT INTO hermes_exams (id, user_id, document_id, title, format, study_mode, difficulty,
-        question_count, generated_by, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(examId, req.user.id, doc.id, title, data.format, data.studyMode, data.difficulty, generated.questions.length, generated.generatedBy, generated.note);
+        question_count, generated_by, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(examId, req.user.id, doc.id, title, data.format, data.studyMode, data.difficulty, questions.length, generatedBy, note);
         const insert = db.prepare(`INSERT INTO hermes_exam_questions (id, exam_id, position, kind, prompt, options_json,
         correct_json, expected_text, explanation, source_text, page, section, chunk_index, citations_json)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-        generated.questions.forEach((q, index) => {
+        questions.forEach((q, index) => {
             const id = uuid();
             insert.run(id, examId, index + 1, q.kind, q.prompt, JSON.stringify(q.options), JSON.stringify({ index: q.correctIndex }), q.expected, q.explanation, q.sourceText, q.page, q.section, q.chunkIndex, JSON.stringify(q.citations));
             inserted.push({ id, q });
@@ -547,8 +574,8 @@ hermesRouter.post('/exams', asyncHandler(async (req, res) => {
     }
     res.status(201).json({
         ...examView(req.user.id, examId),
-        note: generated.note,
-        generatedBy: generated.generatedBy,
+        note,
+        generatedBy,
     });
 }));
 hermesRouter.get('/exams', asyncHandler(async (req, res) => {

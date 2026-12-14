@@ -18,6 +18,7 @@ import { config } from '../../config.js';
 import { bestQuote, contentTerms, fold, quote, splitSentences, } from './grounding.js';
 import { analyticalQuestions, buildLesson, cleanTutorText, finalizeQuestions, generateTutorQuestionsWithAI, gradeOpenAnswer, informativeText, simplifyLessonExplanation, } from './questions.js';
 import { buildVocabulary, repairText } from '../../lib/text.js';
+import { bankPromptsForSection, documentBankHash, documentBankSections, warmDocumentBank, } from './bank.js';
 const MAX_SECTION_CHARS = 2400;
 const LESSON_TIMEOUT_MS = 65_000;
 const GRADE_TIMEOUT_MS = 22_000;
@@ -148,6 +149,10 @@ export function ensureSections(userId, documentId) {
     // las preguntas del siguiente. Así «Comprobar» ya encuentra el lote de IA y el
     // mismo material no se vuelve a generar en cada sesión (caché compartida).
     prewarmUpcomingSections(userId, documentId, 0);
+    // Además, la IA redacta el banco del documento por subtemas. El examen final
+    // y los cuestionarios reutilizan ese banco: no se repiten preguntas ni se
+    // vuelve a pagar por el mismo contenido.
+    warmDocumentBank(userId, documentId, doc.name, documentBankSections(userId, documentId));
     return doc;
 }
 function sectionsOf(userId, documentId) {
@@ -379,7 +384,7 @@ export function tutorState(userId, documentId, focusSectionId) {
     // ejemplo, un apartado antiguo cuyo cuestionario se descartó), se crean al
     // instante para que la pantalla nunca aparezca en blanco.
     if (current && current.stage === 'check' && questions.length === 0) {
-        const ensured = ensureSectionQuestions(userId, current);
+        const ensured = ensureSectionQuestions(userId, documentId, current);
         questions = ensured.questions;
         current.check_index = ensured.index;
         current.last_question = ensured.question;
@@ -574,9 +579,17 @@ function storeQuestions(userId, section, questions) {
  * texto real. Así nunca aparece una pantalla de preguntas en blanco ni hay que
  * esperar a que el proveedor de IA responda.
  */
-function ensureSectionQuestions(userId, section, preferred) {
+function ensureSectionQuestions(userId, documentId, section, preferred) {
     const source = sourceTextOf(userId, section.id);
     let questions = finalizeQuestions(source, preferred && preferred.length > 0 ? preferred : parseList(section.check_questions_json));
+    // Si el banco ya tiene preguntas de este subtema, se usan antes que el
+    // generador local: las redactó la IA y están aprobadas por la revisión final.
+    if (questions.length === 0) {
+        const bank = bankPromptsForSection(userId, documentId, documentBankHash(userId, documentId), section.position);
+        if (bank.length >= 3 && !looksDeterministic(bank)) {
+            questions = finalizeQuestions(source, bank);
+        }
+    }
     if (questions.length === 0)
         questions = finalizeQuestions(source, analyticalQuestions(section.title, source, 12));
     if (questions.length === 0) {
@@ -650,7 +663,14 @@ async function questionsForStep(userId, documentId, section, source) {
     const stored = finalizeQuestions(source, parseList(section.check_questions_json));
     const canReplace = section.stage !== 'check' || section.check_index === 0;
     if (!canReplace || (stored.length >= 3 && !looksDeterministic(stored))) {
-        return ensureSectionQuestions(userId, section, stored.length > 0 ? stored : undefined);
+        return ensureSectionQuestions(userId, documentId, section, stored.length > 0 ? stored : undefined);
+    }
+    // El banco del documento se consulta antes de llamar de nuevo a la IA.
+    const bank = bankPromptsForSection(userId, documentId, documentBankHash(userId, documentId), section.position);
+    if (bank.length >= 3 && !looksDeterministic(bank)) {
+        const fromBank = finalizeQuestions(source, bank);
+        if (fromBank.length >= 3)
+            return storeQuestions(userId, section, fromBank);
     }
     const ai = await generateTutorQuestionsWithAI({
         title: section.title,
@@ -660,7 +680,7 @@ async function questionsForStep(userId, documentId, section, source) {
     });
     if (ai.length >= 3)
         return storeQuestions(userId, section, ai);
-    return ensureSectionQuestions(userId, section, stored.length > 0 ? stored : undefined);
+    return ensureSectionQuestions(userId, documentId, section, stored.length > 0 ? stored : undefined);
 }
 /**
  * Mejora en segundo plano las preguntas del apartado con el modelo. La

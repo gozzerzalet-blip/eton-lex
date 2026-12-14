@@ -302,6 +302,139 @@ export function stripHeadingLabels(value: string): string {
 }
 
 /**
+ * Palabras que inician una oración en español. Si una de ellas aparece en
+ * mayúscula justo después de una minúscula, lo más probable es que el PDF haya
+ * pegado un rótulo delante de la oración:
+ * «Bien jurídico protegido también El bien jurídico…» → «El bien jurídico…».
+ */
+const SENTENCE_STARTERS = new Set(
+  (
+    'el la los las un una unos unas este esta estos estas ese esa esos esas aquel aquella aquellos aquellas ' +
+    'todo toda todos todas cuando si no en para con por se su sus al del como quien quienes donde aunque ' +
+    'mientras tambien ademas cada ningun ninguna otro otra otros otras'
+  ).split(/\s+/),
+);
+
+const HEADING_END_CONNECTOR =
+  /\b(?:de|del|la|el|los|las|un|una|unos|unas|y|o|u|en|con|sin|por|para|que|su|sus|al|como)\s*$/i;
+
+const HEADING_TRAILING_CONNECTOR =
+  /\s+(?:tambi[eé]n|adem[aá]s|incluso|asimismo|entonces|pues)\s*$/i;
+
+const HEADING_STOPWORDS = new Set(
+  (
+    'para como cuando donde porque sobre entre desde hasta tambien ademas entonces pues cada todo toda ' +
+    'todos todas otro otra otros otras este esta estos estas ese esa esos esas aquel aquella'
+  ).split(/\s+/),
+);
+
+/** Palabras con contenido suficiente para comparar dos fragmentos. */
+function headingTerms(value: string): string[] {
+  return foldText(value)
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter((word) => word.length >= 4 && !HEADING_STOPWORDS.has(word));
+}
+
+function sharesHeadingTerm(left: string, right: string): boolean {
+  const terms = new Set(headingTerms(right));
+  return headingTerms(left).some((term) => terms.has(term));
+}
+
+/**
+ * Quita un rótulo que el PDF dejó pegado delante de una oración completa.
+ * Solo actúa cuando hay una mayúscula inesperada después de una minúscula y la
+ * parte que sigue parece una oración: así no toca nombres propios ni citas.
+ */
+export function stripGluedHeading(value: string): string {
+  if (!value) return value;
+  let out = value.replace(/\s+/g, ' ').trim();
+  for (let pass = 0; pass < 4; pass += 1) {
+    const next = stripOneGluedHeading(out);
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+function stripOneGluedHeading(value: string): string {
+  const boundary = /([\p{Ll}])\s+(?=[\p{Lu}])/gu;
+  let match: RegExpExecArray | null;
+  while ((match = boundary.exec(value))) {
+    const cut = match.index + match[1].length + 1;
+    const start =
+      Math.max(
+        value.lastIndexOf('.', match.index),
+        value.lastIndexOf('!', match.index),
+        value.lastIndexOf('?', match.index),
+        value.lastIndexOf(';', match.index),
+        value.lastIndexOf(':', match.index),
+      ) + 1;
+    const head = value.slice(start, match.index + 1).trim();
+    const tail = value.slice(cut);
+    const headWords = head.split(/\s+/).filter(Boolean).length;
+    // Un rótulo tiene entre dos y catorce palabras y no termina en conector:
+    // si termina en «de», «la», «que»… es una línea partida, no un rótulo.
+    if (headWords < 2 || headWords > 14) continue;
+    if (HEADING_END_CONNECTOR.test(head)) continue;
+    if (tail.split(/\s+/).filter(Boolean).length < 5) continue;
+    const first = tail.match(/^[\p{Lu}][\p{Ll}]+/u)?.[0] ?? '';
+    const looksLikeSentence = SENTENCE_STARTERS.has(foldText(first));
+    const endsWithConnector = HEADING_TRAILING_CONNECTOR.test(head);
+    if (!looksLikeSentence && !endsWithConnector && !sharesHeadingTerm(head, tail)) continue;
+    return `${value.slice(0, start)}${tail}`.trim();
+  }
+  return value;
+}
+
+/**
+ * Limpia el título de una sección para usarlo dentro de una pregunta.
+ * «Artículo 175°. Violación sexual mediante engaño» → «Violación sexual
+ * mediante engaño». Si solo queda una etiqueta estructural («Página 3»,
+ * «Capítulo II»), devuelve cadena vacía: nunca se pregunta por la maqueta.
+ */
+export function cleanSectionTitle(value: string): string {
+  if (!value) return '';
+  let out = stripHeadingLabel(value)
+    .replace(/[«»"“”]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[\s•▪◦‣·*‒–—-]+/u, '')
+    .replace(/^\d{1,3}(?:\.\d{1,3})*[.)-]?\s+/, '');
+
+  out = out
+    .replace(
+      /^(?:(?:cap[ií]tulo|t[ií]tulo|secci[oó]n|subsecci[oó]n|art[ií]culo|anexo|ap[eé]ndice|parte|libro|unidad|sesi[oó]n|semana|tema|apartado|p[aá]gina|diapositiva)\s*(?:[ivxlcdm]+|\d+(?:\.\d+)*)?\s*[°º.·:;)\]\-–—]*\s*)/i,
+      '',
+    )
+    .replace(/^[\s\d.,°º·:;)\]\-–—]+/u, '')
+    .replace(HEADING_TRAILING_CONNECTOR, '')
+    .trim();
+
+  if (
+    /^(?:p[aá]gina|apartado|secci[oó]n|documento|texto|material|t[ií]tulo|cap[ií]tulo|parte|libro|anexo|unidad|semana|sesi[oó]n|tema|diapositiva)\b/i.test(
+      out,
+    )
+  ) {
+    return '';
+  }
+  return out;
+}
+
+/** Corta las repeticiones de una misma idea dentro de un enunciado. */
+export function repeatsSameConcept(value: string): boolean {
+  const words = headingTerms(value);
+  if (words.length < 6) return false;
+  const seen = new Set<string>();
+  for (let index = 0; index + 3 <= words.length; index += 1) {
+    const trigram = words.slice(index, index + 3).join(' ');
+    if (seen.has(trigram)) return true;
+    seen.add(trigram);
+  }
+  return false;
+}
+
+/**
  * Palabras jurídicas frecuentes que un PDF en mayúsculas deja sin tilde.
  * Solo se aplica a términos inequívocos para no cambiar verbos ni nombres.
  */

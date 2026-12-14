@@ -12,7 +12,7 @@ process.env.AI_FALLBACK_MODEL = '';
 const { buildVocabulary, normalizeSpanishText, repairText } = await import('../lib/text.js');
 const { analyticalQuestions, finalizeQuestions, informativeText } = await import('../modules/hermes/questions.js');
 const { buildExtractiveQuestions } = await import('../modules/hermes/grounding.js');
-const { isQuestionAcceptable, normalizeQuestionText } = await import('../modules/hermes/question-quality.js');
+const { isQuestionAcceptable, normalizeQuestionText, questionSimilarity } = await import('../modules/hermes/question-quality.js');
 test('repara palabras pegadas y elimina los huecos de completar', () => {
     const raw = 'Silavíctimatieneentrecatorceymenosdedieciochoañosde edad,________,físicaosensorial,y elagenteseaprovechadedichacondición.»';
     const vocabulary = buildVocabulary('La víctima tiene entre catorce y menos de dieciocho años de edad. ' +
@@ -139,5 +139,62 @@ test('la tutoría formula preguntas naturales y sin rótulos del PDF', () => {
         assert.match(question, /^¿[A-ZÁÉÍÓÚÑ]/);
     }
     assert.ok(questions.some((question) => /¿Qué bien jurídico protege el delito de violación sexual\?/.test(question)));
+});
+test('no repite el mismo concepto ni pega el título del artículo en las preguntas', () => {
+    // Caso real: el PDF trae el rótulo «Bien jurídico protegido también» unido a
+    // la oración siguiente y un título de sección con número de artículo.
+    const text = [
+        'Bien jurídico protegido también',
+        'El bien jurídico protegido es la libertad sexual.',
+        'La libertad sexual es el derecho de toda persona a decidir sobre su propio cuerpo.',
+        'Artículo 175°. Violación sexual mediante engaño',
+        'El que mediante engaño practica actos sexuales con una persona mayor de catorce años.',
+        'La pena será de cuatro a ocho años de privación de la libertad.',
+    ].join('\n');
+    const exam = buildExtractiveQuestions({
+        chunks: [{
+                id: 'chunk-1',
+                chunkIndex: 0,
+                page: 1,
+                section: 'Artículo 175°. Violación sexual mediante engaño',
+                label: 'Sesión 14',
+                text,
+                charOffset: 0,
+            }],
+        documentId: 'doc-1',
+        documentName: 'Sesión 14',
+        count: 8,
+        difficulty: 'intermedio',
+        requestedKinds: ['open', 'reasoning', 'multiple', 'truefalse'],
+    });
+    const examPrompts = exam.map((question) => question.prompt);
+    const tutorPrompts = analyticalQuestions('Artículo 175°. Violación sexual mediante engaño', text, 8);
+    const prompts = [...examPrompts, ...tutorPrompts];
+    assert.ok(prompts.length > 0);
+    for (const prompt of prompts) {
+        assert.doesNotMatch(prompt, /art[ií]culo\s*175/i, `título incrustado: ${prompt}`);
+        assert.doesNotMatch(prompt, /bien jur[ií]dico protegido tambi[eé]n/i, `rótulo pegado: ${prompt}`);
+        assert.doesNotMatch(prompt, /tambi[eé]n\s+El\s+bien/i, `rótulo pegado: ${prompt}`);
+        assert.doesNotMatch(prompt, /(?:El Libertad|La Bien)\b/i, `artículo mal concordado: ${prompt}`);
+    }
+    // Dentro de cada pantalla no puede haber dos preguntas equivalentes.
+    for (const list of [examPrompts, tutorPrompts]) {
+        for (let i = 0; i < list.length; i += 1) {
+            for (let j = i + 1; j < list.length; j += 1) {
+                assert.ok(questionSimilarity(list[i], list[j]) < 0.7, `preguntas repetidas:\n- ${list[i]}\n- ${list[j]}`);
+            }
+        }
+    }
+});
+test('la revisión final descarta las cuatro preguntas repetidas del caso real', () => {
+    const text = 'El bien jurídico protegido es la libertad sexual. ' +
+        'La libertad sexual es el derecho de toda persona a decidir sobre su propio cuerpo.';
+    const malas = [
+        '¿Cómo se vulnera el bien jurídico protegido también en el artículo 175°. Violación Sexual mediante Engaño?',
+        '¿Qué caso pondría en riesgo el bien jurídico protegido también en el artículo 175°. Violación Sexual mediante Engaño?',
+        '¿Qué diferencia hay entre el bien jurídico protegido y el bien jurídico protegido también? Explica al menos un criterio.',
+        'Un compañero afirma: «Bien jurídico protegido también El bien jurídico protegido es la libertad sexual.»\n\n¿Es correcta esa afirmación?',
+    ];
+    assert.deepEqual(finalizeQuestions(text, malas), []);
 });
 //# sourceMappingURL=hermes-text-repair.test.js.map

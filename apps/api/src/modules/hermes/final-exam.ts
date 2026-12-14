@@ -19,6 +19,7 @@ import {
 } from './grounding.js';
 import { generateQuestions, gradeOpenAnswer, withoutRepeats } from './questions.js';
 import { ensureSections } from './tutor.js';
+import { bankHash, bankQuestionsForExam, documentBankSections, saveBankQuestions } from './bank.js';
 
 const FINAL_MODE = 'tutor-final';
 
@@ -240,23 +241,45 @@ export async function createFinalExam(userId: string, documentId: string) {
 
   const count = Math.max(6, Math.min(15, sections.length * 2));
   const avoid = sections.flatMap((section) => listOf(section.check_questions_json));
-  const chunks = sampleAcross(
-    sections.map((section) => chunkOf(section, doc.name)),
-    Math.max(count + 2, 8),
-  );
-  const generated = await generateQuestions({
-    chunks,
-    documentId: doc.id,
-    documentName: doc.name,
-    count,
-    difficulty: 'intermedio',
-    mode: 'examen',
-    types: ['open', 'definition', 'reasoning', 'multiple', 'truefalse'],
-    avoid,
-  });
+  const bankSections = documentBankSections(userId, documentId);
+  const hash = bankHash(bankSections);
+  const fromBank = bankQuestionsForExam(userId, documentId, hash, count, avoid);
+  const missing = Math.max(0, count - fromBank.length);
 
-  const questions = withoutRepeats(generated.questions, avoid).slice(0, count);
-  const usable = questions.length > 0 ? questions : generated.questions.slice(0, count);
+  let generatedQuestions: HermesQuestion[] = [];
+  let generatedBy: 'ai' | 'fallback' | 'bank' = 'ai';
+  let note: string | null = null;
+  if (missing > 0) {
+    const chunks = sampleAcross(
+      sections.map((section) => chunkOf(section, doc.name)),
+      Math.max(missing + 2, 8),
+    );
+    const generated = await generateQuestions({
+      chunks,
+      documentId: doc.id,
+      documentName: doc.name,
+      count: missing,
+      difficulty: 'intermedio',
+      mode: 'examen',
+      types: ['open', 'definition', 'reasoning', 'multiple', 'truefalse'],
+      avoid: [...avoid, ...fromBank.map((question) => question.prompt)],
+    });
+    generatedQuestions = generated.questions;
+    generatedBy = generated.generatedBy;
+    note = generated.note;
+    // Lo que respondió la IA se guarda para los próximos exámenes.
+    for (const question of generatedQuestions) {
+      const owner =
+        bankSections.find((section) => section.title === question.section) ??
+        bankSections.find((section) => section.position === question.chunkIndex) ??
+        bankSections[0];
+      if (owner) saveBankQuestions(userId, documentId, hash, owner, [question]);
+    }
+  }
+
+  const combined = [...fromBank, ...generatedQuestions];
+  const questions = withoutRepeats(combined, avoid).slice(0, count);
+  const usable = questions.length > 0 ? questions : combined.slice(0, count);
   if (usable.length === 0) return { status: 'empty' as const };
 
   const examId = uuid();
@@ -266,7 +289,16 @@ export async function createFinalExam(userId: string, documentId: string) {
     db.prepare(
       `INSERT INTO hermes_exams (id, user_id, document_id, title, format, study_mode, difficulty,
         question_count, generated_by, note) VALUES (?, ?, ?, ?, 'written', ?, 'intermedio', ?, ?, ?)`,
-    ).run(examId, userId, doc.id, title, FINAL_MODE, usable.length, generated.generatedBy, generated.note);
+    ).run(
+      examId,
+      userId,
+      doc.id,
+      title,
+      FINAL_MODE,
+      usable.length,
+      fromBank.length > 0 && missing === 0 ? 'bank' : generatedBy,
+      note,
+    );
     const insert = db.prepare(
       `INSERT INTO hermes_exam_questions (id, exam_id, position, kind, prompt, options_json,
         correct_json, expected_text, explanation, source_text, page, section, chunk_index, citations_json)

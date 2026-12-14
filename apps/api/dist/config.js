@@ -19,6 +19,44 @@ const int = (v, fallback) => {
 // punto de acceso comunitario sin registro (Pollinations).
 const NO_KEY_PROVIDERS = new Set(['ollama', 'pollinations']);
 const cleanProvider = (value) => (value ?? '').trim().toLowerCase();
+const envText = (value) => (value ?? '').trim();
+/**
+ * Integración oficial con OpenAI. Si el operador define `OPENAI_API_KEY` (o
+ * `AI_PROVIDER=openai`), Hermes usa la API oficial y sus nombres de variable
+ * habituales. `AI_*` siempre manda cuando está definido.
+ */
+const requestedProvider = cleanProvider(process.env.AI_PROVIDER);
+const openAiAlias = requestedProvider === '' && Boolean(envText(process.env.OPENAI_API_KEY));
+const primaryProvider = requestedProvider || (openAiAlias ? 'openai' : '');
+/** La URL oficial (o vacía, que el proveedor resuelve a OpenAI). */
+const isOfficialOpenAi = (baseUrl) => baseUrl === '' || /(^|\.)api\.openai\.com/i.test(baseUrl);
+const providerBaseUrl = (provider) => {
+    const explicit = envText(process.env.AI_BASE_URL);
+    if (explicit)
+        return explicit;
+    return provider === 'openai' ? envText(process.env.OPENAI_BASE_URL) : '';
+};
+const providerModel = (provider, baseUrl) => {
+    const explicit = envText(process.env.AI_MODEL);
+    if (explicit)
+        return explicit;
+    if (provider !== 'openai' || !isOfficialOpenAi(baseUrl))
+        return '';
+    return envText(process.env.OPENAI_MODEL) || 'gpt-4o-mini';
+};
+/**
+ * La clave `OPENAI_API_KEY` solo se envía a la API oficial. Si `AI_BASE_URL`
+ * apunta a Groq u otro servicio compatible, se exige su propia `AI_API_KEY`:
+ * así una clave de OpenAI nunca viaja a un servidor de terceros.
+ */
+const providerApiKey = (provider, baseUrl) => {
+    const explicit = envText(process.env.AI_API_KEY);
+    if (explicit)
+        return explicit;
+    if (provider !== 'openai' || !isOfficialOpenAi(baseUrl))
+        return '';
+    return envText(process.env.OPENAI_API_KEY);
+};
 /**
  * Pollinations retiró del acceso gratuito los modelos `openai-fast` y
  * `mistral` (responden 402). `openai` sigue disponible sin clave y responde
@@ -37,17 +75,20 @@ const workingModel = (provider, model) => {
 /** Un proveedor solo está listo si tiene nombre, modelo y credencial cuando toca. */
 const providerReady = ({ provider, model, apiKey }) => provider !== '' && provider !== 'none' && Boolean(model)
     && (NO_KEY_PROVIDERS.has(provider) || Boolean(apiKey));
+const primaryBaseUrl = providerBaseUrl(primaryProvider);
 const primarySeed = {
-    provider: cleanProvider(process.env.AI_PROVIDER),
-    model: workingModel(cleanProvider(process.env.AI_PROVIDER), process.env.AI_MODEL ?? ''),
-    baseUrl: process.env.AI_BASE_URL ?? '',
-    apiKey: process.env.AI_API_KEY ?? '',
+    provider: primaryProvider,
+    model: workingModel(primaryProvider, providerModel(primaryProvider, primaryBaseUrl)),
+    baseUrl: primaryBaseUrl,
+    apiKey: providerApiKey(primaryProvider, primaryBaseUrl),
 };
+const fallbackProvider = cleanProvider(process.env.AI_FALLBACK_PROVIDER);
+const fallbackBaseUrl = envText(process.env.AI_FALLBACK_BASE_URL);
 const fallbackSeed = {
-    provider: cleanProvider(process.env.AI_FALLBACK_PROVIDER),
-    model: workingModel(cleanProvider(process.env.AI_FALLBACK_PROVIDER), process.env.AI_FALLBACK_MODEL ?? ''),
-    baseUrl: process.env.AI_FALLBACK_BASE_URL ?? '',
-    apiKey: process.env.AI_FALLBACK_API_KEY ?? process.env.AI_API_KEY ?? '',
+    provider: fallbackProvider,
+    model: workingModel(fallbackProvider, envText(process.env.AI_FALLBACK_MODEL)),
+    baseUrl: fallbackBaseUrl,
+    apiKey: envText(process.env.AI_FALLBACK_API_KEY) || providerApiKey(fallbackProvider, fallbackBaseUrl),
 };
 /**
  * En Suga se documentó `AI_PROVIDER=none` con un respaldo gratuito. Antes ese

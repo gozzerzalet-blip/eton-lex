@@ -885,6 +885,35 @@ CREATE TABLE IF NOT EXISTS hermes_question_cache (
 CREATE INDEX IF NOT EXISTS idx_hermes_question_cache_updated
   ON hermes_question_cache(updated_at);
 
+-- Banco de preguntas del documento, redactado por la IA. Cada subtema guarda
+-- sus preguntas con respuesta esperada, explicación y cita; los cuestionarios y
+-- la tutoría lo reutilizan para no repetir ni volver a generar lo mismo.
+CREATE TABLE IF NOT EXISTS hermes_question_bank (
+  id               TEXT PRIMARY KEY,
+  user_id          TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  document_id      TEXT NOT NULL REFERENCES ai_documents(id) ON DELETE CASCADE,
+  content_hash     TEXT NOT NULL,
+  section_position INTEGER NOT NULL DEFAULT 0,
+  section_title    TEXT NOT NULL DEFAULT '',
+  kind             TEXT NOT NULL,
+  prompt           TEXT NOT NULL,
+  options_json     TEXT NOT NULL DEFAULT '[]',
+  correct_json     TEXT NOT NULL DEFAULT '{}',
+  expected_text    TEXT NOT NULL DEFAULT '',
+  explanation      TEXT NOT NULL DEFAULT '',
+  source_text      TEXT NOT NULL DEFAULT '',
+  page             INTEGER,
+  section          TEXT,
+  chunk_index      INTEGER,
+  citations_json   TEXT NOT NULL DEFAULT '[]',
+  used_count       INTEGER NOT NULL DEFAULT 0,
+  created_at       TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_hermes_bank_doc
+  ON hermes_question_bank(user_id, document_id, section_position);
+CREATE INDEX IF NOT EXISTS idx_hermes_bank_hash
+  ON hermes_question_bank(document_id, content_hash);
+
 -- Partidas de «Jugando con Hermes». El enunciado público se guarda aparte de
 -- las soluciones para no revelar las respuestas antes del intento.
 CREATE TABLE IF NOT EXISTS hermes_games (

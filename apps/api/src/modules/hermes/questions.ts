@@ -16,8 +16,15 @@ import crypto from 'node:crypto';
 import { streamChat, type ChatMessage } from '../ai/providers.js';
 import { researchWeb, type WebSource } from '../ai/web.js';
 import { OFFICIAL_DOMAINS } from '../ai/intent.js';
-import { buildVocabulary, repairText, stripHeadingLabel } from '../../lib/text.js';
 import {
+  buildVocabulary,
+  cleanSectionTitle,
+  repairText,
+  stripGluedHeading,
+  stripHeadingLabel,
+} from '../../lib/text.js';
+import {
+  areSimilarQuestions,
   isQuestionAcceptable,
   normalizeQuestionText,
   withSpanishArticle,
@@ -60,12 +67,7 @@ const KIND_LABEL: Record<HermesQuestionKind, string> = {
 
 /** Dos preguntas son la misma si comparten casi todas sus ideas centrales. */
 function similarQuestion(a: string, b: string): boolean {
-  const left = new Set(contentTerms(a).map((term) => term.slice(0, 6)));
-  const right = new Set(contentTerms(b).map((term) => term.slice(0, 6)));
-  if (left.size === 0 || right.size === 0) return false;
-  let shared = 0;
-  for (const term of left) if (right.has(term)) shared += 1;
-  return shared / Math.min(left.size, right.size) >= 0.7;
+  return areSimilarQuestions(a, b);
 }
 
 /**
@@ -161,13 +163,15 @@ export function informativeText(text: string): string {
     .filter(Boolean)
     .filter((line) => !isQuizInstruction(line));
 
-  return lines
-    .join(' ')
-    .split(/(?<=[.!?])\s+/)
-    .map((sentence) => sentence.trim())
-    .filter(Boolean)
-    .filter((sentence) => !isQuizInstruction(sentence) && !/\?\s*$/.test(sentence))
-    .join(' ')
+  return stripGluedHeading(
+    lines
+      .join(' ')
+      .split(/(?<=[.!?])\s+/)
+      .map((sentence) => sentence.trim())
+      .filter(Boolean)
+      .filter((sentence) => !isQuizInstruction(sentence) && !/\?\s*$/.test(sentence))
+      .join(' '),
+  )
     .trim();
 }
 
@@ -335,6 +339,7 @@ export async function generateQuestions(input: {
       }
       const key = question.prompt.toLowerCase();
       if (used.has(key)) continue;
+      if (valid.some((existing) => similarQuestion(existing.prompt, question.prompt))) continue;
       if (input.avoid?.some((existing) => similarQuestion(question.prompt, existing))) continue;
       used.add(key);
       usedSources.add(index);
@@ -366,6 +371,7 @@ export async function generateQuestions(input: {
         for (const question of extra) {
           if (questions.length >= input.count) break;
           if (prompts.has(question.prompt.toLowerCase())) continue;
+          if (questions.some((existing) => similarQuestion(existing.prompt, question.prompt))) continue;
           prompts.add(question.prompt.toLowerCase());
           questions.push(question);
         }
@@ -1139,9 +1145,12 @@ function cleanConcept(value: string): string {
     )
     .replace(/[«»"“”]/g, '')
     .replace(/^(?:el|la|los|las|un|una|unos|unas)\s+/i, '')
+    // Un encabezado de artículo pegado al concepto no forma parte del término.
+    .replace(/\s+en\s+(?:el\s+)?art[ií]culo\s+\d+[°º]?.*$/i, '')
+    .replace(/\s+(?:tambi[eé]n|adem[aá]s|incluso|asimismo|entonces|pues)\s*$/i, '')
     // «Bien jurídico protegido El bien jurídico» → «Bien jurídico».
     .replace(
-      /^(?:bien(?:es)?\s+jur[ií]dico(?:s)?(?:\s+protegido(?:s)?)?|tipicidad(?:\s+(?:subjetiva|objetiva))?|antijuridicidad|culpabilidad|imputabilidad|sujeto\s+(?:activo|pasivo)|objeto\s+material|consumaci[oó]n|tentativa|autor[ií]a|participaci[oó]n|concurso(?:\s+de\s+delitos)?|reparaci[oó]n\s+civil)\s+(?:el|la|los|las)\s+(.+)$/i,
+      /^(?:bien(?:es)?\s+jur[ií]dico(?:s)?(?:\s+protegido(?:s)?)?|tipicidad(?:\s+(?:subjetiva|objetiva))?|antijuridicidad|culpabilidad|imputabilidad|sujeto\s+(?:activo|pasivo)|objeto\s+material|consumaci[oó]n|tentativa|autor[ií]a|participaci[oó]n|concurso(?:\s+de\s+delitos)?|reparaci[oó]n\s+civil)\s+(?:(?:tambi[eé]n|adem[aá]s|incluso|asimismo)\s+)?(?:el|la|los|las)\s+(.+)$/i,
       '$1',
     )
     .replace(/^(\p{Ll})/u, (first) => first.toUpperCase())
@@ -1157,6 +1166,10 @@ function cleanConcept(value: string): string {
 function conceptIsUsable(subject: string): boolean {
   if (subject.length < 3 || subject.length > 72) return false;
   if (HEADING_ONLY.test(subject)) return false;
+  // Una referencia normativa o un rótulo con numeración no es un concepto.
+  if (/\b(?:art[ií]culo|inciso|numeral|literal|p[aá]rrafo)\s+\d/i.test(subject)) return false;
+  if (/[°º]/.test(subject)) return false;
+  if (/\b(?:tambi[eé]n|adem[aá]s|incluso|asimismo|entonces|pues)$/i.test(subject)) return false;
   // Una etiqueta con viñetas o un rótulo entero en mayúsculas no es un
   // concepto: es maqueta del PDF.
   if (/[•▪◦‣·]/u.test(subject)) return false;
@@ -1222,7 +1235,7 @@ function conceptIsUsable(subject: string): boolean {
  */
 export function analyticalQuestions(title: string, text: string, limit = 8): string[] {
   const source = informativeText(text) || repairText(text);
-  const cleanedTitle = cleanConcept(title.replace(/^\s*\d{1,3}(?:\.\d{1,3})*[.)-]?\s*/g, ''));
+  const cleanedTitle = cleanConcept(cleanSectionTitle(title));
   const genericTitle = !cleanedTitle || /^(?:p[aá]gina|apartado|secci[oó]n|documento|texto|material|t[ií]tulo|cap[ií]tulo|parte|libro|anexo|unidad|semana|sesi[oó]n)\b/i.test(cleanedTitle);
   const lowerFirst = (value: string) =>
     value ? value.charAt(0).toLocaleLowerCase('es') + value.slice(1) : value;
@@ -1282,16 +1295,16 @@ export function analyticalQuestions(title: string, text: string, limit = 8): str
     const isPurpose = /^(?:finalidad|objeto|funci[oó]n|prop[oó]sito|fundamento)/i.test(subject);
     if (isBien) {
       addFocus(substance, `¿Qué bien jurídico protege ${topicRef}`);
-      addFocus(reasoning, `¿Qué conducta afecta ${named}${inTopic}`);
-      addFocus(application, `¿Qué caso concreto pondría en riesgo ${named}${inTopic}`);
+      addFocus(reasoning, `¿Qué conducta afecta ${named}`);
+      addFocus(application, `¿Qué caso concreto pondría en riesgo ${named}`);
     } else {
       if (isPurpose) {
-        addFocus(substance, `¿Cuál es ${named}${inTopic}`);
+        addFocus(substance, `¿Cuál es ${named}`);
       } else if (CONFIGURE_SUBJECT.test(subject)) {
-        addFocus(substance, `¿En qué consiste ${named}${inTopic}`);
-        addFocus(structure, `¿Qué requisitos deben presentarse para que se configure ${named}${inTopic}`);
+        addFocus(substance, `¿En qué consiste ${named}`);
+        addFocus(structure, `¿Qué requisitos deben presentarse para que se configure ${named}`);
       } else {
-        addFocus(substance, `¿En qué consiste ${named}${inTopic}`);
+        addFocus(substance, `¿En qué consiste ${named}`);
       }
       addFocus(
         application,
@@ -1307,8 +1320,8 @@ export function analyticalQuestions(title: string, text: string, limit = 8): str
     addFocus(
       reasoning,
       third
-        ? `¿Qué diferencia hay entre ${withArticle(first.subject)}, ${withArticle(second.subject)} y ${withArticle(third.subject)}${inTopic}`
-        : `¿Qué diferencia hay entre ${withArticle(first.subject)} y ${withArticle(second.subject)}${inTopic}`,
+        ? `¿Qué diferencia hay entre ${withArticle(first.subject)}, ${withArticle(second.subject)} y ${withArticle(third.subject)}`
+        : `¿Qué diferencia hay entre ${withArticle(first.subject)} y ${withArticle(second.subject)}`,
     );
   }
 
@@ -1483,6 +1496,9 @@ export function finalizeQuestions(text: string, questions: string[]): string[] {
     if (hasGluedText(question)) continue;
     const key = questionKey(question);
     if (!key || seen.has(key)) continue;
+    // La misma idea formulada de otra manera también es una repetición: el
+    // estudiante no debe recibir cuatro preguntas sobre el mismo concepto.
+    if (out.some((other) => similarQuestion(question, other))) continue;
     if (
       sourceQuestions.some((source) => copiesSourceQuestion(question, source))
     ) {

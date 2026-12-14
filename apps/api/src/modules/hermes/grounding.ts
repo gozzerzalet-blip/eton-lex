@@ -8,8 +8,16 @@
  * corrector con IA (questions.ts) pasan siempre por estas verificaciones.
  */
 
-import { buildVocabulary, normalizeSpanishText, repairText, stripHeadingLabel } from '../../lib/text.js';
 import {
+  buildVocabulary,
+  cleanSectionTitle,
+  normalizeSpanishText,
+  repairText,
+  stripGluedHeading,
+  stripHeadingLabel,
+} from '../../lib/text.js';
+import {
+  areSimilarQuestions,
   isQuestionAcceptable,
   normalizeQuestionText,
   withSpanishArticle,
@@ -248,9 +256,12 @@ function cleanConcept(raw: string, vocabulary: Set<string>): string {
     )
     .replace(/[«»"“”]/g, '')
     .replace(/^(?:el|la|los|las|un|una|unos|unas)\s+/i, '')
+    // Un encabezado de artículo pegado al concepto no forma parte del término.
+    .replace(/\s+en\s+(?:el\s+)?art[ií]culo\s+\d+[°º]?.*$/i, '')
+    .replace(/\s+(?:tambi[eé]n|adem[aá]s|incluso|asimismo|entonces|pues)\s*$/i, '')
     // «Bien jurídico protegido El bien jurídico» → «bien jurídico».
     .replace(
-      /^(?:bien(?:es)?\s+jur[ií]dico(?:s)?(?:\s+protegido(?:s)?)?|tipicidad(?:\s+(?:subjetiva|objetiva))?|antijuridicidad|culpabilidad|imputabilidad|sujeto\s+(?:activo|pasivo)|objeto\s+material|consumaci[oó]n|tentativa|autor[ií]a|participaci[oó]n|concurso(?:\s+de\s+delitos)?|reparaci[oó]n\s+civil)\s+(?:el|la|los|las)\s+(.+)$/i,
+      /^(?:bien(?:es)?\s+jur[ií]dico(?:s)?(?:\s+protegido(?:s)?)?|tipicidad(?:\s+(?:subjetiva|objetiva))?|antijuridicidad|culpabilidad|imputabilidad|sujeto\s+(?:activo|pasivo)|objeto\s+material|consumaci[oó]n|tentativa|autor[ií]a|participaci[oó]n|concurso(?:\s+de\s+delitos)?|reparaci[oó]n\s+civil)\s+(?:(?:tambi[eé]n|adem[aá]s|incluso|asimismo)\s+)?(?:el|la|los|las)\s+(.+)$/i,
       '$1',
     )
     .replace(/^(\p{Ll})/u, (first) => first.toUpperCase())
@@ -266,6 +277,10 @@ function cleanConcept(raw: string, vocabulary: Set<string>): string {
 function conceptIsUsable(subject: string): boolean {
   if (subject.length < 3 || subject.length > 72) return false;
   if (CONCEPT_HEADING.test(subject)) return false;
+  // Una referencia normativa o un rótulo con numeración no es un concepto.
+  if (/\b(?:art[ií]culo|inciso|numeral|literal|p[aá]rrafo)\s+\d/i.test(subject)) return false;
+  if (/[°º]/.test(subject)) return false;
+  if (/\b(?:tambi[eé]n|adem[aá]s|incluso|asimismo|entonces|pues)$/i.test(subject)) return false;
   // Una etiqueta con viñetas o un rótulo entero en mayúsculas no es un
   // concepto: es maqueta del PDF.
   if (/[•▪◦‣·]/u.test(subject)) return false;
@@ -330,7 +345,7 @@ const ADMIN_SENTENCE =
 
 function chunkSentences(chunks: HermesChunk[]): Planechunk[] {
   return chunks.flatMap((chunk) =>
-    splitSentences(chunk.text)
+    splitSentences(stripGluedHeading(chunk.text))
       .filter((sentence) => !ADMIN_SENTENCE.test(sentence) && !/_{2,}|\uFFFD/.test(sentence))
       .map((sentence) => ({ chunk, sentence })),
   );
@@ -359,16 +374,20 @@ function questionFromDefinition(
   kind: 'open' | 'reasoning' | 'definition',
   documentId: string,
 ): HermesQuestion {
-  const section = stripHeadingLabel(pair.chunk.section ?? '');
+  const section = cleanSectionTitle(pair.chunk.section ?? '');
   // Un rótulo de estructura («Sesión 14», «Capítulo II») no es un tema: no se
   // usa dentro del enunciado.
   const usableSection =
     conceptIsUsable(section) &&
-    !/^(?:p[aá]gina|apartado|secci[oó]n|documento|tema|t[ií]tulo|cap[ií]tulo|unidad|sesi[oó]n|semana|parte|anexo)\b/i.test(
+    !/^(?:p[aá]gina|apartado|secci[oó]n|documento|tema|t[ií]tulo|cap[ií]tulo|unidad|sesi[oó]n|semana|parte|anexo|art[ií]culo)\b/i.test(
       section,
     );
   const topicRef = usableSection ? withSpanishArticle(section) : 'este apartado';
-  const inTopic = usableSection ? ` en ${topicRef}` : '';
+  // El tema del apartado se usa solo cuando la pregunta lo necesita para
+  // entenderse. Pegarlo a todas las preguntas producía enunciados como
+  // «¿Qué caso pondría en riesgo el bien jurídico protegido en el artículo
+  // 175°. Violación sexual mediante engaño?».
+  const inTopic = '';
   const named = withSpanishArticle(pair.subject);
   const isBien = /^bien(?:es)?\s+jur[ií]dico/i.test(pair.subject);
   const prompts = isBien
@@ -447,17 +466,33 @@ function questionFromDefinitionChoice(
 }
 
 function questionFromSwappedDefinition(
-  pair: { chunk: HermesChunk; sentence: string; subject: string },
+  pair: { chunk: HermesChunk; sentence: string; subject: string; predicate: string },
   other: { subject: string },
   documentId: string,
 ): HermesQuestion | null {
-  const index = fold(pair.sentence).indexOf(fold(pair.subject));
-  if (index < 0 || fold(pair.subject) === fold(other.subject)) return null;
-  const altered = pair.sentence.slice(0, index) + other.subject + pair.sentence.slice(index + pair.subject.length);
-  if (fold(altered) === fold(pair.sentence)) return null;
+  if (fold(pair.subject) === fold(other.subject)) return null;
+  // Si la otra idea ya aparece en la definición, el cambio produce una
+  // tautología («La libertad sexual es la libertad sexual»). No se pregunta.
+  if (fold(pair.predicate).includes(fold(other.subject))) return null;
+  if (fold(other.subject).includes(fold(pair.subject))) return null;
+  // Se reemplaza el sujeto completo, con su artículo, para que la frase siga
+  // siendo gramatical: «El bien jurídico…» → «La libertad sexual…».
+  const escaped = escapeRegExp(pair.subject);
+  const span = new RegExp(
+    `(?:^|(?<=[\\s(¡¿"«]))(?:(?:el|la|los|las|un|una)\\s+)?${escaped}(?![\\p{L}\\p{N}])`,
+    'iu',
+  );
+  const match = span.exec(pair.sentence);
+  if (!match) return null;
+  const altered =
+    pair.sentence.slice(0, match.index) +
+    withSpanishArticle(other.subject) +
+    pair.sentence.slice(match.index + match[0].length);
+  const statement = altered.charAt(0).toLocaleUpperCase('es') + altered.slice(1);
+  if (fold(statement) === fold(pair.sentence)) return null;
   return {
     kind: 'truefalse',
-    prompt: `Un compañero afirma: «${altered}»\n\n¿Es correcta esa afirmación?`,
+    prompt: `Un compañero afirma: «${statement}»\n\n¿Es correcta esa afirmación?`,
     options: ['Verdadero', 'Falso'],
     correctIndex: 1,
     expected: 'Falso',
@@ -631,15 +666,17 @@ export function buildExtractiveQuestions(input: {
     }
     const key = fold(prompt);
     if (used.has(key)) return;
+    // Otra formulación del mismo concepto también es una repetición.
+    if (out.some((existing) => areSimilarQuestions(prompt, existing.prompt))) return;
     used.add(key);
     out.push({ ...question, prompt });
   };
 
   const topicOf = (chunk: HermesChunk) => {
-    const section = cleanConcept(chunk.section ?? '', vocabulary);
+    const section = cleanConcept(cleanSectionTitle(chunk.section ?? ''), vocabulary);
     if (
       conceptIsUsable(section) &&
-      !/^(?:p[aá]gina|apartado|secci[oó]n|documento|tema|t[ií]tulo|cap[ií]tulo|unidad|sesi[oó]n|semana|parte|anexo)\b/i.test(
+      !/^(?:p[aá]gina|apartado|secci[oó]n|documento|tema|t[ií]tulo|cap[ií]tulo|unidad|sesi[oó]n|semana|parte|anexo|art[ií]culo)\b/i.test(
         section,
       )
     ) {

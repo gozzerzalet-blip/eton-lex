@@ -74,6 +74,18 @@ otro plan/host y separar usuarios y datos.
   <https://console.groq.com/keys>). La clave vive solo en el servidor; el
   repositorio no la contiene. Google Gemini también funciona con
   `AI_PROVIDER=google` y su clave gratuita.
+- **ChatGPT oficial**: con `OPENAI_API_KEY` (sin configurar `AI_*`) Hermes usa
+  la API oficial de OpenAI (`https://api.openai.com/v1`) y el modelo
+  `gpt-4o-mini`; `OPENAI_MODEL` y `OPENAI_BASE_URL` permiten cambiarlos. Si
+  defines `AI_PROVIDER=openai` y `AI_API_KEY`, esos valores tienen prioridad.
+- **Banco de preguntas del documento**: la IA redacta una vez cada subtema y el
+  resultado se guarda en `hermes_question_bank` con respuesta esperada,
+  explicación, dificultad y la cita del fragmento que lo respalda. Los
+  cuestionarios y la tutoría lo reutilizan, prefieren las preguntas menos usadas
+  y descartan las que repiten una idea ya trabajada. Así dos intentos seguidos
+  no muestran las mismas preguntas y el mismo documento no se vuelve a generar
+  tras un reinicio. Si el banco aún no tiene material suficiente, se completa con
+  la IA y lo nuevo también queda guardado.
 - **Sin límites de salida truncados**: las preguntas usan un presupuesto de
   tokens proporcional a la cantidad pedida (`500 + 190 × preguntas`), separado
   del límite del chat normal. Si el modelo devuelve menos, se completa con
@@ -342,6 +354,9 @@ de clonación. La aplicación nunca finge que la muestra está activa.
   el límite gratuito de una respuesta cada 45 s; la caché y el precalentado lo
   amortiguan. Con una clave gratuita de Groq o Gemini la generación es inmediata
   y sin esa espera. La clave se configura en el hosting, nunca en el repositorio.
+- `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL` — atajo para la API oficial
+  de OpenAI: basta la clave para activar `openai` con `gpt-4o-mini`. Los valores
+  `AI_*`, si existen, tienen prioridad.
 - `HERMES_TTS_PROVIDER` — `xtts` (por defecto), `elevenlabs`, `openai` o `none`.
 - `HERMES_XTTS_SPACE` — espacio de Hugging Face usado por el clon gratuito.
 - `HERMES_XTTS_FALLBACK_SPACE` — respaldo de CPU cuando se agota la cuota de GPU.

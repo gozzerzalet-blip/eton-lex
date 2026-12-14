@@ -6,7 +6,7 @@
  * PDF, tildes) y se descarta lo que no se entiende de una sola lectura o no
  * evalúa contenido jurídico real.
  */
-import { foldText, normalizeSpanishText } from '../../lib/text.js';
+import { foldText, normalizeSpanishText, repeatsSameConcept } from '../../lib/text.js';
 
 /** El texto se usa para preguntar, nunca para hablar de la evaluación. */
 export function isMetaQuestion(question: string): boolean {
@@ -54,6 +54,52 @@ const ARTIFICIAL_OPENING =
 
 const ARTIFICIAL_PHRASE =
   /(?:¿Qué consecuencia se sigue de esa afirmación|lo desarrollado en el apartado|en el apartado de la|se\s+indica\s+sobre|c[oó]mo\s+se\s+define\s+o\s+qu[eé])/i;
+
+/**
+ * Rótulo del PDF pegado delante de una oración: una minúscula, un conector y
+ * una mayúscula que inicia una frase («…también El bien jurídico…»).
+ */
+const GLUED_HEADING =
+  /\p{Ll}\s+(?:El|La|Los|Las|Un|Una|Este|Esta|Estos|Estas|Ese|Esa|Todo|Toda|Todos|Todas|Cuando|Si|No|En|Para|Con|Por|Se|Su|Sus|Al|Del)\s+\p{Ll}/u;
+
+// Palabras que describen el molde de la pregunta, no su contenido. Se ignoran
+// al comparar dos enunciados para detectar el mismo tema repetido.
+const SIMILAR_STOPWORDS = new Set(
+  (
+    'que cual cuales como por para diferencia diferencias explica explicar criterio criterios importante ' +
+    'importancia caso casos concreto concreta riesgo afecta afectan vulnera vulneran protege protegen papel ' +
+    'cumple cumplen funcion funciones elemento elementos requisito requisitos presentar presentarse porque ' +
+    'cada importa importan hechos sujetos consecuencias distingue organizalos resumirias esquema causa regla ' +
+    'consecuencia aplicarias aplicar real afirma afirmacion correcta correcto segun documento texto senala ' +
+    'sostiene menciona principal principales ejemplo ejemplos relacion relaciona finalidad proposito ' +
+    'de la el los las un una unos unas y o u en con sin al del su sus se lo le les mas pero si no ni ' +
+    'tambien ademas incluso asimismo entonces pues'
+  ).split(/\s+/),
+);
+
+function similarityTerms(value: string): Set<string> {
+  const out = new Set<string>();
+  for (const word of foldText(value).replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/)) {
+    if (word.length < 4 || SIMILAR_STOPWORDS.has(word)) continue;
+    out.add(word.slice(0, 6));
+  }
+  return out;
+}
+
+/** Grado de solapamiento (0–1) entre las ideas centrales de dos preguntas. */
+export function questionSimilarity(left: string, right: string): number {
+  const a = similarityTerms(left);
+  const b = similarityTerms(right);
+  if (a.size === 0 || b.size === 0) return 0;
+  let shared = 0;
+  for (const term of a) if (b.has(term)) shared += 1;
+  return shared / Math.min(a.size, b.size);
+}
+
+/** ¿Dos enunciados preguntan, en el fondo, lo mismo? */
+export function areSimilarQuestions(left: string, right: string): boolean {
+  return questionSimilarity(left, right) >= 0.7;
+}
 
 /**
  * Corrige el enunciado sin cambiar su contenido: quita rótulos, arregla
@@ -104,6 +150,12 @@ export function questionProblems(value: string, options: QuestionReviewOptions =
   if (text.length > 280) problems.push('demasiado-larga');
   if (ARTIFICIAL_OPENING.test(text)) problems.push('formula-artificial');
   if (ARTIFICIAL_PHRASE.test(text)) problems.push('formula-artificial');
+  // Rótulo del PDF pegado al enunciado.
+  if (GLUED_HEADING.test(text)) problems.push('rotulo-pegado');
+  // Título de sección incrustado: «en el artículo 175°. Violación sexual…».
+  if (/\bart[ií]culo\s+\d+[°º]?\.\s+\p{Lu}/u.test(text)) problems.push('rotulo-de-seccion');
+  // La misma idea repetida dos veces dentro de la pregunta.
+  if (repeatsSameConcept(text)) problems.push('repite-concepto');
   return problems;
 }
 
