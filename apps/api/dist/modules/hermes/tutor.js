@@ -14,6 +14,7 @@
  * mismo punto sin volver a generar (ni pagar) el material ya construido.
  */
 import { db, uuid } from '../../db/index.js';
+import { config } from '../../config.js';
 import { bestQuote, contentTerms, fold, quote, splitSentences, } from './grounding.js';
 import { analyticalQuestions, buildLesson, cleanTutorText, finalizeQuestions, generateTutorQuestionsWithAI, gradeOpenAnswer, informativeText, simplifyLessonExplanation, } from './questions.js';
 import { buildVocabulary, repairText } from '../../lib/text.js';
@@ -143,6 +144,10 @@ export function ensureSections(userId, documentId) {
         }
     };
     save();
+    // Mientras el estudiante lee el primer apartado, se preparan en segundo plano
+    // las preguntas del siguiente. Así «Comprobar» ya encuentra el lote de IA y el
+    // mismo material no se vuelve a generar en cada sesión (caché compartida).
+    prewarmUpcomingSections(userId, documentId, 0);
     return doc;
 }
 function sectionsOf(userId, documentId) {
@@ -662,8 +667,11 @@ async function questionsForStep(userId, documentId, section, source) {
  * respuesta al estudiante ya salió con el lote local; cuando la IA termina, se
  * guarda para las siguientes preguntas. Nunca se cambia la pregunta que ya se
  * está mostrando: si está en «Comprueba», se conserva al inicio de la lista.
+ *
+ * El reintento ante el límite del plan gratuito se activa solo aquí: es trabajo
+ * de fondo, así que puede esperar el turno sin retrasar la pantalla.
  */
-function warmQuestionsWithAI(userId, documentId, section, source) {
+async function warmQuestionsWithAI(userId, documentId, section, source) {
     if (aiWarmups.has(section.id))
         return;
     if (section.stage === 'check' && section.check_index > 0)
@@ -671,37 +679,67 @@ function warmQuestionsWithAI(userId, documentId, section, source) {
     if (!looksDeterministic(parseList(section.check_questions_json)))
         return;
     aiWarmups.add(section.id);
-    void (async () => {
-        try {
-            const ai = await generateTutorQuestionsWithAI({
-                title: section.title,
-                text: source,
-                count: 10,
-                signal: AbortSignal.timeout(45_000),
-            });
-            if (ai.length < 3)
-                return;
+    try {
+        const ai = await generateTutorQuestionsWithAI({
+            title: section.title,
+            text: source,
+            count: 10,
+            signal: AbortSignal.timeout(75_000),
+            retryOnLimit: true,
+        });
+        if (ai.length < 3)
+            return;
+        const fresh = sectionsOf(userId, documentId).find((item) => item.id === section.id);
+        if (!fresh || !looksDeterministic(parseList(fresh.check_questions_json)))
+            return;
+        if (fresh.stage === 'check' && fresh.check_index > 0)
+            return;
+        const current = cleanTutorText(fresh.last_question ?? '');
+        const list = fresh.stage === 'check' && current
+            ? [current, ...ai.filter((question) => question !== current)]
+            : ai;
+        db.prepare(`UPDATE hermes_tutor_sections
+          SET check_questions_json = ?, check_index = 0,
+              last_question = ?, updated_at = datetime('now')
+        WHERE id = ? AND user_id = ?`).run(JSON.stringify(list), list[0] ?? current, section.id, userId);
+    }
+    catch (err) {
+        console.warn('[hermes] no se pudieron mejorar las preguntas en segundo plano:', err.message);
+    }
+    finally {
+        aiWarmups.delete(section.id);
+    }
+}
+/**
+ * Precalienta las preguntas del apartado siguiente mientras el estudiante lee
+ * el actual. Se hace en serie para no agotar el cupo gratuito y se apoya en la
+ * caché compartida: si otro estudiante ya generó ese contenido, responde al
+ * instante sin llamar a la IA. Nunca bloquea la pantalla.
+ */
+const PREWARM_AHEAD = 1;
+const prewarmedSections = new Set();
+let prewarmQueue = Promise.resolve();
+function prewarmUpcomingSections(userId, documentId, afterPosition) {
+    if (!config.ai.configured)
+        return;
+    if (prewarmedSections.size > 500)
+        prewarmedSections.clear();
+    const upcoming = sectionsOf(userId, documentId)
+        .filter((section) => section.position > afterPosition && section.position <= afterPosition + PREWARM_AHEAD)
+        .filter((section) => !prewarmedSections.has(section.id));
+    for (const section of upcoming) {
+        prewarmedSections.add(section.id);
+        prewarmQueue = prewarmQueue
+            .then(async () => {
             const fresh = sectionsOf(userId, documentId).find((item) => item.id === section.id);
-            if (!fresh || !looksDeterministic(parseList(fresh.check_questions_json)))
+            if (!fresh)
                 return;
-            if (fresh.stage === 'check' && fresh.check_index > 0)
-                return;
-            const current = cleanTutorText(fresh.last_question ?? '');
-            const list = fresh.stage === 'check' && current
-                ? [current, ...ai.filter((question) => question !== current)]
-                : ai;
-            db.prepare(`UPDATE hermes_tutor_sections
-            SET check_questions_json = ?, check_index = 0,
-                last_question = ?, updated_at = datetime('now')
-          WHERE id = ? AND user_id = ?`).run(JSON.stringify(list), list[0] ?? current, section.id, userId);
-        }
-        catch (err) {
-            console.warn('[hermes] no se pudieron mejorar las preguntas en segundo plano:', err.message);
-        }
-        finally {
-            aiWarmups.delete(section.id);
-        }
-    })();
+            await warmQuestionsWithAI(userId, documentId, fresh, sourceTextOf(userId, fresh.id));
+        })
+            .catch((err) => {
+            console.warn('[hermes] no se pudieron precalentar las preguntas:', err.message);
+        });
+    }
 }
 export async function explainFor(userId, documentId, options = {}) {
     const doc = ensureSections(userId, documentId);
@@ -722,6 +760,9 @@ export async function explainFor(userId, documentId, options = {}) {
     }
     const requested = options.step ?? (reopen ? 'simple' : section.stage ?? 'simple');
     const step = reopen && !options.step ? 'simple' : requested;
+    // Según avanza el estudiante, el siguiente apartado se prepara solo. Es un
+    // trabajo de fondo: nunca retrasa la respuesta de esta pantalla.
+    prewarmUpcomingSections(userId, documentId, section.position);
     // La respuesta siempre se refiere al apartado que se acaba de explicar,
     // aunque queden otros apartados abiertos de versiones anteriores.
     const stateFor = () => tutorState(userId, documentId, section.id);
@@ -742,7 +783,7 @@ export async function explainFor(userId, documentId, options = {}) {
         section.stage = 'practice';
         section.check_index = index;
         section.last_question = question;
-        warmQuestionsWithAI(userId, documentId, section, source);
+        void warmQuestionsWithAI(userId, documentId, section, source);
         if (!section.simple_explanation || !section.legal_explanation) {
             void materialFor(userId, doc, section).catch(() => undefined);
         }
@@ -765,7 +806,7 @@ export async function explainFor(userId, documentId, options = {}) {
         section.stage = 'check';
         section.check_index = index;
         section.last_question = question;
-        warmQuestionsWithAI(userId, documentId, section, sourceTextOf(userId, section.id));
+        void warmQuestionsWithAI(userId, documentId, section, sourceTextOf(userId, section.id));
         return {
             done: false,
             stage: 'check',

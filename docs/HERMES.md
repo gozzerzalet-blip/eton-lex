@@ -60,6 +60,20 @@ otro plan/host y separar usuarios y datos.
   responde, las preguntas se construyen al instante con afirmaciones, requisitos,
   causas, consecuencias, diferencias y aplicación del propio documento; nunca
   aparece una pantalla vacía ni una pregunta sobre el cuestionario.
+- **IA gratuita sin límites prácticos**: cada respuesta del modelo se guarda en
+  la tabla `hermes_question_cache`, indexada por un hash del contenido (nunca por
+  datos personales). Un apartado se genera una sola vez y luego se sirve desde
+  SQLite en milisegundos, para el mismo estudiante, para otros estudiantes con el
+  mismo material e incluso después de reiniciar el contenedor. Al abrir la
+  tutoría se precalienta en segundo plano el apartado siguiente; si el plan
+  gratuito pide esperar 45 s, ese trabajo de fondo espera su turno y reintenta en
+  vez de degradar a las preguntas locales. Para pasar de «sin límites prácticos» a
+  «sin ninguna espera» basta añadir una clave gratuita de Groq en el panel de
+  Suga: `AI_PROVIDER=openai`, `AI_BASE_URL=https://api.groq.com/openai/v1`,
+  `AI_MODEL=llama-3.3-70b-versatile` y `AI_API_KEY=…` (se crea en
+  <https://console.groq.com/keys>). La clave vive solo en el servidor; el
+  repositorio no la contiene. Google Gemini también funciona con
+  `AI_PROVIDER=google` y su clave gratuita.
 - **Sin límites de salida truncados**: las preguntas usan un presupuesto de
   tokens proporcional a la cantidad pedida (`500 + 190 × preguntas`), separado
   del límite del chat normal. Si el modelo devuelve menos, se completa con
@@ -323,6 +337,11 @@ de clonación. La aplicación nunca finge que la muestra está activa.
 
 ## Variables relevantes
 
+- `AI_PROVIDER`, `AI_MODEL`, `AI_BASE_URL`, `AI_API_KEY` — proveedor que redacta
+  las preguntas. Sin clave, Pollinations (`pollinations` + `openai`) funciona con
+  el límite gratuito de una respuesta cada 45 s; la caché y el precalentado lo
+  amortiguan. Con una clave gratuita de Groq o Gemini la generación es inmediata
+  y sin esa espera. La clave se configura en el hosting, nunca en el repositorio.
 - `HERMES_TTS_PROVIDER` — `xtts` (por defecto), `elevenlabs`, `openai` o `none`.
 - `HERMES_XTTS_SPACE` — espacio de Hugging Face usado por el clon gratuito.
 - `HERMES_XTTS_FALLBACK_SPACE` — respaldo de CPU cuando se agota la cuota de GPU.

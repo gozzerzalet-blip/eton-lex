@@ -871,6 +871,20 @@ CREATE TABLE IF NOT EXISTS hermes_document_analyses (
   updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Caché compartida de respuestas del modelo para las preguntas. El plan
+-- gratuito de IA limita cuántas veces se puede llamar; con esta tabla cada
+-- apartado se genera una sola vez y se reutiliza entre sesiones, usuarios y
+-- reinicios. La clave es un hash del contenido, nunca un dato personal.
+CREATE TABLE IF NOT EXISTS hermes_question_cache (
+  cache_key    TEXT PRIMARY KEY,
+  payload_json TEXT NOT NULL,
+  hits         INTEGER NOT NULL DEFAULT 0,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_hermes_question_cache_updated
+  ON hermes_question_cache(updated_at);
+
 -- Partidas de «Jugando con Hermes». El enunciado público se guarda aparte de
 -- las soluciones para no revelar las respuestas antes del intento.
 CREATE TABLE IF NOT EXISTS hermes_games (

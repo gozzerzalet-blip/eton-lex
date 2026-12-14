@@ -23,6 +23,7 @@ import {
   withSpanishArticle,
   withSpanishArticleOf,
 } from './question-quality.js';
+import { questionCacheKey, readQuestionCache, writeQuestionCache } from './question-cache.js';
 import {
   buildExtractiveQuestions,
   contentTerms,
@@ -91,15 +92,37 @@ async function askModel(
   signal?: AbortSignal,
   onDelta?: (delta: string) => void,
   maxTokens?: number,
+  options?: { retryOnLimit?: boolean },
 ): Promise<string> {
   const timeout = AbortSignal.timeout(90_000);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   let text = '';
-  for await (const delta of streamChat(messages, combined, undefined, maxTokens)) {
+  for await (const delta of streamChat(messages, combined, undefined, maxTokens, options)) {
     text += delta;
     onDelta?.(delta);
   }
   return text;
+}
+
+/**
+ * Igual que `askModel`, pero reutiliza la respuesta ya guardada para el mismo
+ * contenido. Es lo que permite que la IA siga siendo la fuente principal con un
+ * plan gratuito: un apartado se genera una vez y luego se sirve desde SQLite.
+ * El llamador decide cuándo guardar: solo se cachea lo que luego resultó útil.
+ */
+async function askModelCached(
+  kind: string,
+  payload: unknown,
+  messages: ChatMessage[],
+  signal?: AbortSignal,
+  maxTokens?: number,
+  options?: { retryOnLimit?: boolean },
+): Promise<{ text: string; key: string; cached: boolean }> {
+  const key = questionCacheKey(kind, payload);
+  const cached = readQuestionCache(key);
+  if (cached !== null) return { text: cached, key, cached: true };
+  const text = await askModel(messages, signal, undefined, maxTokens, options);
+  return { text, key, cached: false };
 }
 
 /**
@@ -270,23 +293,26 @@ export async function generateQuestions(input: {
   ].join('\n');
 
   try {
-    const raw = await askModel(
-      [
-        {
-          role: 'system',
-          content:
-            'Eres Hermes, un profesor universitario de Derecho exigente, claro y justo. Solo puedes usar los fragmentos que recibes. ' +
-            'Pregunta únicamente por el contenido del documento: nada sobre el profesor, el curso, la universidad ni la evaluación. ' +
-            'Formula preguntas variadas, progresivas y bien redactadas; al menos la mitad deben exigir razonar, diferenciar o aplicar. ' +
-            'Nunca preguntes «qué es» o «qué significa» un término que el propio apartado ya nombra: pregunta por sus requisitos, diferencias, consecuencias y casos límite. ' +
-            'Prohibido usar el molde «Según el documento, ¿cómo se define o qué se indica sobre…?» o copiar etiquetas rotas del PDF. ' +
-            'Si algo no está en los fragmentos, no lo preguntes. Devuelve exclusivamente JSON válido.',
-        },
-        { role: 'user', content: prompt },
-      ],
+    const messages: ChatMessage[] = [
+      {
+        role: 'system',
+        content:
+          'Eres Hermes, un profesor universitario de Derecho exigente, claro y justo. Solo puedes usar los fragmentos que recibes. ' +
+          'Pregunta únicamente por el contenido del documento: nada sobre el profesor, el curso, la universidad ni la evaluación. ' +
+          'Formula preguntas variadas, progresivas y bien redactadas; al menos la mitad deben exigir razonar, diferenciar o aplicar. ' +
+          'Nunca preguntes «qué es» o «qué significa» un término que el propio apartado ya nombra: pregunta por sus requisitos, diferencias, consecuencias y casos límite. ' +
+          'Prohibido usar el molde «Según el documento, ¿cómo se define o qué se indica sobre…?» o copiar etiquetas rotas del PDF. ' +
+          'Si algo no está en los fragmentos, no lo preguntes. Devuelve exclusivamente JSON válido.',
+      },
+      { role: 'user', content: prompt },
+    ];
+    const budget = questionBudget(input.count);
+    const { text: raw, key: cacheKey } = await askModelCached(
+      'exam',
+      { messages, maxTokens: budget, count: input.count },
+      messages,
       input.signal,
-      undefined,
-      questionBudget(input.count),
+      budget,
     );
 
     const parsed = parseJsonArray(raw);
@@ -317,6 +343,9 @@ export async function generateQuestions(input: {
     }
 
     if (valid.length > 0) {
+      // La respuesta produjo preguntas utilizables: recién ahora se guarda para
+      // no envenenar la caché con un JSON truncado o vacío.
+      writeQuestionCache(cacheKey, raw);
       // Si el modelo no alcanzó el total o dejó fuentes sin tocar, se completa
       // con preguntas literales de esos apartados. Nunca se inventa contenido:
       // se usan frases reales del documento para que la cobertura no quede a
@@ -384,6 +413,8 @@ export async function generateTutorQuestionsWithAI(input: {
   text: string;
   count: number;
   signal?: AbortSignal;
+  /** Reintenta cuando el plan gratuito pide esperar (solo en segundo plano). */
+  retryOnLimit?: boolean;
 }): Promise<string[]> {
   if (!config.ai.configured) return [];
   const source = informativeText(input.text);
@@ -415,22 +446,26 @@ export async function generateTutorQuestionsWithAI(input: {
   ].join('\n');
 
   try {
-    const raw = await askModel(
-      [
-        {
-          role: 'system',
-          content:
-            'Eres Hermes, un profesor universitario de Derecho exigente y claro. Solo puedes usar el texto que recibes. ' +
-            'Formula preguntas que obliguen a comprender, relacionar y aplicar, no a repetir etiquetas. ' +
-            'Nunca preguntes qué es o qué significa un término que el propio texto ya nombra: pregunta por sus requisitos, diferencias, consecuencias y casos límite. ' +
-            'Escribe en español natural, con mayúsculas y tildes correctas, sin rótulos del PDF y sin frases artificiales. ' +
-            'Devuelve exclusivamente JSON válido.',
-        },
-        { role: 'user', content: prompt },
-      ],
+    const messages: ChatMessage[] = [
+      {
+        role: 'system',
+        content:
+          'Eres Hermes, un profesor universitario de Derecho exigente y claro. Solo puedes usar el texto que recibes. ' +
+          'Formula preguntas que obliguen a comprender, relacionar y aplicar, no a repetir etiquetas. ' +
+          'Nunca preguntes qué es o qué significa un término que el propio texto ya nombra: pregunta por sus requisitos, diferencias, consecuencias y casos límite. ' +
+          'Escribe en español natural, con mayúsculas y tildes correctas, sin rótulos del PDF y sin frases artificiales. ' +
+          'Devuelve exclusivamente JSON válido.',
+      },
+      { role: 'user', content: prompt },
+    ];
+    const budget = questionBudget(input.count);
+    const { text: raw, key: cacheKey } = await askModelCached(
+      'tutor',
+      { title, source, count: input.count, maxTokens: budget },
+      messages,
       input.signal,
-      undefined,
-      questionBudget(input.count),
+      budget,
+      { retryOnLimit: input.retryOnLimit },
     );
     const parsed = parseJsonArray(raw);
     const out: string[] = [];
@@ -451,7 +486,9 @@ export async function generateTutorQuestionsWithAI(input: {
       out.push(question);
       if (out.length >= input.count) break;
     }
-    return finalizeQuestions(source, out);
+    const final = finalizeQuestions(source, out);
+    if (final.length > 0) writeQuestionCache(cacheKey, raw);
+    return final;
   } catch (err) {
     console.warn('[hermes] no se pudieron generar preguntas de tutoría con IA:', (err as Error).message);
     return [];
@@ -1475,40 +1512,49 @@ export async function buildLesson(input: {
   if (!config.ai.configured) return safe;
 
   try {
-    const text = await askModel(
-      [
-        {
-          role: 'system',
-          content:
-            'Eres Hermes, un tutor humano de Derecho peruano. Enseñas SOLO con el texto literal del apartado. ' +
-            'Habla únicamente del contenido del apartado: nunca menciones al profesor, al curso, a la universidad, a la evaluación ni a ti mismo como asistente. ' +
-            'No inventes artículos, leyes, definiciones, cifras, requisitos ni ejemplos jurídicos que el texto no respalde. ' +
-            'Prefiere preguntas de razonamiento (por qué, consecuencias, diferencias, relación entre ideas y aplicación) antes que preguntas memorísticas. ' +
-            'Hablas en español latinoamericano natural, como una persona alegre y cercana conversando con calma, no como un asistente automático. ' +
-            'No uses muletillas repetidas ni frases de relleno como «¡Muy bien!», «Excelente», «Por supuesto» o «A continuación». ' +
-            'Devuelve SOLO un objeto JSON válido, sin texto antes ni después:\n' +
-            '{"simple":"...","legal":"...","practice":"...","questions":["...","..."],"keywords":["..."],"memory":"..."}\n' +
-            'Reglas obligatorias:\n' +
-            '- simple: 55 a 85 palabras, en este formato exacto con saltos de línea: "Concepto: …", "Qué significa: …", "Ejemplo: …", "Para qué sirve: …". Explica como un profesor particular: qué significa la idea, por qué existe y un ejemplo cotidiano. Frases cortas y claras; cero tecnicismos innecesarios.\n' +
-            '- legal: 55 a 90 palabras, en este formato exacto: "Definición: …", "Fundamento: …", "Características: …", "Ejemplo jurídico: …" (incluye este último solo si el texto lo respalda). Conecta cada término con la explicación sencilla. Cita artículos SOLO si aparecen literalmente en el texto.\n' +
-            '- practice: 35 a 55 palabras. "Caso práctico: …" con una situación real o hipotética, el problema jurídico y una pregunta para que el estudiante proponga la solución usando solo el texto. Si el documento menciona casaciones o jurisprudencia verificable, incluye su número y el criterio; si no, no inventes ninguno.\n' +
-            '- questions: entre 6 y 8 preguntas analíticas, una sola idea por pregunta. Al menos 3 deben obligar a razonar y no solo a recordar: usa fórmulas como «¿Por qué…?», «¿Qué consecuencia tendría…?», «¿En qué se diferencia… de…?», «¿Cómo se relaciona… con…?», «¿Qué pasaría si…?» o «¿Cómo aplicarías… a este caso?». Las demás pueden pedir definición con palabras propias, características o finalidad. Todas deben responderse solo con el texto, pero exigiendo explicar y relacionar ideas; evita preguntas de sí/no, de una sola palabra, copiar frases y datos administrativos (nombres, ciclos, títulos, páginas, números de apartado). Cubre sin repetir: definición, finalidad, elementos, diferencias o relación, aplicación y consecuencias. IGNORA cualquier pregunta, cuestionario, actividad o enunciado de ejercicio que aparezca en el texto: no lo copies ni preguntes sobre él; extrae solo la información expositiva y formula las preguntas a partir de ella.\n' +
-            '- keywords: entre 4 a 8 palabras o frases clave para memorizar.\n' +
-            '- memory: 35 a 55 palabras con una definición breve, los elementos que no debe olvidar y una frase modelo para un examen oral o escrito.\n' +
-            'Si el texto no contiene información suficiente para alguna parte, escribe una frase honesta que lo diga; no la rellenes con conocimiento externo. Sé breve: la prioridad es que el JSON quepa completo y llegue rápido.',
-        },
-        {
-          role: 'user',
-          content:
-            `Documento: ${input.documentName}\n` +
-            `Apartado: ${title}\n` +
-            `${input.page ? `Página: ${input.page}\n` : ''}` +
-            `Texto literal del apartado:\n"""${quote(source, 4000)}"""`,
-        },
-      ],
+    const messages: ChatMessage[] = [
+      {
+        role: 'system',
+        content:
+          'Eres Hermes, un tutor humano de Derecho peruano. Enseñas SOLO con el texto literal del apartado. ' +
+          'Habla únicamente del contenido del apartado: nunca menciones al profesor, al curso, a la universidad, a la evaluación ni a ti mismo como asistente. ' +
+          'No inventes artículos, leyes, definiciones, cifras, requisitos ni ejemplos jurídicos que el texto no respalde. ' +
+          'Prefiere preguntas de razonamiento (por qué, consecuencias, diferencias, relación entre ideas y aplicación) antes que preguntas memorísticas. ' +
+          'Hablas en español latinoamericano natural, como una persona alegre y cercana conversando con calma, no como un asistente automático. ' +
+          'No uses muletillas repetidas ni frases de relleno como «¡Muy bien!», «Excelente», «Por supuesto» o «A continuación». ' +
+          'Devuelve SOLO un objeto JSON válido, sin texto antes ni después:\n' +
+          '{"simple":"...","legal":"...","practice":"...","questions":["...","..."],"keywords":["..."],"memory":"..."}\n' +
+          'Reglas obligatorias:\n' +
+          '- simple: 55 a 85 palabras, en este formato exacto con saltos de línea: "Concepto: …", "Qué significa: …", "Ejemplo: …", "Para qué sirve: …". Explica como un profesor particular: qué significa la idea, por qué existe y un ejemplo cotidiano. Frases cortas y claras; cero tecnicismos innecesarios.\n' +
+          '- legal: 55 a 90 palabras, en este formato exacto: "Definición: …", "Fundamento: …", "Características: …", "Ejemplo jurídico: …" (incluye este último solo si el texto lo respalda). Conecta cada término con la explicación sencilla. Cita artículos SOLO si aparecen literalmente en el texto.\n' +
+          '- practice: 35 a 55 palabras. "Caso práctico: …" con una situación real o hipotética, el problema jurídico y una pregunta para que el estudiante proponga la solución usando solo el texto. Si el documento menciona casaciones o jurisprudencia verificable, incluye su número y el criterio; si no, no inventes ninguno.\n' +
+          '- questions: entre 6 y 8 preguntas analíticas, una sola idea por pregunta. Al menos 3 deben obligar a razonar y no solo a recordar: usa fórmulas como «¿Por qué…?», «¿Qué consecuencia tendría…?», «¿En qué se diferencia… de…?», «¿Cómo se relaciona… con…?», «¿Qué pasaría si…?» o «¿Cómo aplicarías… a este caso?». Las demás pueden pedir definición con palabras propias, características o finalidad. Todas deben responderse solo con el texto, pero exigiendo explicar y relacionar ideas; evita preguntas de sí/no, de una sola palabra, copiar frases y datos administrativos (nombres, ciclos, títulos, páginas, números de apartado). Cubre sin repetir: definición, finalidad, elementos, diferencias o relación, aplicación y consecuencias. IGNORA cualquier pregunta, cuestionario, actividad o enunciado de ejercicio que aparezca en el texto: no lo copies ni preguntes sobre él; extrae solo la información expositiva y formula las preguntas a partir de ella.\n' +
+          '- keywords: entre 4 a 8 palabras o frases clave para memorizar.\n' +
+          '- memory: 35 a 55 palabras con una definición breve, los elementos que no debe olvidar y una frase modelo para un examen oral o escrito.\n' +
+          'Si el texto no contiene información suficiente para alguna parte, escribe una frase honesta que lo diga; no la rellenes con conocimiento externo. Sé breve: la prioridad es que el JSON quepa completo y llegue rápido.',
+      },
+      {
+        role: 'user',
+        content:
+          `Documento: ${input.documentName}\n` +
+          `Apartado: ${title}\n` +
+          `${input.page ? `Página: ${input.page}\n` : ''}` +
+          `Texto literal del apartado:\n"""${quote(source, 4000)}"""`,
+      },
+    ];
+    const budget = Math.max(config.ai.maxTokens, 1_600);
+    const { text, key: cacheKey } = await askModelCached(
+      'lesson',
+      {
+        documentName: input.documentName,
+        title,
+        source,
+        page: input.page,
+        maxTokens: budget,
+      },
+      messages,
       input.signal,
-      undefined,
-      Math.max(config.ai.maxTokens, 1_600),
+      budget,
     );
 
     const data = parseJsonObject(text) as Record<string, unknown> | null;
@@ -1519,6 +1565,8 @@ export async function buildLesson(input: {
     const keywords = stringList(data?.keywords, 8);
     const memory = typeof data?.memory === 'string' ? data.memory.trim() : '';
     if (!simple || !legal) throw new Error('material incompleto');
+    // Solo se guarda cuando la lección llegó completa y utilizable.
+    writeQuestionCache(cacheKey, text);
     let finalQuestions = finalizeQuestions(
       source,
       questions.length ? questions : safe.questions,

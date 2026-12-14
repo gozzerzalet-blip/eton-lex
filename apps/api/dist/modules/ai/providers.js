@@ -108,12 +108,83 @@ function assertConfigured() {
         throw new ApiError(503, 'AI_MODEL_MISSING', 'Falta AI_MODEL en la configuración del servidor.');
     }
 }
-export async function* streamChat(messages, signal, onUsage, maxTokens) {
+/** Espera cancelable: si la petición se aborta, no se queda dormida. */
+function sleep(ms, signal) {
+    return new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(new Error('aborted'));
+            return;
+        }
+        const cleanup = () => {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', onAbort);
+        };
+        const timer = setTimeout(() => {
+            cleanup();
+            resolve();
+        }, ms);
+        const onAbort = () => {
+            cleanup();
+            reject(new Error('aborted'));
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+    });
+}
+/**
+ * Cuánto pide esperar el proveedor cuando alcanza su límite gratuito. Se lee
+ * del encabezado `Retry-After` y, si no viene, del mensaje de Pollinations
+ * («Retry after 39s»). Sin dato, 46 s: el turno gratuito es de 45 s por IP.
+ */
+async function retryDelayMs(res) {
+    const header = res.headers.get('retry-after');
+    let seconds = header ? Number(header) : Number.NaN;
+    if (!Number.isFinite(seconds)) {
+        let body = '';
+        try {
+            body = await res.clone().text();
+        }
+        catch {
+            /* respuesta sin cuerpo legible */
+        }
+        const match = body.match(/retry\s*after\s*:?\s*(\d+)\s*s?/i) ??
+            body.match(/"retry_after"\s*:\s*(\d+)/i) ??
+            body.match(/"retryAfter"\s*:\s*(\d+)/i);
+        if (match)
+            seconds = Number(match[1]);
+        else if (/free[_\s-]?limit/i.test(body))
+            seconds = 46;
+    }
+    if (!Number.isFinite(seconds) || seconds <= 0)
+        return null;
+    return Math.min(60_000, Math.ceil(seconds * 1000) + 750);
+}
+/**
+ * Envía la petición y, si el proveedor gratuito responde 402/429, espera el
+ * turno indicado y reintenta una sola vez. Nunca se reintenta a ciegas ni se
+ * duplica texto: esto ocurre antes de empezar a transmitir la respuesta.
+ */
+async function fetchWithRateRetry(make, providerName, signal) {
+    const res = await make();
+    if (res.ok || (res.status !== 402 && res.status !== 429))
+        return res;
+    const delay = await retryDelayMs(res);
+    if (delay === null || signal?.aborted)
+        return res;
+    try {
+        console.warn(`[ai] ${providerName} pidió esperar ${Math.ceil(delay / 1000)} s; se reintenta.`);
+        await sleep(delay, signal);
+    }
+    catch {
+        return res;
+    }
+    return make();
+}
+export async function* streamChat(messages, signal, onUsage, maxTokens, options) {
     assertConfigured();
     const main = primary();
     let emitted = false;
     try {
-        for await (const delta of streamChatWith(main, messages, signal, onUsage, maxTokens)) {
+        for await (const delta of streamChatWith(main, messages, signal, onUsage, maxTokens, options)) {
             emitted = true;
             yield delta;
         }
@@ -124,12 +195,12 @@ export async function* streamChat(messages, signal, onUsage, maxTokens) {
         if (emitted || signal?.aborted || !config.ai.fallback.configured)
             throw err;
         console.warn(`[ai] proveedor ${main.provider} falló (${err.message}); se usa el respaldo ${config.ai.fallback.provider}.`);
-        for await (const delta of streamChatWith(fallback(), messages, signal, onUsage, maxTokens))
+        for await (const delta of streamChatWith(fallback(), messages, signal, onUsage, maxTokens, options))
             yield delta;
     }
 }
 /** Transmite usando un destino concreto (lo usa el router por capacidad). */
-export async function* streamChatWith(t, messages, signal, onUsage, maxTokens) {
+export async function* streamChatWith(t, messages, signal, onUsage, maxTokens, options) {
     if (t.provider === 'anthropic') {
         yield* streamAnthropic(t, messages, signal, onUsage, maxTokens);
         return;
@@ -138,7 +209,7 @@ export async function* streamChatWith(t, messages, signal, onUsage, maxTokens) {
         yield* streamGoogle(t, messages, signal, onUsage, maxTokens);
         return;
     }
-    yield* streamOpenAI(t, messages, signal, onUsage, maxTokens);
+    yield* streamOpenAI(t, messages, signal, onUsage, maxTokens, options);
 }
 /** Paso de razonamiento: acumula la salida sin emitirla al usuario todavía. */
 export async function completeChat(t, messages, signal) {
@@ -149,7 +220,7 @@ export async function completeChat(t, messages, signal) {
     }
     return { text, usage };
 }
-async function* streamOpenAI(t, messages, signal, onUsage, maxTokens) {
+async function* streamOpenAI(t, messages, signal, onUsage, maxTokens, options) {
     const body = {
         model: t.model,
         stream: true,
@@ -164,7 +235,7 @@ async function* streamOpenAI(t, messages, signal, onUsage, maxTokens) {
                     : { type: 'image_url', image_url: { url: `data:${p.mime};base64,${p.dataBase64}` } }),
         })),
     };
-    const res = await fetch(chatEndpoint(t), {
+    const send = () => fetch(chatEndpoint(t), {
         method: 'POST',
         headers: {
             'content-type': 'application/json',
@@ -174,6 +245,9 @@ async function* streamOpenAI(t, messages, signal, onUsage, maxTokens) {
         body: JSON.stringify(body),
         signal: withTimeout(signal, t.provider),
     });
+    const res = options?.retryOnLimit
+        ? await fetchWithRateRetry(send, t.provider, signal)
+        : await send();
     if (!res.ok)
         await readError(res, t.provider);
     for await (const data of sseLines(res)) {

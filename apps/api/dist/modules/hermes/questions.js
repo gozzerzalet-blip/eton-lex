@@ -18,6 +18,7 @@ import { researchWeb } from '../ai/web.js';
 import { OFFICIAL_DOMAINS } from '../ai/intent.js';
 import { buildVocabulary, repairText, stripHeadingLabel } from '../../lib/text.js';
 import { isQuestionAcceptable, normalizeQuestionText, withSpanishArticle, withSpanishArticleOf, } from './question-quality.js';
+import { questionCacheKey, readQuestionCache, writeQuestionCache } from './question-cache.js';
 import { buildExtractiveQuestions, contentTerms, fold, gradeWithDocument, normalizeModelQuestion, parseJsonArray, parseJsonObject, queryTerms, quote, splitSentences, } from './grounding.js';
 const ALL_KINDS = ['multiple', 'truefalse', 'cloze', 'open', 'definition', 'reasoning', 'match'];
 export const NO_INFO_ANSWER = 'No encuentro esa información en los documentos que me proporcionaste. ¿Quieres que revisemos juntos otra sección?';
@@ -64,15 +65,29 @@ export function withoutRepeats(questions, avoid) {
         return questions;
     return questions.filter((question) => !avoid.some((used) => similarQuestion(question.prompt, used)));
 }
-async function askModel(messages, signal, onDelta, maxTokens) {
+async function askModel(messages, signal, onDelta, maxTokens, options) {
     const timeout = AbortSignal.timeout(90_000);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
     let text = '';
-    for await (const delta of streamChat(messages, combined, undefined, maxTokens)) {
+    for await (const delta of streamChat(messages, combined, undefined, maxTokens, options)) {
         text += delta;
         onDelta?.(delta);
     }
     return text;
+}
+/**
+ * Igual que `askModel`, pero reutiliza la respuesta ya guardada para el mismo
+ * contenido. Es lo que permite que la IA siga siendo la fuente principal con un
+ * plan gratuito: un apartado se genera una vez y luego se sirve desde SQLite.
+ * El llamador decide cuándo guardar: solo se cachea lo que luego resultó útil.
+ */
+async function askModelCached(kind, payload, messages, signal, maxTokens, options) {
+    const key = questionCacheKey(kind, payload);
+    const cached = readQuestionCache(key);
+    if (cached !== null)
+        return { text: cached, key, cached: true };
+    const text = await askModel(messages, signal, undefined, maxTokens, options);
+    return { text, key, cached: false };
 }
 /**
  * Presupuesto de salida para las preguntas. Antes todo compartía el límite
@@ -225,7 +240,7 @@ export async function generateQuestions(input) {
         'Para preguntas abiertas usa "options":[] y "correctIndex":null.',
     ].join('\n');
     try {
-        const raw = await askModel([
+        const messages = [
             {
                 role: 'system',
                 content: 'Eres Hermes, un profesor universitario de Derecho exigente, claro y justo. Solo puedes usar los fragmentos que recibes. ' +
@@ -236,7 +251,9 @@ export async function generateQuestions(input) {
                     'Si algo no está en los fragmentos, no lo preguntes. Devuelve exclusivamente JSON válido.',
             },
             { role: 'user', content: prompt },
-        ], input.signal, undefined, questionBudget(input.count));
+        ];
+        const budget = questionBudget(input.count);
+        const { text: raw, key: cacheKey } = await askModelCached('exam', { messages, maxTokens: budget, count: input.count }, messages, input.signal, budget);
         const parsed = parseJsonArray(raw);
         const valid = [];
         const used = new Set();
@@ -267,6 +284,9 @@ export async function generateQuestions(input) {
                 break;
         }
         if (valid.length > 0) {
+            // La respuesta produjo preguntas utilizables: recién ahora se guarda para
+            // no envenenar la caché con un JSON truncado o vacío.
+            writeQuestionCache(cacheKey, raw);
             // Si el modelo no alcanzó el total o dejó fuentes sin tocar, se completa
             // con preguntas literales de esos apartados. Nunca se inventa contenido:
             // se usan frases reales del documento para que la cobertura no quede a
@@ -360,7 +380,7 @@ export async function generateTutorQuestionsWithAI(input) {
         '["¿...?", "¿...?"]',
     ].join('\n');
     try {
-        const raw = await askModel([
+        const messages = [
             {
                 role: 'system',
                 content: 'Eres Hermes, un profesor universitario de Derecho exigente y claro. Solo puedes usar el texto que recibes. ' +
@@ -370,7 +390,9 @@ export async function generateTutorQuestionsWithAI(input) {
                     'Devuelve exclusivamente JSON válido.',
             },
             { role: 'user', content: prompt },
-        ], input.signal, undefined, questionBudget(input.count));
+        ];
+        const budget = questionBudget(input.count);
+        const { text: raw, key: cacheKey } = await askModelCached('tutor', { title, source, count: input.count, maxTokens: budget }, messages, input.signal, budget, { retryOnLimit: input.retryOnLimit });
         const parsed = parseJsonArray(raw);
         const out = [];
         const seen = new Set();
@@ -393,7 +415,10 @@ export async function generateTutorQuestionsWithAI(input) {
             if (out.length >= input.count)
                 break;
         }
-        return finalizeQuestions(source, out);
+        const final = finalizeQuestions(source, out);
+        if (final.length > 0)
+            writeQuestionCache(cacheKey, raw);
+        return final;
     }
     catch (err) {
         console.warn('[hermes] no se pudieron generar preguntas de tutoría con IA:', err.message);
@@ -1253,7 +1278,7 @@ export async function buildLesson(input) {
     if (!config.ai.configured)
         return safe;
     try {
-        const text = await askModel([
+        const messages = [
             {
                 role: 'system',
                 content: 'Eres Hermes, un tutor humano de Derecho peruano. Enseñas SOLO con el texto literal del apartado. ' +
@@ -1280,7 +1305,15 @@ export async function buildLesson(input) {
                     `${input.page ? `Página: ${input.page}\n` : ''}` +
                     `Texto literal del apartado:\n"""${quote(source, 4000)}"""`,
             },
-        ], input.signal, undefined, Math.max(config.ai.maxTokens, 1_600));
+        ];
+        const budget = Math.max(config.ai.maxTokens, 1_600);
+        const { text, key: cacheKey } = await askModelCached('lesson', {
+            documentName: input.documentName,
+            title,
+            source,
+            page: input.page,
+            maxTokens: budget,
+        }, messages, input.signal, budget);
         const data = parseJsonObject(text);
         const simple = typeof data?.simple === 'string' ? data.simple.trim() : '';
         const legal = typeof data?.legal === 'string' ? data.legal.trim() : '';
@@ -1290,6 +1323,8 @@ export async function buildLesson(input) {
         const memory = typeof data?.memory === 'string' ? data.memory.trim() : '';
         if (!simple || !legal)
             throw new Error('material incompleto');
+        // Solo se guarda cuando la lección llegó completa y utilizable.
+        writeQuestionCache(cacheKey, text);
         let finalQuestions = finalizeQuestions(source, questions.length ? questions : safe.questions);
         if (finalQuestions.length === 0) {
             // Nunca se deja la etapa sin preguntas: se usan las genéricas del
