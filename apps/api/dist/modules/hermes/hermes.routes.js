@@ -16,6 +16,7 @@ import { safeFileName } from '../../lib/filenames.js';
 import { buildVocabulary, repairText } from '../../lib/text.js';
 import { chunkToCitation, fold, queryTerms, quote, } from './grounding.js';
 import { answerGeneral, answerWithSources, generateQuestions, gradeOpenAnswer, NO_INFO_ANSWER } from './questions.js';
+import { aiUnavailableMessage } from '../ai/diagnosis.js';
 import { coverageStatus, isOffTopicQuestion, takeNextCoverageQuestion } from './coverage.js';
 import { coursesRouter } from './courses.routes.js';
 import { tutorRouter } from './tutor.routes.js';
@@ -554,8 +555,7 @@ hermesRouter.post('/exams', asyncHandler(async (req, res) => {
     const aiAuthored = generated?.generatedBy === 'ai' ? generated.questions : [];
     const questions = config.ai.configured ? [...fromBank, ...aiAuthored] : [...fromBank, ...(generated?.questions ?? [])];
     if (config.ai.configured && fromBank.length === 0 && aiAuthored.length === 0) {
-        throw new ApiError(502, 'AI_UNAVAILABLE', generated?.note ??
-            'La IA no respondió, así que Hermes no creó el cuestionario con preguntas de plantilla. Revisa la clave y el saldo del proveedor en Suga e inténtalo de nuevo.');
+        throw new ApiError(502, 'AI_UNAVAILABLE', aiUnavailableMessage());
     }
     if (questions.length === 0) {
         throw badRequest('No hay suficiente texto verificable para crear preguntas con este documento. Prueba otra sección o sube un archivo con más contenido legible.');

@@ -15,6 +15,8 @@
  */
 import { db, uuid } from '../../db/index.js';
 import { config } from '../../config.js';
+import { aiHealth } from '../ai/health.js';
+import { aiUnavailableMessage } from '../ai/diagnosis.js';
 import {
   bestQuote,
   contentTerms,
@@ -872,13 +874,16 @@ async function questionsForStep(
   const stored = finalizeQuestions(source, parseList(section.check_questions_json));
   const canReplace = section.stage !== 'check' || section.check_index === 0;
   if (!canReplace || (stored.length >= 3 && !looksDeterministic(stored))) {
-    return ensureSectionQuestions(userId, documentId, section, stored.length > 0 ? stored : undefined);
+    return {
+      ...ensureSectionQuestions(userId, documentId, section, stored.length > 0 ? stored : undefined),
+      aiNote: null,
+    };
   }
   // El banco del documento se consulta antes de llamar de nuevo a la IA.
   const bank = bankPromptsForSection(userId, documentId, documentBankHash(userId, documentId), section.position);
   if (bank.length >= 3 && !looksDeterministic(bank)) {
     const fromBank = finalizeQuestions(source, bank);
-    if (fromBank.length >= 3) return storeQuestions(userId, section, fromBank);
+    if (fromBank.length >= 3) return { ...storeQuestions(userId, section, fromBank), aiNote: null };
   }
   const ai = await generateTutorQuestionsWithAI({
     title: section.title,
@@ -886,8 +891,15 @@ async function questionsForStep(
     count: 8,
     signal: AbortSignal.timeout(25_000),
   });
-  if (ai.length >= 3) return storeQuestions(userId, section, ai);
-  return ensureSectionQuestions(userId, documentId, section, stored.length > 0 ? stored : undefined);
+  if (ai.length >= 3) return { ...storeQuestions(userId, section, ai), aiNote: null };
+  // Si hay un proveedor configurado y no redactó nada, el lote local no es una
+  // respuesta de la IA: se avisa con la causa real en lugar de mostrarlo como si
+  // lo hubiera escrito el modelo.
+  const aiNote = config.ai.configured && aiHealth().lastError ? aiUnavailableMessage() : null;
+  return {
+    ...ensureSectionQuestions(userId, documentId, section, stored.length > 0 ? stored : undefined),
+    aiNote,
+  };
 }
 
 /**
@@ -1019,7 +1031,7 @@ export async function explainFor(
     const source = sourceTextOf(userId, section.id);
     const storedPractice = cleanTutorText(section.practice_explanation ?? '');
     const practice = storedPractice || fallbackPracticeText(section, source);
-    const { questions, index, question } = await questionsForStep(userId, documentId, section, source);
+    const { questions, index, question, aiNote } = await questionsForStep(userId, documentId, section, source);
     db.prepare(
       `UPDATE hermes_tutor_sections
           SET stage = 'practice', status = 'evaluating', practice_explanation = ?, last_explanation = ?,
@@ -1040,12 +1052,13 @@ export async function explainFor(
       section: { id: section.id, title: section.title, page: section.page, position: section.position },
       practice,
       fallback: !storedPractice,
+      aiNote,
       state: stateFor(),
     };
   }
 
   if (step === 'check') {
-    const { questions, index, question } = await questionsForStep(
+    const { questions, index, question, aiNote } = await questionsForStep(
       userId,
       documentId,
       section,
@@ -1070,6 +1083,7 @@ export async function explainFor(
       checkIndex: index,
       checkTotal: questions.length,
       fallback: false,
+      aiNote,
       state: stateFor(),
     };
   }
@@ -1259,7 +1273,11 @@ export async function regenerateQuestionsFor(userId: string, documentId: string,
   return {
     done: false as const,
     questions,
-    fallback: false,
+    fallback: ai.length < 3,
+    aiNote:
+      ai.length < 3 && config.ai.configured && aiHealth().lastError
+        ? aiUnavailableMessage()
+        : null,
     state: tutorState(userId, documentId, section?.id),
   };
 }

@@ -27,6 +27,7 @@ import {
   type HermesQuestionKind,
 } from './grounding.js';
 import { answerGeneral, answerWithSources, generateQuestions, gradeOpenAnswer, NO_INFO_ANSWER } from './questions.js';
+import { aiUnavailableMessage } from '../ai/diagnosis.js';
 import { coverageStatus, isOffTopicQuestion, takeNextCoverageQuestion } from './coverage.js';
 import { coursesRouter } from './courses.routes.js';
 import { tutorRouter } from './tutor.routes.js';
@@ -623,8 +624,7 @@ hermesRouter.post('/exams', asyncHandler(async (req, res) => {
     throw new ApiError(
       502,
       'AI_UNAVAILABLE',
-      generated?.note ??
-        'La IA no respondió, así que Hermes no creó el cuestionario con preguntas de plantilla. Revisa la clave y el saldo del proveedor en Suga e inténtalo de nuevo.',
+      aiUnavailableMessage(),
     );
   }
   if (questions.length === 0) {

@@ -14,6 +14,7 @@
 import { config } from '../../config.js';
 import crypto from 'node:crypto';
 import { streamChat, type ChatMessage } from '../ai/providers.js';
+import { aiUnavailableMessage } from '../ai/diagnosis.js';
 import { researchWeb, type WebSource } from '../ai/web.js';
 import { OFFICIAL_DOMAINS } from '../ai/intent.js';
 import {
@@ -221,8 +222,9 @@ function informativeChunks(chunks: HermesChunk[]): HermesChunk[] {
 
 /**
  * Mensaje legible cuando la IA no pudo redactar el cuestionario. Se muestra al
- * estudiante (por ejemplo, en el aviso del examen) para que sepa que las
- * preguntas que ve son un respaldo y no las escribió el modelo.
+ * estudiante para que sepa exactamente por qué no hay preguntas: saldo agotado,
+ * clave rechazada o modelo inexistente. Nunca se disfraza con preguntas de
+ * plantilla.
  */
 function aiFailureNote(err?: unknown): string {
   const raw = err instanceof Error ? err.message : '';
@@ -232,10 +234,9 @@ function aiFailureNote(err?: unknown): string {
     .replace(/gsk_[A-Za-z0-9_\-]{6,}/g, 'gsk_***')
     .slice(0, 180)
     .trim();
-  if (!reason) {
-    return 'La IA no devolvió preguntas verificables. Se muestran preguntas de respaldo creadas con el documento.';
-  }
-  return `La IA no respondió (${reason}). Se muestran preguntas de respaldo creadas con el documento; vuelve a intentarlo cuando el servicio esté disponible.`;
+  const diagnosis = aiUnavailableMessage();
+  if (!reason) return `La IA no devolvió preguntas verificables. ${diagnosis}`;
+  return `${diagnosis} (${reason})`;
 }
 
 export async function generateQuestions(input: {

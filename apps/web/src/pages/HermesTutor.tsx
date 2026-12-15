@@ -187,6 +187,9 @@ export default function HermesTutor() {
       if (result.fallback) {
         setNotice('Contenido preparado con el texto del documento.');
       }
+      // Si la IA no pudo redactar las preguntas, se dice por qué (saldo, clave,
+      // modelo) en lugar de presentar el lote local como si lo hubiera escrito.
+      if (result.aiNote) setNotice(result.aiNote);
       if (result.stage === 'legal' || result.stage === 'check' || result.stage === 'memory') {
         setShowLegal(true);
       }
@@ -235,6 +238,7 @@ export default function HermesTutor() {
       } else {
         toast.success('Preguntas renovadas con enfoque de razonamiento.');
       }
+      if (result.aiNote) setNotice(result.aiNote);
       window.setTimeout(() => answerRef.current?.focus(), 120);
     },
     onError: (error) => {

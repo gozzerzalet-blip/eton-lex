@@ -850,6 +850,8 @@ export type HermesTutorExplain =
       memory?: string;
       keywords?: string[];
       fallback?: boolean;
+      /** Causa real cuando el lote es local porque la IA no respondió. */
+      aiNote?: string | null;
       state: HermesTutorState;
     }
   | { done: true; state: HermesTutorState };
@@ -959,7 +961,7 @@ export const hermesTutor = {
       body: JSON.stringify(body),
     }),
   regenerateQuestions: (documentId: string, sectionId?: string) =>
-    api<{ done: boolean; questions?: string[]; fallback?: boolean; state: HermesTutorState }>(
+    api<{ done: boolean; questions?: string[]; fallback?: boolean; aiNote?: string | null; state: HermesTutorState }>(
       `/hermes/tutor/${documentId}/questions`,
       {
         method: 'POST',
