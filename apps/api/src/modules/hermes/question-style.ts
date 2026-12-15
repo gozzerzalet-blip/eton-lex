@@ -53,7 +53,7 @@ export function subtopicLines(chunks: HermesChunk[]): string[] {
 export const ANALYSIS_METHOD = [
   'MÉTODO DEL BANCO DE PREGUNTAS DE ANÁLISIS:',
   '1. Recorre los subtemas en el orden del documento. Ningún subtema se queda sin pregunta mientras otro tenga dos.',
-  '2. Cada pregunta evalúa UNA sola idea y se responde razonando con el texto; nunca con una palabra, un «sí» o un «no».',
+  '2. Salvo las de verdadero/falso, cada pregunta se responde razonando con el texto; ninguna se contesta con una palabra suelta.',
   '3. Dentro de cada subtema alterna estos ejes, usando solo los que el texto permita:',
   '   a) caso: un hecho concreto que el material describe, y qué figura o conducta típica se configura y por qué;',
   '   b) elementos: qué debe probarse para afirmar la tipicidad objetiva o subjetiva;',
