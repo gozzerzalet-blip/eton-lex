@@ -134,6 +134,15 @@ tutorRouter.post(
       });
       return;
     }
+    if (result.status === 'ai_unavailable') {
+      res.status(502).json({
+        error: 'AI_UNAVAILABLE',
+        message:
+          result.note ??
+          'La IA no respondió, así que Hermes no creó el examen final con preguntas de plantilla. Revisa la clave y el saldo del proveedor en Suga.',
+      });
+      return;
+    }
     if (result.status === 'locked') {
       res.json({ locked: true, remaining: result.remaining });
       return;

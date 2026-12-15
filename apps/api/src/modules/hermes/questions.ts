@@ -134,7 +134,10 @@ async function askModelCached(
  * lote cabe completo, sin subir el límite del chat normal.
  */
 function questionBudget(count: number): number {
-  return Math.max(config.ai.maxTokens, Math.min(4_000, 500 + count * 190));
+  // Cada pregunta con su respuesta esperada y explicación ronda las 250 fichas
+  // en español. Con el cálculo anterior (190) los lotes de 8 o más preguntas se
+  // truncaban a mitad del JSON y el modelo parecía «no responder».
+  return Math.max(config.ai.maxTokens, Math.min(6_000, 600 + count * 260));
 }
 
 function sourceBlock(chunks: HermesChunk[], documentName: string): string {
@@ -205,6 +208,25 @@ function informativeChunks(chunks: HermesChunk[]): HermesChunk[] {
   return chunks
     .map((chunk) => ({ ...chunk, text: informativeText(chunk.text) }))
     .filter((chunk) => chunk.text.length >= 60);
+}
+
+/**
+ * Mensaje legible cuando la IA no pudo redactar el cuestionario. Se muestra al
+ * estudiante (por ejemplo, en el aviso del examen) para que sepa que las
+ * preguntas que ve son un respaldo y no las escribió el modelo.
+ */
+function aiFailureNote(err?: unknown): string {
+  const raw = err instanceof Error ? err.message : '';
+  const reason = raw
+    .replace(/\s+/g, ' ')
+    .replace(/sk-[A-Za-z0-9_\-]{6,}/g, 'sk-***')
+    .replace(/gsk_[A-Za-z0-9_\-]{6,}/g, 'gsk_***')
+    .slice(0, 180)
+    .trim();
+  if (!reason) {
+    return 'La IA no devolvió preguntas verificables. Se muestran preguntas de respaldo creadas con el documento.';
+  }
+  return `La IA no respondió (${reason}). Se muestran preguntas de respaldo creadas con el documento; vuelve a intentarlo cuando el servicio esté disponible.`;
 }
 
 export async function generateQuestions(input: {
@@ -322,7 +344,6 @@ export async function generateQuestions(input: {
     const parsed = parseJsonArray(raw);
     const valid: HermesQuestion[] = [];
     const used = new Set<string>();
-    const usedSources = new Set<number>();
     for (const item of parsed) {
       const index = Number(item?.source) - 1;
       const chunk = selected[index];
@@ -342,52 +363,24 @@ export async function generateQuestions(input: {
       if (valid.some((existing) => similarQuestion(existing.prompt, question.prompt))) continue;
       if (input.avoid?.some((existing) => similarQuestion(question.prompt, existing))) continue;
       used.add(key);
-      usedSources.add(index);
       valid.push(question);
       if (valid.length >= input.count) break;
     }
 
     if (valid.length > 0) {
       // La respuesta produjo preguntas utilizables: recién ahora se guarda para
-      // no envenenar la caché con un JSON truncado o vacío.
+      // no envenenar la caché con un JSON truncado o vacío. No se completa con
+      // preguntas de plantilla: un cuestionario debe estar redactado por la IA
+      // de principio a fin. Si el modelo se quedó corto, se devuelven solo las
+      // preguntas verificables.
       writeQuestionCache(cacheKey, raw);
-      // Si el modelo no alcanzó el total o dejó fuentes sin tocar, se completa
-      // con preguntas literales de esos apartados. Nunca se inventa contenido:
-      // se usan frases reales del documento para que la cobertura no quede a
-      // medias cuando el proveedor responde menos de lo pedido.
-      let questions = valid.slice(0, input.count);
-      const unused = selected.filter((_, index) => !usedSources.has(index));
-      if (questions.length < input.count) {
-        const needed = input.count - questions.length;
-        const extra = buildExtractiveQuestions({
-          chunks: unused.length > 0 ? unused : selected,
-          documentId: input.documentId,
-          documentName: input.documentName,
-          count: needed,
-          difficulty: input.difficulty,
-          requestedKinds: kinds,
-        });
-        const prompts = new Set(questions.map((question) => question.prompt.toLowerCase()));
-        for (const question of extra) {
-          if (questions.length >= input.count) break;
-          if (prompts.has(question.prompt.toLowerCase())) continue;
-          if (questions.some((existing) => similarQuestion(existing.prompt, question.prompt))) continue;
-          prompts.add(question.prompt.toLowerCase());
-          questions.push(question);
-        }
-      }
-
-      const filled = questions.length > valid.length;
-      const uncovered = selected.length - usedSources.size;
       return {
-        questions,
+        questions: valid.slice(0, input.count),
         generatedBy: 'ai',
         note:
-          questions.length < input.count
-            ? `La IA generó ${valid.length} preguntas verificables; no se añadieron preguntas inventadas hasta completar ${input.count}.`
-            : filled
-              ? `La IA generó ${valid.length} preguntas y se completó la cobertura con ${questions.length - valid.length} preguntas de refuerzo${uncovered > 0 ? ` de ${uncovered} apartado(s) que faltaban` : ''}.`
-              : null,
+          valid.length < input.count
+            ? `La IA redactó ${valid.length} preguntas verificables de las ${input.count} pedidas. No se añadieron preguntas de plantilla.`
+            : null,
       };
     }
 
@@ -395,14 +388,14 @@ export async function generateQuestions(input: {
     return {
       questions: extracted,
       generatedBy: 'fallback',
-      note: 'Preguntas creadas con el contenido del documento.',
+      note: aiFailureNote(),
     };
   } catch (err) {
     console.warn('[hermes] generación con IA no disponible:', (err as Error).message);
     return {
       questions: fallback(),
       generatedBy: 'fallback',
-      note: 'Preguntas creadas con el contenido del documento.',
+      note: aiFailureNote(err),
     };
   }
 }

@@ -13,8 +13,9 @@ import { db, uuid } from '../../db/index.js';
 import { areSimilarQuestions, isQuestionAcceptable } from './question-quality.js';
 import { generateQuestions } from './questions.js';
 // Subir esta versión invalida los bancos anteriores para que se regeneren con
-// las reglas nuevas de redacción y deduplicación.
-const BANK_VERSION = 1;
+// las reglas nuevas de redacción y deduplicación. La versión 2 descarta los
+// bancos que se llenaron con preguntas de plantilla mezcladas con las de la IA.
+const BANK_VERSION = 2;
 const MAX_SECTIONS = 60;
 export function bankHash(sections) {
     return crypto
@@ -190,9 +191,16 @@ export function warmDocumentBank(userId, documentId, documentName, sections) {
     warmups.add(key);
     const hash = bankHash(sections);
     forgetOldBank(userId, documentId, hash);
+    // Una sola consulta para saber qué subtemas ya tienen preguntas; antes se
+    // hacía una consulta por sección en cada apertura de la tutoría.
+    const filled = new Set(db
+        .prepare(`SELECT DISTINCT section_position FROM hermes_question_bank
+          WHERE user_id = ? AND document_id = ? AND content_hash = ?`)
+        .all(userId, documentId, hash)
+        .map((row) => Number(row.section_position)));
     const pending = sections
         .filter((section) => section.sourceText.trim().length >= 80)
-        .filter((section) => bankPromptsForSection(userId, documentId, hash, section.position).length === 0)
+        .filter((section) => !filled.has(section.position))
         .slice(0, MAX_SECTIONS);
     warmQueue = warmQueue
         .then(async () => {

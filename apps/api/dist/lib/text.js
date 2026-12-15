@@ -165,16 +165,16 @@ function segmentGlued(token, vocab) {
         index = start;
     }
     parts.reverse();
-    let knownChars = 0;
-    for (const part of parts) {
-        const length = part.end - part.start;
-        if (!part.known && length < 3)
-            return null;
-        if (part.known)
-            knownChars += length;
-    }
-    if (knownChars / n < 0.6)
+    // Solo se separa cuando todas las piezas son palabras reales del documento y
+    // hay al menos tres. Antes bastaba con que el 60 % de las letras perteneciera
+    // a palabras conocidas, y eso partía palabras legítimas:
+    // «fundamentales» → «fundamental es», «fundamental» → «fund a mental».
+    if (parts.length < 3)
         return null;
+    for (const part of parts) {
+        if (!part.known)
+            return null;
+    }
     // Se conservan los caracteres originales (con tildes y mayúsculas).
     return parts.map((part) => token.slice(part.start, part.end)).join(' ');
 }

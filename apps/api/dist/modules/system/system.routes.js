@@ -3,6 +3,7 @@ import { config } from '../../config.js';
 import { db } from '../../db/index.js';
 import { requireAuth } from '../../lib/auth.js';
 import { providerInfo } from '../ai/providers.js';
+import { aiHealth } from '../ai/health.js';
 export const systemRouter = Router();
 systemRouter.get('/health', (_req, res) => {
     let dbOk = false;
@@ -28,7 +29,11 @@ systemRouter.get('/capabilities', (_req, res) => {
             canonicalUrl: config.publicWebUrl,
             legacyRedirects: config.legacyPublicUrls.length,
         },
-        ai: { ...providerInfo(), note: providerInfo().configured ? null : 'Configura AI_PROVIDER / AI_API_KEY / AI_MODEL para activar ETON AI.' },
+        ai: {
+            ...providerInfo(),
+            ...aiHealth(),
+            note: providerInfo().configured ? null : 'Configura AI_PROVIDER / AI_API_KEY / AI_MODEL para activar ETON AI.',
+        },
         news: {
             configured: config.news.feeds.length > 0 || Boolean(config.news.newsApiKey),
             feeds: config.news.feeds.length,

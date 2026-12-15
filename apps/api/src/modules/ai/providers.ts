@@ -1,5 +1,6 @@
 import { config } from '../../config.js';
 import { ApiError } from '../../lib/http.js';
+import { recordAiFailure, recordAiSuccess } from './health.js';
 
 export type Part =
   | { type: 'text'; text: string }
@@ -130,11 +131,14 @@ async function readError(res: Response, provider: string): Promise<never> {
     /* ignore */
   }
   if (res.status === 401 || res.status === 403) {
+    recordAiFailure({ provider, status: res.status, code: 'AI_AUTH', message: detail || 'clave rechazada' });
     throw new ApiError(502, 'AI_AUTH', `El proveedor de IA rechazó la clave configurada (${provider}).`);
   }
   if (res.status === 429) {
+    recordAiFailure({ provider, status: res.status, code: 'AI_RATE_LIMIT', message: detail || 'límite de uso' });
     throw new ApiError(429, 'AI_RATE_LIMIT', 'El proveedor de IA alcanzó su límite de uso. Intenta en unos minutos.');
   }
+  recordAiFailure({ provider, status: res.status, code: 'AI_PROVIDER', message: detail || 'sin detalle' });
   throw new ApiError(502, 'AI_PROVIDER', `Error del proveedor de IA (${provider} ${res.status}): ${detail || 'sin detalle'}`);
 }
 
@@ -238,7 +242,18 @@ export async function* streamChat(
       emitted = true;
       yield delta;
     }
+    recordAiSuccess(main.provider);
   } catch (err) {
+    // Los errores HTTP ya quedaron registrados con su estado real. Aquí solo se
+    // anotan los fallos de red, que antes eran invisibles para el operador.
+    if (!(err instanceof ApiError) && !signal?.aborted) {
+      recordAiFailure({
+        provider: main.provider,
+        status: null,
+        code: 'AI_NETWORK',
+        message: (err as Error).message,
+      });
+    }
     // Solo se cambia de proveedor si todavía no se mostró texto: así nunca se
     // mezclan dos respuestas ni se duplica lo ya enviado al usuario.
     if (emitted || signal?.aborted || !config.ai.fallback.configured) throw err;
@@ -246,6 +261,7 @@ export async function* streamChat(
       `[ai] proveedor ${main.provider} falló (${(err as Error).message}); se usa el respaldo ${config.ai.fallback.provider}.`,
     );
     for await (const delta of streamChatWith(fallback(), messages, signal, onUsage, maxTokens, options)) yield delta;
+    recordAiSuccess(config.ai.fallback.provider);
   }
 }
 

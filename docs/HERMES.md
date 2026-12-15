@@ -85,12 +85,17 @@ otro plan/host y separar usuarios y datos.
   y descartan las que repiten una idea ya trabajada. Así dos intentos seguidos
   no muestran las mismas preguntas y el mismo documento no se vuelve a generar
   tras un reinicio. Si el banco aún no tiene material suficiente, se completa con
-  la IA y lo nuevo también queda guardado.
+  la IA y lo nuevo también queda guardado. Las preguntas de plantilla nunca
+  entran al banco: si la IA no responde, el cuestionario lo informa en lugar de
+  mezclar preguntas locales con las del modelo.
 - **Sin límites de salida truncados**: las preguntas usan un presupuesto de
-  tokens proporcional a la cantidad pedida (`500 + 190 × preguntas`), separado
-  del límite del chat normal. Si el modelo devuelve menos, se completa con
-  preguntas analíticas construidas a partir de frases reales del documento;
-  nunca se inventa contenido.
+  tokens proporcional a la cantidad pedida (`600 + 260 × preguntas`), separado
+  del límite del chat normal. Si el modelo devuelve menos preguntas de las
+  pedidas, se muestran solo las verificables; no se rellena con plantillas.
+- **Diagnóstico del proveedor**: `GET /api/system/capabilities` incluye
+  `ai.lastSuccessAt`, `ai.lastSuccessProvider` y `ai.lastError` (proveedor,
+  estado HTTP, código y mensaje con claves ocultas). Permite comprobar desde
+  fuera si OpenAI rechazó la clave o si se está usando el respaldo.
 - **Respuesta más rápida**: al abrir la tutoría se prepara el material del
   apartado actual en segundo plano. «Más simple» y «otro ejemplo» se guardan en
   caché para que el segundo toque sea instantáneo. El chat muestra la burbuja de

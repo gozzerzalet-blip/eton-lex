@@ -32,6 +32,22 @@ test('repara palabras pegadas y elimina los huecos de completar', () => {
   assert.doesNotMatch(fixed, /Silavíctima/);
 });
 
+test('no parte palabras legítimas al reconstruir texto pegado', () => {
+  // El vocabulario del documento contiene «fundamental», «es», «a» y «mental».
+  // Antes, la reconstrucción de tiras largas elegía «fundamental es» o
+  // «fund a mental» y el estudiante veía preguntas con palabras partidas.
+  const vocabulary = buildVocabulary(
+    'El derecho fundamental es importante. El principio fundamental tambien. ' +
+      'La garantia constitucional protege el nucleo fundamental de la libertad sexual.',
+  );
+  const fixed = repairText(
+    'Los derechos fundamentales son importantes y el principio fundamental tambien.',
+    vocabulary,
+  );
+  assert.match(fixed, /derechos fundamentales/);
+  assert.doesNotMatch(fixed, /fundamental es|fund a mental/);
+});
+
 test('las preguntas de respaldo son analíticas y no hablan del cuestionario', () => {
   const text =
     'La libertad sexual es el derecho personalísimo que reconoce a toda persona la facultad de decidir libremente sobre su propia sexualidad. ' +

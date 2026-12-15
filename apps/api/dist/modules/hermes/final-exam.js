@@ -11,6 +11,7 @@
  * `tutor-final`, así que sobrevive a recargas y no necesita tablas nuevas.
  */
 import { db, uuid } from '../../db/index.js';
+import { config } from '../../config.js';
 import { generateQuestions, gradeOpenAnswer, withoutRepeats } from './questions.js';
 import { ensureSections } from './tutor.js';
 import { bankHash, bankQuestionsForExam, documentBankSections, saveBankQuestions } from './bank.js';
@@ -196,12 +197,19 @@ export async function createFinalExam(userId, documentId) {
         if (generated.generatedBy === 'ai') {
             for (const question of generatedQuestions) {
                 const owner = bankSections.find((section) => section.title === question.section) ??
-                    bankSections.find((section) => section.position === question.chunkIndex) ??
+                    bankSections.find((section) => section.chunkIndex === question.chunkIndex) ??
                     bankSections[0];
                 if (owner)
                     saveBankQuestions(userId, documentId, hash, owner, [question]);
             }
         }
+    }
+    // Con IA configurada, el examen final no se rellena con el generador local:
+    // o lo escribió el modelo (o el banco) o se informa que no está disponible.
+    if (config.ai.configured && generatedBy !== 'ai') {
+        generatedQuestions = [];
+        if (fromBank.length === 0)
+            return { status: 'ai_unavailable', note };
     }
     const combined = [...fromBank, ...generatedQuestions];
     const questions = withoutRepeats(combined, avoid).slice(0, count);

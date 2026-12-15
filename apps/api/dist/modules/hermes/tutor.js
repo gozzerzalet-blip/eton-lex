@@ -69,8 +69,13 @@ export function ensureSections(userId, documentId) {
     const existing = db
         .prepare('SELECT COUNT(*) AS c FROM hermes_tutor_sections WHERE document_id = ? AND user_id = ?')
         .get(documentId, userId);
-    if (existing.c > 0)
+    if (existing.c > 0) {
+        // El banco pudo invalidarse al cambiar las reglas de redacción. Al abrir la
+        // tutoría se regenera en segundo plano lo que falte, también para los
+        // documentos que ya tenían secciones de versiones anteriores.
+        warmDocumentBank(userId, documentId, doc.name, documentBankSections(userId, documentId));
         return doc;
+    }
     const chunks = db
         .prepare('SELECT chunk_index, page, section, text FROM document_chunks WHERE document_id = ? AND user_id = ? ORDER BY chunk_index')
         .all(documentId, userId);
@@ -627,6 +632,7 @@ function looksDeterministic(questions) {
         /^¿Qué es «/,
         /^¿Qué significa «/,
         /^¿Cuál es el bien jurídico/,
+        /^¿Qué bien jurídico protege /,
         /^¿En qué consiste /,
         /^¿Cuál es (?:el|la) /,
         /^¿Qué requisitos deben presentarse/,
@@ -637,16 +643,30 @@ function looksDeterministic(questions) {
         /^¿Qué hecho provoca qué consecuencia/,
         /^¿De qué depende la gravedad/,
         /^¿Qué conducta está prohibida/,
+        /^¿Qué conducta afecta /,
+        /^¿Cómo se vulnera /,
+        /^¿Qué caso (?:concreto )?pondría en riesgo /,
+        /^¿Qué consecuencia (?:jurídica )?se deriva /,
+        /^¿Qué consecuencias? produce /,
+        /^¿Qué rasgos permiten reconocer /,
         /^¿Qué papel cumple/,
         /^¿Qué problema jurídico/,
         /^¿Qué hechos, sujetos y consecuencias/,
         /^¿Qué afirmación /,
+        /^¿Qué afirmación del texto/,
         /^¿Qué ejemplo /,
         /^¿Qué requisito, si faltara/,
         /^¿Cómo resumirías/,
         /^¿Qué idea de /,
         /^¿Cuál es la idea central/,
         /^¿Cómo aplicarías/,
+        /^¿Qué relación hay entre /,
+        /^¿Qué pasaría si faltara /,
+        /^¿Cómo se manifiesta /,
+        /^¿Qué se indica sobre /,
+        /^¿Cuál de estas afirmaciones describe mejor /,
+        /^¿Qué elementos permiten identificar /,
+        /^¿Qué características /,
     ];
     return (questions.filter((question) => stems.some((stem) => stem.test(question))).length >=
         Math.ceil(questions.length / 2));
@@ -676,7 +696,7 @@ async function questionsForStep(userId, documentId, section, source) {
         title: section.title,
         text: source,
         count: 8,
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(25_000),
     });
     if (ai.length >= 3)
         return storeQuestions(userId, section, ai);
@@ -786,10 +806,9 @@ export async function explainFor(userId, documentId, options = {}) {
     // La respuesta siempre se refiere al apartado que se acaba de explicar,
     // aunque queden otros apartados abiertos de versiones anteriores.
     const stateFor = () => tutorState(userId, documentId, section.id);
-    // «Aplicación práctica» y «Comprobar» no esperan a la IA. El texto práctico
-    // y las preguntas se construyen al instante con el contenido del documento;
-    // si faltan explicaciones, se preparan en segundo plano para la siguiente
-    // pantalla. Así el botón responde aunque el proveedor esté lento o caído.
+    // «Aplicación práctica» responde al instante con el contenido del documento.
+    // «Comprobar» consulta primero el banco y, si aún no hay preguntas de la IA,
+    // espera un máximo de 25 s antes de mostrar el lote local como respaldo.
     if (step === 'practice') {
         const source = sourceTextOf(userId, section.id);
         const storedPractice = cleanTutorText(section.practice_explanation ?? '');
