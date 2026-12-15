@@ -212,6 +212,11 @@ export function warmDocumentBank(userId, documentId, documentName, sections) {
     warmQueue = warmQueue
         .then(async () => {
         for (const section of pending) {
+            // Si el primer intento revela que el proveedor no tiene saldo, no se
+            // siguen gastando llamadas en los demás subtemas. El respaldo gratuito
+            // queda reservado para lo que el estudiante pida en pantalla.
+            if (aiCreditsExhausted())
+                break;
             try {
                 const count = Math.max(6, Math.min(10, Math.ceil(section.sourceText.length / 800) + 4));
                 const generated = await generateQuestions({
