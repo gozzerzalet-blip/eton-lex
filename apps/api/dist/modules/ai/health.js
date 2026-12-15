@@ -25,4 +25,20 @@ export function recordAiFailure(input) {
 export function aiHealth() {
     return { lastSuccessAt, lastSuccessProvider, lastError };
 }
+/**
+ * ¿El proveedor principal rechazó la última llamada por falta de saldo?
+ *
+ * Sirve para no gastar el turno del respaldo gratuito (una respuesta cada 45 s)
+ * precalentando bancos de preguntas en segundo plano: en ese caso el turno se
+ * reserva para lo que el estudiante pide en pantalla. Caduca a los 10 minutos
+ * para que, al recargar saldo, el precalentado vuelva solo.
+ */
+export function aiCreditsExhausted(now = Date.now()) {
+    if (!lastError)
+        return false;
+    const at = Date.parse(lastError.at);
+    if (!Number.isFinite(at) || now - at > 10 * 60_000)
+        return false;
+    return lastError.status === 429 && /credit|quota|billing|saldo/i.test(lastError.message);
+}
 //# sourceMappingURL=health.js.map

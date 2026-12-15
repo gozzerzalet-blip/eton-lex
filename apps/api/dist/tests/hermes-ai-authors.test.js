@@ -110,6 +110,8 @@ test('no mezcla preguntas de plantilla cuando la IA responde menos de lo pedido'
     assert.match(user, /SUBTEMAS DEL DOCUMENTO/);
     assert.match(user, /Violación sexual mediante engaño: \[S1\]/);
     assert.match(user, /MÉTODO DEL BANCO DE PREGUNTAS DE ANÁLISIS/);
+    assert.match(user, /EJEMPLO QUE DEBES IMITAR/);
+    assert.match(user, /Regla de estudio: no aceptes una respuesta que se limite/);
     assert.match(user, /pregunta de caso/);
     assert.match(user, /REPARTO DEL LOTE/);
     assert.match(system, /banco de preguntas de análisis jurídico/);

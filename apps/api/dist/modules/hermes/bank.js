@@ -9,6 +9,7 @@
  */
 import crypto from 'node:crypto';
 import { config } from '../../config.js';
+import { aiCreditsExhausted } from '../ai/health.js';
 import { db, uuid } from '../../db/index.js';
 import { areSimilarQuestions, isQuestionAcceptable } from './question-quality.js';
 import { generateQuestions } from './questions.js';
@@ -186,6 +187,11 @@ let warmQueue = Promise.resolve();
 export function warmDocumentBank(userId, documentId, documentName, sections) {
     if (!config.ai.configured || sections.length === 0)
         return;
+    // Si el proveedor principal se quedó sin saldo, el respaldo gratuito solo
+    // permite una respuesta cada 45 s. No se precalienta todo el documento: ese
+    // turno se reserva para el examen o la pregunta que el estudiante espera.
+    if (aiCreditsExhausted())
+        return;
     const key = `${userId}:${documentId}`;
     if (warmups.has(key))
         return;
@@ -207,7 +213,7 @@ export function warmDocumentBank(userId, documentId, documentName, sections) {
         .then(async () => {
         for (const section of pending) {
             try {
-                const count = Math.max(5, Math.min(9, Math.ceil(section.sourceText.length / 900) + 3));
+                const count = Math.max(6, Math.min(10, Math.ceil(section.sourceText.length / 800) + 4));
                 const generated = await generateQuestions({
                     chunks: [chunkOf(section)],
                     documentId,

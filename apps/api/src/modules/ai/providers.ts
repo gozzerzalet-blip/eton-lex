@@ -15,6 +15,7 @@ export type ProviderInfo = {
   configured: boolean;
   provider: string;
   model: string | null;
+  keySource: string;
   embeddings: boolean;
   fallback: { provider: string; model: string | null; active: boolean } | null;
 };
@@ -24,6 +25,7 @@ export function providerInfo(): ProviderInfo {
     configured: config.ai.configured,
     provider: config.ai.provider,
     model: config.ai.model || null,
+    keySource: config.ai.keySource,
     embeddings: Boolean(config.ai.embeddingModel && config.ai.configured),
     fallback: config.ai.fallback.configured
       ? { provider: config.ai.fallback.provider, model: config.ai.fallback.model || null, active: true }

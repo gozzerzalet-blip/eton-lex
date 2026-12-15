@@ -73,6 +73,37 @@ export const ANALYSIS_METHOD = [
   '11. No preguntes por lo que el alumno ya sabe de memoria (el nombre del delito o del artículo): pregunta qué elemento, hecho o consecuencia permite aplicarlo.',
 ].join('\n');
 
+/**
+ * Muestra literal del banco que el profesor entregó como modelo. Se incluye en
+ * el mensaje para que el modelo imite la forma —subtemas en orden, preguntas
+ * cortas, casos con hechos, diferencias y elementos— sin copiar su contenido.
+ */
+export const EXAMPLE_BANK = [
+  'EJEMPLO QUE DEBES IMITAR (es el molde de redacción; no copies sus temas, sus artículos ni sus casos):',
+  '«Instrucción: las preguntas deben resolverse mediante razonamiento jurídico. No basta con definir conceptos. Identifica el posible delito, el artículo aplicable, la conducta típica, el bien jurídico, el sujeto activo, el sujeto pasivo, la tipicidad objetiva y subjetiva, el dolo o la culpa, la consumación y las agravantes, según corresponda.»',
+  '',
+  'II. DELITO DE VIOLACIÓN DE LA INTIMIDAD – ARTÍCULO 154',
+  '11. ¿Cuál es el bien jurídico protegido por el artículo 154?',
+  '14. ¿Cuáles son los verbos rectores del artículo 154 y qué significa cada uno?',
+  '15. ¿Qué diferencia existe entre observar, escuchar y registrar?',
+  '22. Una persona instala una cámara oculta en el baño de una universidad para grabar a los estudiantes. Identifica el delito, la conducta típica y el bien jurídico afectado.',
+  '24. Una persona graba accidentalmente una conversación íntima mientras realiza una grabación diferente. ¿Se configura el delito? Analiza el elemento subjetivo.',
+  '',
+  'IX. VIOLACIÓN DE DOMICILIO – ARTÍCULO 159',
+  '86. ¿Cuál es la conducta típica del artículo 159?',
+  '95. El propietario de un departamento alquilado ingresa sin autorización mientras el inquilino se encuentra ausente. Analiza la tipificación.',
+  '',
+  'XIV. CASOS INTEGRALES DE TIPIFICACIÓN',
+  'Caso 3. El video íntimo. Una pareja graba voluntariamente un video íntimo. Después de terminar su relación, uno de ellos lo publica en redes sociales sin autorización de la otra persona.',
+  '- ¿Qué delito se configura?',
+  '- ¿El consentimiento inicial elimina la responsabilidad penal?',
+  '- ¿Qué diferencia existe entre consentir la grabación y consentir la difusión?',
+  '',
+  'Regla de estudio: no aceptes una respuesta que se limite a mencionar el número del artículo. Debes explicar por qué los hechos encajan en cada elemento del tipo penal y por qué descartarías otras figuras delictivas.',
+  '',
+  'Así se ve un banco bien hecho: subtemas en el orden del material, preguntas cortas, casos con hechos concretos, preguntas de diferencias y de elementos, y una respuesta que razona. Imita esa forma con el contenido del documento que recibes.',
+].join('\n');
+
 /** Reparto de tipos para un lote concreto, respetando los tipos permitidos. */
 export function distributionRules(count: number, subtopics: number, kinds: string[]): string {
   const allowed = kinds.join(', ');

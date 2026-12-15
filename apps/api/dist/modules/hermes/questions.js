@@ -19,7 +19,7 @@ import { OFFICIAL_DOMAINS } from '../ai/intent.js';
 import { buildVocabulary, cleanSectionTitle, repairText, stripGluedHeading, stripHeadingLabel, } from '../../lib/text.js';
 import { areSimilarQuestions, isQuestionAcceptable, normalizeQuestionText, withSpanishArticle, withSpanishArticleOf, } from './question-quality.js';
 import { questionCacheKey, readQuestionCache, writeQuestionCache } from './question-cache.js';
-import { ANALYSIS_METHOD, ANALYSIS_SYSTEM, MAX_PROMPT_CHARS, distributionRules, subtopicLines, subtopics, } from './question-style.js';
+import { ANALYSIS_METHOD, ANALYSIS_SYSTEM, EXAMPLE_BANK, MAX_PROMPT_CHARS, distributionRules, subtopicLines, subtopics, } from './question-style.js';
 import { buildExtractiveQuestions, contentTerms, fold, gradeWithDocument, normalizeModelQuestion, parseJsonArray, parseJsonObject, queryTerms, quote, splitSentences, } from './grounding.js';
 const ALL_KINDS = ['multiple', 'truefalse', 'cloze', 'open', 'definition', 'reasoning', 'match'];
 export const NO_INFO_ANSWER = 'No encuentro esa información en los documentos que me proporcionaste. ¿Quieres que revisemos juntos otra sección?';
@@ -59,7 +59,7 @@ export function withoutRepeats(questions, avoid) {
     return questions.filter((question) => !avoid.some((used) => similarQuestion(question.prompt, used)));
 }
 async function askModel(messages, signal, onDelta, maxTokens, options) {
-    const timeout = AbortSignal.timeout(90_000);
+    const timeout = AbortSignal.timeout(125_000);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
     let text = '';
     for await (const delta of streamChat(messages, combined, undefined, maxTokens, options)) {
@@ -221,6 +221,8 @@ export async function generateQuestions(input) {
         '',
         ANALYSIS_METHOD,
         '',
+        EXAMPLE_BANK,
+        '',
         distributionRules(input.count, subtopics(selected).length, kinds),
         '',
         'REGLAS OBLIGATORIAS:',
@@ -272,7 +274,7 @@ export async function generateQuestions(input) {
             { role: 'user', content: prompt },
         ];
         const budget = questionBudget(input.count);
-        const { text: raw, key: cacheKey } = await askModelCached('exam', { messages, maxTokens: budget, count: input.count }, messages, input.signal, budget);
+        const { text: raw, key: cacheKey } = await askModelCached('exam', { messages, maxTokens: budget, count: input.count }, messages, input.signal, budget, { retryOnLimit: true });
         const parsed = parseJsonArray(raw);
         const valid = [];
         const used = new Set();
@@ -357,6 +359,8 @@ export async function generateTutorQuestionsWithAI(input) {
         'CÓMO PREGUNTAR:',
         '1. Sigue un orden progresivo: función del concepto en el problema, elementos o requisitos, diferencias, causas y consecuencias, aplicación a un caso y razonamiento crítico.',
         ANALYSIS_METHOD,
+        '',
+        EXAMPLE_BANK,
         '',
         'REGLAS DEL LOTE:',
         '2. Al menos la mitad deben empezar por «Por qué», «Qué pasaría si», «En qué se diferencia», «Cómo aplicarías» o «Qué consecuencia tiene».',

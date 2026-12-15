@@ -69,17 +69,33 @@ const providerApiKey = (provider: string, baseUrl: string) => {
 };
 
 /**
- * Pollinations retiró del acceso gratuito los modelos `openai-fast` y
- * `mistral` (responden 402). `openai` sigue disponible sin clave y responde
- * con calidad suficiente para preguntas de tutoría. Si una instalación
- * antigua apunta a los modelos retirados, se usa `openai` para no caer siempre
- * al generador local.
+ * Nombre de la variable de la que salió la clave, nunca su valor. Permite
+ * detectar desde fuera si Suga sigue usando una `AI_API_KEY` vieja aunque se
+ * haya configurado una `OPENAI_API_KEY` nueva: `AI_*` tiene prioridad.
+ */
+const providerKeySource = (provider: string, baseUrl: string): string => {
+  if (envText(process.env.AI_API_KEY)) return 'AI_API_KEY';
+  if (provider === 'openai' && isOfficialOpenAi(baseUrl) && envText(process.env.OPENAI_API_KEY)) {
+    return 'OPENAI_API_KEY';
+  }
+  return NO_KEY_PROVIDERS.has(provider) ? 'none' : 'missing';
+};
+
+/**
+ * Pollinations cambió sus modelos gratuitos: `openai` ya no resuelve y la API
+ * responde 400 («Invalid model or alias»). El modelo vigente sin clave es
+ * `openai-fast` (alias `gpt-oss`, entre otros). Si una instalación antigua
+ * conserva `openai` o `mistral`, se traduce al modelo que sí responde para no
+ * caer siempre al generador local.
  */
 const workingModel = (provider: string, model: string) => {
   if (provider !== 'pollinations') return model;
-  const normalized = model.trim();
+  const normalized = model.trim().toLowerCase();
   if (!normalized) return '';
-  return normalized === 'openai-fast' || normalized === 'mistral' ? 'openai' : normalized;
+  if (['openai', 'mistral', 'gpt-oss', 'gpt-oss-20b', 'ovh-reasoning'].includes(normalized)) {
+    return 'openai-fast';
+  }
+  return model.trim();
 };
 
 /** Un proveedor solo está listo si tiene nombre, modelo y credencial cuando toca. */
@@ -219,6 +235,7 @@ export const config = {
     apiKey: activePrimary.apiKey,
     model: activePrimary.model,
     baseUrl: activePrimary.baseUrl,
+    keySource: providerKeySource(activePrimary.provider, activePrimary.baseUrl),
     embeddingModel: process.env.EMBEDDING_MODEL ?? '',
     // Proveedor de respaldo: si el principal falla antes de emitir texto
     // (límite de uso, caída o timeout), la respuesta continúa con este otro

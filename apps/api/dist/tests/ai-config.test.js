@@ -46,8 +46,17 @@ test('un respaldo gratuito se promueve a principal cuando no hay proveedor', () 
     });
     assert.equal(out.configured, true, 'el chat debe ver un proveedor activo');
     assert.equal(out.provider, 'pollinations');
-    assert.equal(out.model, 'openai', 'los modelos retirados se cambian por openai');
+    assert.equal(out.model, 'openai-fast', 'se usa el modelo gratuito vigente de Pollinations');
     assert.equal(out.fallbackConfigured, false, 'no debe repetirse el mismo destino como respaldo');
+});
+test('un alias retirado de Pollinations se traduce al modelo vigente', () => {
+    const out = readConfig({
+        AI_FALLBACK_PROVIDER: 'pollinations',
+        AI_FALLBACK_MODEL: 'openai',
+        AI_FALLBACK_BASE_URL: 'https://text.pollinations.ai',
+    });
+    assert.equal(out.configured, true);
+    assert.equal(out.model, 'openai-fast', '«openai» ya no resuelve en Pollinations');
 });
 test('sin proveedor ni respaldo el modo degradado sigue siendo honesto', () => {
     const out = readConfig({});

@@ -54,6 +54,13 @@ otro plan/host y separar usuarios y datos.
   accesorios, pero nunca añadirse artículos, penas, sujetos ni supuestos que el
   texto no mencione. El método vive en
   `apps/api/src/modules/hermes/question-style.ts`.
+- **Ejemplo literal del banco modelo**: además del método, el mensaje al modelo
+  incluye un extracto textual del banco de análisis que sirve de molde —subtemas
+  numerados, preguntas de elementos («verbos rectores», «bien jurídico»),
+  preguntas de diferencias, casos con hechos y la regla de no quedarse en el
+  número del artículo—. El extracto se marca como molde de redacción para que no
+  se copien sus temas ni sus artículos. Así el estilo no depende de una
+  paráfrasis del método: la IA ve el mismo tipo de pregunta que se espera.
 - **Escritura natural y control de calidad**: cada pregunta se redacta como la
   haría un profesor en clase, con una sola idea y comprensible a la primera. Se
   escribe en español normal —mayúscula solo al inicio y en nombres propios,

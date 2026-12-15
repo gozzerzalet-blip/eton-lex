@@ -34,6 +34,7 @@ import { questionCacheKey, readQuestionCache, writeQuestionCache } from './quest
 import {
   ANALYSIS_METHOD,
   ANALYSIS_SYSTEM,
+  EXAMPLE_BANK,
   MAX_PROMPT_CHARS,
   distributionRules,
   subtopicLines,
@@ -104,7 +105,7 @@ async function askModel(
   maxTokens?: number,
   options?: { retryOnLimit?: boolean },
 ): Promise<string> {
-  const timeout = AbortSignal.timeout(90_000);
+  const timeout = AbortSignal.timeout(125_000);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   let text = '';
   for await (const delta of streamChat(messages, combined, undefined, maxTokens, options)) {
@@ -293,6 +294,8 @@ export async function generateQuestions(input: {
     '',
     ANALYSIS_METHOD,
     '',
+    EXAMPLE_BANK,
+    '',
     distributionRules(input.count, subtopics(selected).length, kinds),
     '',
     'REGLAS OBLIGATORIAS:',
@@ -352,6 +355,7 @@ export async function generateQuestions(input: {
       messages,
       input.signal,
       budget,
+      { retryOnLimit: true },
     );
 
     const parsed = parseJsonArray(raw);
@@ -442,6 +446,8 @@ export async function generateTutorQuestionsWithAI(input: {
     'CÓMO PREGUNTAR:',
     '1. Sigue un orden progresivo: función del concepto en el problema, elementos o requisitos, diferencias, causas y consecuencias, aplicación a un caso y razonamiento crítico.',
     ANALYSIS_METHOD,
+    '',
+    EXAMPLE_BANK,
     '',
     'REGLAS DEL LOTE:',
     '2. Al menos la mitad deben empezar por «Por qué», «Qué pasaría si», «En qué se diferencia», «Cómo aplicarías» o «Qué consecuencia tiene».',

@@ -114,7 +114,11 @@ export async function api<T = unknown>(path: string, init: RequestInit = {}, opt
 
   if (!res.ok) {
     const err = (data as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
-    throw new ApiClientError(res.status, err?.code ?? 'ERROR', err?.message ?? 'Ocurrió un error inesperado.', err?.details);
+    const fallbackMessage =
+      res.status === 502 || res.status === 504
+        ? 'El servidor tardó demasiado en generar la respuesta. Vuelve a intentarlo en unos segundos.'
+        : 'Ocurrió un error inesperado.';
+    throw new ApiClientError(res.status, err?.code ?? 'ERROR', err?.message ?? fallbackMessage, err?.details);
   }
   return data as T;
 }
