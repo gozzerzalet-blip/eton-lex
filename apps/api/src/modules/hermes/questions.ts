@@ -313,7 +313,7 @@ export async function generateQuestions(input: {
     '15. Escribe los conceptos limpios: sin viñetas pegadas, sin numeración rota y sin palabras unidas («•Eldelitobasede»).',
     '16. "explanation" debe ser breve (una sola frase) para que el JSON quepa completo.',
     '17. No preguntes sobre las preguntas, el cuestionario o los ejercicios que aparezcan en el material: usa solo sus afirmaciones expositivas.',
-    '18. La respuesta esperada debe explicar el fundamento (por qué), no limitarse a nombrar la figura, el artículo o una etiqueta.',
+    '18. La respuesta esperada debe explicar el fundamento (por qué), no limitarse a nombrar la figura, el artículo o una etiqueta; en los casos, explica por qué los hechos encajan en el tipo.',
     '19. En las preguntas de caso, el enunciado contiene el hecho y UNA sola pregunta; no encadenes varias.',
     `20. Cada enunciado debe respetar el límite de ${MAX_PROMPT_CHARS} caracteres.`,
     ...(input.avoid && input.avoid.length > 0

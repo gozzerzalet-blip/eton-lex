@@ -66,7 +66,7 @@ export const ANALYSIS_METHOD = [
   '4. Si el documento trae ejemplos, casos o supuestos, aprovéchalos: convierte al menos uno de cada subtema en pregunta de caso.',
   '5. Si el documento contrapone dos figuras («diferencia importante»), incluye una pregunta de diferencias y otra sobre por qué no se aplica la figura descartada.',
   '6. Los hechos salen del material. Puedes cambiar nombres o detalles accesorios, pero no añadas artículos, penas, sujetos ni supuestos que el texto no mencione.',
-  '7. La respuesta esperada se redacta como la daría un profesor: una o dos frases con el fundamento que aparece en el texto, no una lista de etiquetas.',
+  '7. La respuesta esperada se redacta como la daría un profesor: una o dos frases con el fundamento que aparece en el texto, no una lista de etiquetas. En los casos debe explicar por qué los hechos encajan en el tipo y por qué se descarta la figura cercana; no basta con citar el número del artículo.',
   '8. En opción múltiple, los distractores deben ser figuras o elementos que también aparezcan en el documento y sean cercanos al correcto; solo una opción es verdadera.',
   '9. Varía la apertura: «En el caso de…», «¿Qué debe probarse…?», «¿Por qué…?», «¿Qué diferencia…?», «Si faltara…», «¿Qué consecuencia…?».',
   `10. Máximo ${MAX_PROMPT_CHARS} caracteres por enunciado, una sola pregunta y un solo signo de interrogación.`,
