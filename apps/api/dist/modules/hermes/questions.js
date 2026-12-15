@@ -19,6 +19,7 @@ import { OFFICIAL_DOMAINS } from '../ai/intent.js';
 import { buildVocabulary, cleanSectionTitle, repairText, stripGluedHeading, stripHeadingLabel, } from '../../lib/text.js';
 import { areSimilarQuestions, isQuestionAcceptable, normalizeQuestionText, withSpanishArticle, withSpanishArticleOf, } from './question-quality.js';
 import { questionCacheKey, readQuestionCache, writeQuestionCache } from './question-cache.js';
+import { ANALYSIS_METHOD, ANALYSIS_SYSTEM, MAX_PROMPT_CHARS, distributionRules, subtopicLines, subtopics, } from './question-style.js';
 import { buildExtractiveQuestions, contentTerms, fold, gradeWithDocument, normalizeModelQuestion, parseJsonArray, parseJsonObject, queryTerms, quote, splitSentences, } from './grounding.js';
 const ALL_KINDS = ['multiple', 'truefalse', 'cloze', 'open', 'definition', 'reasoning', 'match'];
 export const NO_INFO_ANSWER = 'No encuentro esa información en los documentos que me proporcionaste. ¿Quieres que revisemos juntos otra sección?';
@@ -215,12 +216,12 @@ export async function generateQuestions(input) {
         `Dificultad: ${input.difficulty}. Modo de estudio: ${input.mode}.`,
         `Tipos permitidos: ${kinds.map((k) => `${k} (${KIND_LABEL[k]})`).join(', ')}.`,
         '',
-        'COBERTURA OBLIGATORIA:',
-        `- Hay ${selected.length} fuentes [S1]…[S${selected.length}]. Recórrelas TODAS antes de terminar.`,
-        '- Reproduce el orden del documento: primero conceptos básicos, luego elementos y clasificaciones, después diferencias, casos y razonamiento.',
-        '- No hagas dos preguntas de la misma fuente si todavía hay fuentes sin usar.',
-        '- Si el documento enumera agravantes, requisitos, modalidades o numerales, pregunta por cada uno de forma individual, sin omitir ninguno.',
-        '- Si el documento compara o enumera conceptos, incluye al menos una pregunta de diferencias, una de relación causa-efecto y una de aplicación a un caso.',
+        'SUBTEMAS DEL DOCUMENTO (en este orden):',
+        ...subtopicLines(selected),
+        '',
+        ANALYSIS_METHOD,
+        '',
+        distributionRules(input.count, subtopics(selected).length, kinds),
         '',
         'REGLAS OBLIGATORIAS:',
         '1. Cada pregunta debe responderse únicamente con la información de una fuente [S#].',
@@ -240,9 +241,12 @@ export async function generateQuestions(input) {
         '15. Escribe los conceptos limpios: sin viñetas pegadas, sin numeración rota y sin palabras unidas («•Eldelitobasede»).',
         '16. "explanation" debe ser breve (una sola frase) para que el JSON quepa completo.',
         '17. No preguntes sobre las preguntas, el cuestionario o los ejercicios que aparezcan en el material: usa solo sus afirmaciones expositivas.',
+        '18. La respuesta esperada debe explicar el fundamento (por qué), no limitarse a nombrar la figura, el artículo o una etiqueta.',
+        '19. En las preguntas de caso, el enunciado contiene el hecho y UNA sola pregunta; no encadenes varias.',
+        `20. Cada enunciado debe respetar el límite de ${MAX_PROMPT_CHARS} caracteres.`,
         ...(input.avoid && input.avoid.length > 0
             ? [
-                '18. PROHIBIDO repetir o parafrasear estas preguntas que ya se trabajaron en clase:',
+                '21. PROHIBIDO repetir o parafrasear estas preguntas que ya se trabajaron en clase:',
                 ...input.avoid.slice(0, 40).map((question) => `- ${question}`),
                 'Formula preguntas nuevas sobre los mismos temas, desde otro ángulo.',
             ]
@@ -258,6 +262,8 @@ export async function generateQuestions(input) {
                 role: 'system',
                 content: 'Eres Hermes, un profesor universitario de Derecho exigente, claro y justo. Solo puedes usar los fragmentos que recibes. ' +
                     'Pregunta únicamente por el contenido del documento: nada sobre el profesor, el curso, la universidad ni la evaluación. ' +
+                    ANALYSIS_SYSTEM +
+                    ' ' +
                     'Formula preguntas variadas, progresivas y bien redactadas; al menos la mitad deben exigir razonar, diferenciar o aplicar. ' +
                     'Nunca preguntes «qué es» o «qué significa» un término que el propio apartado ya nombra: pregunta por sus requisitos, diferencias, consecuencias y casos límite. ' +
                     'Prohibido usar el molde «Según el documento, ¿cómo se define o qué se indica sobre…?» o copiar etiquetas rotas del PDF. ' +
@@ -350,6 +356,9 @@ export async function generateTutorQuestionsWithAI(input) {
         '',
         'CÓMO PREGUNTAR:',
         '1. Sigue un orden progresivo: función del concepto en el problema, elementos o requisitos, diferencias, causas y consecuencias, aplicación a un caso y razonamiento crítico.',
+        ANALYSIS_METHOD,
+        '',
+        'REGLAS DEL LOTE:',
         '2. Al menos la mitad deben empezar por «Por qué», «Qué pasaría si», «En qué se diferencia», «Cómo aplicarías» o «Qué consecuencia tiene».',
         '3. Cada pregunta debe ser autosuficiente: quien la lea debe saber qué concepto jurídico se evalúa.',
         '4. Usa el vocabulario del texto. No inventes artículos, penas, cifras, sujetos ni hechos que no aparezcan.',
@@ -361,6 +370,7 @@ export async function generateTutorQuestionsWithAI(input) {
         '10. Prohibidos «Según el documento…», «El texto sostiene que…» y «¿Qué consecuencia se sigue de esa afirmación?». Pregunta directamente.',
         '11. Escribe los conceptos limpios: sin viñetas, sin MAYÚSCULAS de rótulo y sin palabras unidas.',
         '12. No repitas la misma pregunta ni juntes dos preguntas en una.',
+        `13. Cada enunciado debe respetar el límite de ${MAX_PROMPT_CHARS} caracteres.`,
         '',
         'FORMATO: SOLO un arreglo JSON de cadenas, sin markdown ni texto adicional:',
         '["¿...?", "¿...?"]',
@@ -370,6 +380,8 @@ export async function generateTutorQuestionsWithAI(input) {
             {
                 role: 'system',
                 content: 'Eres Hermes, un profesor universitario de Derecho exigente y claro. Solo puedes usar el texto que recibes. ' +
+                    ANALYSIS_SYSTEM +
+                    ' ' +
                     'Formula preguntas que obliguen a comprender, relacionar y aplicar, no a repetir etiquetas. ' +
                     'Nunca preguntes qué es o qué significa un término que el propio texto ya nombra: pregunta por sus requisitos, diferencias, consecuencias y casos límite. ' +
                     'Escribe en español natural, con mayúsculas y tildes correctas, sin rótulos del PDF y sin frases artificiales. ' +

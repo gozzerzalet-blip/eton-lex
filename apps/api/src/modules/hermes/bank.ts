@@ -41,9 +41,10 @@ type BankRow = {
 };
 
 // Subir esta versión invalida los bancos anteriores para que se regeneren con
-// las reglas nuevas de redacción y deduplicación. La versión 2 descarta los
+// las reglas nuevas de redacción y deduplicación. La versión 2 descartó los
 // bancos que se llenaron con preguntas de plantilla mezcladas con las de la IA.
-const BANK_VERSION = 2;
+// La versión 3 regenera con el método de banco de análisis por subtema.
+const BANK_VERSION = 3;
 const MAX_SECTIONS = 60;
 
 export function bankHash(sections: BankSection[]): string {
@@ -314,7 +315,7 @@ export function warmDocumentBank(
     .then(async () => {
       for (const section of pending) {
         try {
-          const count = Math.max(4, Math.min(8, Math.ceil(section.sourceText.length / 900) + 2));
+          const count = Math.max(5, Math.min(9, Math.ceil(section.sourceText.length / 900) + 3));
           const generated = await generateQuestions({
             chunks: [chunkOf(section)],
             documentId,

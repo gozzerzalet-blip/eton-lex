@@ -14,6 +14,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { subtopicLines, subtopics } from '../modules/hermes/question-style.js';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eton-hermes-ai-'));
 process.env.DATA_DIR = dataDir;
@@ -45,20 +46,28 @@ const answer = JSON.stringify([
   },
 ]);
 
+let lastRequestBody = '';
 const fake = http.createServer((req, res) => {
   if (req.method !== 'POST' || !req.url?.includes('/chat/completions')) {
     res.statusCode = 404;
     res.end('no encontrado');
     return;
   }
-  res.writeHead(200, {
-    'content-type': 'text/event-stream',
-    'cache-control': 'no-cache',
-    connection: 'keep-alive',
+  let body = '';
+  req.on('data', (chunk) => {
+    body += chunk;
   });
-  res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: answer } }] })}\n\n`);
-  res.write('data: [DONE]\n\n');
-  res.end();
+  req.on('end', () => {
+    lastRequestBody = body;
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache',
+      connection: 'keep-alive',
+    });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: answer } }] })}\n\n`);
+    res.write('data: [DONE]\n\n');
+    res.end();
+  });
 });
 
 await new Promise<void>((resolve) => fake.listen(0, '127.0.0.1', resolve));
@@ -107,6 +116,37 @@ test('no mezcla preguntas de plantilla cuando la IA responde menos de lo pedido'
     );
   }
   assert.match(generated.note ?? '', /No se añadieron preguntas de plantilla/);
+
+  const request = JSON.parse(lastRequestBody) as {
+    messages: Array<{ role: string; content: string }>;
+  };
+  const system = request.messages.find((m) => m.role === 'system')?.content ?? '';
+  const user = request.messages.find((m) => m.role === 'user')?.content ?? '';
+  assert.match(user, /SUBTEMAS DEL DOCUMENTO/);
+  assert.match(user, /Violación sexual mediante engaño: \[S1\]/);
+  assert.match(user, /MÉTODO DEL BANCO DE PREGUNTAS DE ANÁLISIS/);
+  assert.match(user, /pregunta de caso/);
+  assert.match(user, /REPARTO DEL LOTE/);
+  assert.match(system, /banco de preguntas de análisis jurídico/);
+});
+
+test('agrupa los fragmentos del mismo subtema en una sola entrada', () => {
+  const make = (section: string, page: number) => ({
+    id: `chunk-${page}`,
+    chunkIndex: page - 1,
+    page,
+    section,
+    charOffset: 0,
+    text: 'Contenido expositivo suficiente para el subtema de prueba.',
+    label: section,
+  });
+  const chunks = [
+    make('Violación de la intimidad', 2),
+    make('violación de la intimidad', 3),
+    make('Allanamiento ilegal', 4),
+  ];
+  assert.equal(subtopics(chunks).length, 2);
+  assert.match(subtopicLines(chunks)[0], /Violación de la intimidad: \[S1\], \[S2\] — páginas 2, 3/);
 });
 
 test.after(() => {

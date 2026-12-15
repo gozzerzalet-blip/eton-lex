@@ -38,6 +38,22 @@ otro plan/host y separar usuarios y datos.
   conceptos se muestran limpios: sin viñetas pegadas, sin numeración rota ni
   palabras unidas. En la etapa «Comprobar» hay un botón **Mejorar preguntas** que
   renueva solo ese apartado en una llamada breve, sin reconstruir la lección.
+- **Método de banco de análisis por subtema**: el modelo recibe la lista de
+  subtemas del documento en orden y el método con el que debe preguntar. Cada
+  subtema recibe al menos una pregunta antes de repetir otro, y dentro de cada
+  uno se alternan los ejes propios del curso: caso concreto del material, qué
+  figura o conducta típica se configura, elementos de la tipicidad objetiva y
+  subjetiva, bien jurídico, sujeto activo y pasivo, dolo o culpa, diferencias con
+  la figura más próxima, límites (consentimiento, error, ausencia de un elemento)
+  y consecuencias (consumación, tentativa, agravantes). El reparto de tipos por
+  lote es de dos preguntas de caso o razonamiento, una de diferencias o
+  elementos, una de opción múltiple y una de verdadero/falso o completar, sobre
+  cada cinco; si un tipo no está permitido, se sustituye por el más cercano. La
+  respuesta esperada debe explicar el fundamento, no solo nombrar la figura. Los
+  hechos de los casos salen del material: pueden cambiarse nombres o detalles
+  accesorios, pero nunca añadirse artículos, penas, sujetos ni supuestos que el
+  texto no mencione. El método vive en
+  `apps/api/src/modules/hermes/question-style.ts`.
 - **Escritura natural y control de calidad**: cada pregunta se redacta como la
   haría un profesor en clase, con una sola idea y comprensible a la primera. Se
   escribe en español normal —mayúscula solo al inicio y en nombres propios,
@@ -87,7 +103,9 @@ otro plan/host y separar usuarios y datos.
   tras un reinicio. Si el banco aún no tiene material suficiente, se completa con
   la IA y lo nuevo también queda guardado. Las preguntas de plantilla nunca
   entran al banco: si la IA no responde, el cuestionario lo informa en lugar de
-  mezclar preguntas locales con las del modelo.
+  mezclar preguntas locales con las del modelo. El banco guarda una versión
+  (`BANK_VERSION = 3`): al cambiar el método de redacción, los bancos anteriores
+  se regeneran en lugar de seguir sirviendo preguntas del criterio viejo.
 - **Sin límites de salida truncados**: las preguntas usan un presupuesto de
   tokens proporcional a la cantidad pedida (`600 + 260 × preguntas`), separado
   del límite del chat normal. Si el modelo devuelve menos preguntas de las
